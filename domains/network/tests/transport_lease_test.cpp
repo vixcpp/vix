@@ -75,6 +75,8 @@ struct SuspendedOperationTask
 {
   struct promise_type
   {
+    std::shared_ptr<vix::network::test_detail::FinalSuspendState> final_suspend_state =
+        std::make_shared<vix::network::test_detail::FinalSuspendState>();
     explicit promise_type(vix::network::Operation<void> &,
                           ResumeObservation *observation_arg) noexcept
         : observation(observation_arg) {}
@@ -88,10 +90,18 @@ struct SuspendedOperationTask
     {
       ResumeObservation *observation;
       bool await_ready() const noexcept { return false; }
-      void await_suspend(std::coroutine_handle<>) const noexcept
+      void await_suspend(std::coroutine_handle<promise_type> handle) const noexcept
       {
+        auto state = handle.promise().final_suspend_state;
         observation->finished.store(true, std::memory_order_release);
         observation->cv.notify_all();
+        // Publish final suspension after the last observation access. The
+        // owner may destroy the frame only after this publication.
+        {
+          std::lock_guard lock(state->mutex);
+          state->suspended = true;
+        }
+        state->cv.notify_all();
       }
       void await_resume() const noexcept {}
     };
@@ -109,8 +119,7 @@ struct SuspendedOperationTask
   SuspendedOperationTask(const SuspendedOperationTask &) = delete;
   ~SuspendedOperationTask()
   {
-    if (handle)
-      handle.destroy();
+    vix::network::test_detail::destroy_after_final_suspend(handle);
   }
   void resume() { handle.resume(); }
   void destroy() noexcept
@@ -1318,8 +1327,26 @@ static void background_resume_and_abandonment_lifecycle()
   assert(provider.shutdown());
 }
 
+static void terminal_completion_precedes_deadline_registration()
+{
+  auto provider_result = Provider::create_cooperative();
+  assert(provider_result);
+  auto provider = provider_result.take();
+  auto core = NetworkAccess::core_for_test(provider);
+  auto record = std::make_shared<OperationRecord<void>>(core);
+  record->begin(std::noop_coroutine());
+  assert(record->commit_suspend());
+  record->complete(vix::Completion<void>::success());
+  record->observe_deadline(vix::Deadline::after(vix::Duration::seconds(10)));
+  assert(core->live_deadlines_for_test() == 0);
+  assert(record->take_completion().status() == vix::CompletionStatus::Success);
+  assert(core->active_operations_for_test() == 0);
+  assert(provider.shutdown());
+}
+
 int main()
 {
+  terminal_completion_precedes_deadline_registration();
   background_connection_descriptor_arming_runs_on_provider();
   queued_start_terminalization_prevents_native_io(false, false);
   queued_start_terminalization_prevents_native_io(true, false);

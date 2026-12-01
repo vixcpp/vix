@@ -533,7 +533,8 @@ namespace vix::network::detail
     // The phase CAS in claim_terminal() has already selected the only winner.
     // All ordinary terminal paths share this cleanup/storage sequence.
     record_event(TerminalEvent::readiness_revoked);
-    if (auto token = deadline_token_.exchange(0))
+    constexpr std::uint64_t registering = ~std::uint64_t{0};
+    if (auto token = deadline_token_.exchange(0); token && token != registering)
       (void)provider_->invalidate_deadline(token);
     record_event(TerminalEvent::deadline_invalidated);
     if (descriptor_token_)
@@ -660,8 +661,25 @@ namespace vix::network::detail
     auto weak = this->weak_from_this();
     auto provider = provider_;
     if (provider)
-      deadline_token_ = provider->add_deadline(deadline, [weak]
-                                               { if (auto pending=weak.lock()) { pending->deadline_token_=0; pending->deadline_fact_=true; pending->evaluate_pending_on_reactor(); } });
+    {
+      // Reserve the slot before registration: completion or an immediate
+      // callback may otherwise run before add_deadline returns its token.
+      constexpr std::uint64_t registering = ~std::uint64_t{0};
+      std::uint64_t expected = 0;
+      if (!deadline_token_.compare_exchange_strong(expected, registering))
+        return;
+      const auto phase = phase_.load();
+      if (phase != Phase::suspending && phase != Phase::suspended)
+      {
+        deadline_token_.store(0);
+        return;
+      }
+      const auto token = provider->add_deadline(deadline, [weak]
+      { if (auto pending=weak.lock()) { pending->deadline_token_.exchange(0); pending->deadline_fact_=true; pending->evaluate_pending_on_reactor(); } });
+      expected = registering;
+      if (!deadline_token_.compare_exchange_strong(expected, token) && token)
+        (void)provider->invalidate_deadline(token);
+    }
   }
   template <class T>
   void OperationRecord<T>::evaluate_pending_on_reactor()

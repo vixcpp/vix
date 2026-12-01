@@ -1821,4 +1821,5 @@ int main()
   public_authenticated_channel(false, true, false, false, partial_wildcard,
                                "node.test.invalid", {}, {},
                                vix::tls::peer_identity_mismatch);
+  return 0;
 }

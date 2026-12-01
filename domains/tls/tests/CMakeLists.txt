@@ -28,3 +28,16 @@ target_link_libraries(vix_tls_i0b_private_driver_test PRIVATE
 )
 add_test(NAME vix_tls_i0b_private_driver_test COMMAND vix_tls_i0b_private_driver_test)
 set_tests_properties(vix_tls_i0b_private_driver_test PROPERTIES TIMEOUT 60)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(vix_tls_i0b_memory_qualification memory_qualification.cpp)
+  target_compile_features(vix_tls_i0b_memory_qualification PRIVATE cxx_std_20)
+  target_compile_definitions(vix_tls_i0b_memory_qualification PRIVATE
+    VIX_TLS_TEST_HOOKS=1 VIX_NETWORK_TEST_CAPTURE=1)
+  target_include_directories(vix_tls_i0b_memory_qualification PRIVATE
+    ../src ../../network/src)
+  target_link_libraries(vix_tls_i0b_memory_qualification PRIVATE
+    vix::tls_experimental vix_network vix::standard Threads::Threads)
+  add_test(NAME vix_tls_i0b_memory_qualification COMMAND vix_tls_i0b_memory_qualification)
+  set_tests_properties(vix_tls_i0b_memory_qualification PROPERTIES TIMEOUT 60)
+endif()
