@@ -389,11 +389,30 @@ namespace
   void memory_bio_handshake_and_retry_contract()
   {
     Contexts contexts;
+#ifdef VIX_TLS_TEST_HOOKS
+    for (unsigned stage = 1; stage <= 3; ++stage)
+    {
+      OpenSslDriver::fail_next_creation_for_test(stage);
+      auto injected = OpenSslDriver::create(contexts.client, false, 512);
+      assert(!injected);
+      assert(injected.error().identity() ==
+             (stage == 3 ? vix::tls::resource_limit : backend_failure));
+    }
+#endif
     auto client_result = OpenSslDriver::create(contexts.client, false, 512);
     auto server_result = OpenSslDriver::create(contexts.server, true, 512);
     assert(client_result && server_result);
     auto client = client_result.take();
     auto server = server_result.take();
+#ifdef VIX_TLS_TEST_HOOKS
+    auto fatal_result = OpenSslDriver::create(contexts.client, false, 512);
+    assert(fatal_result);
+    auto fatal_driver = fatal_result.take();
+    fatal_driver->fail_next_engine_call_for_test(vix::tls::protocol_failure);
+    const auto injected_fatal = fatal_driver->handshake_step();
+    assert(injected_fatal.want == EngineWant::failure);
+    assert(injected_fatal.error == vix::tls::protocol_failure);
+#endif
 
     bool client_done = false;
     bool server_done = false;
@@ -433,6 +452,17 @@ namespace
     std::array<std::byte, 2048> message{};
     for (std::size_t index = 0; index < message.size(); ++index)
       message[index] = static_cast<std::byte>(index % 251U);
+#ifdef VIX_TLS_TEST_HOOKS
+    server->force_next_want_for_test(OpenSslDriver::OperationForTest::read,
+                                     EngineWant::write);
+    auto scripted_read = server->read_step();
+    assert(scripted_read.want == EngineWant::write);
+    const auto conflicting_server_write = server->write_step(message);
+    assert(conflicting_server_write.want == EngineWant::failure);
+    assert(conflicting_server_write.error == operation_conflict);
+    auto actual_read_retry = server->retry_read();
+    assert(actual_read_retry.want == EngineWant::read);
+#endif
     auto write = client->write_step(message);
     bool saw_write_want = write.want == EngineWant::write;
     if (write.want == EngineWant::write)
@@ -455,7 +485,7 @@ namespace
     for (unsigned turn = 0; turn < 1000 && read.want != EngineWant::complete; ++turn)
     {
       client_to_server.progress(*client, *server);
-      read = turn == 0 ? server->read_step() : server->retry_read();
+      read = server->retry_read();
       assert(read.want != EngineWant::failure);
     }
     assert(read.want == EngineWant::complete && read.bytes == message.size());
@@ -485,6 +515,33 @@ namespace
     auto reply_extracted = client->take_plaintext(reply_plaintext);
     assert(reply_extracted && reply_extracted.value() == reply.size());
     assert(std::equal(reply.begin(), reply.end(), reply_plaintext.begin()));
+
+#ifdef VIX_TLS_TEST_HOOKS
+    // This first WANT_READ is simulated. The concurrent read and retry below
+    // enter the real OpenSSL session and prove the driver's retry arbitration.
+    client->force_next_want_for_test(OpenSslDriver::OperationForTest::write,
+                                     EngineWant::read);
+    auto scripted_write = client->write_step(reply);
+    assert(scripted_write.want == EngineWant::read);
+    const auto independent_read = client->read_step();
+    assert(independent_read.want == EngineWant::read);
+    auto actual_write_retry = client->retry_write();
+    assert(actual_write_retry.want == EngineWant::complete);
+    client_to_server.progress(*client, *server);
+    auto received_retry_payload = server->retry_read();
+    assert(received_retry_payload.want == EngineWant::complete);
+    assert(received_retry_payload.bytes == reply.size());
+    auto retry_payload = server->take_plaintext(reply_plaintext);
+    assert(retry_payload && retry_payload.value() == reply.size());
+    auto retry_reply_write = server->write_step(reply);
+    assert(retry_reply_write.want == EngineWant::complete);
+    server_to_client.progress(*server, *client);
+    auto completed_independent_read = client->retry_read();
+    assert(completed_independent_read.want == EngineWant::complete);
+    assert(completed_independent_read.bytes == reply.size());
+    auto independent_plaintext = client->take_plaintext(reply_plaintext);
+    assert(independent_plaintext && independent_plaintext.value() == reply.size());
+#endif
 
     std::array<std::byte, OpenSslDriver::buffer_capacity> client_wire{};
     std::array<std::byte, OpenSslDriver::buffer_capacity> server_wire{};
@@ -522,6 +579,78 @@ namespace
     }
     assert(client_shutdown.want == EngineWant::complete);
     assert(server_shutdown.want == EngineWant::complete);
+  }
+
+  void destroyed_channel_retains_active_child(bool cooperative)
+  {
+    Contexts contexts;
+    auto provider_result = cooperative ? Provider::create_cooperative() : Provider::create();
+    assert(provider_result);
+    auto provider = provider_result.take();
+    int sockets[2]{-1, -1};
+    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
+                        0, sockets) == 0);
+    auto client_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[0]);
+    auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
+    sockets[0] = sockets[1] = -1;
+    auto client_claim = NetworkAccess::claim_tcp_for_tls(std::move(client_connection));
+    auto server_claim = NetworkAccess::claim_tcp_for_tls(std::move(server_connection));
+    assert(client_claim && server_claim);
+    auto client_result = PrivateChannel::create(client_claim.take(), contexts.client, false);
+    auto server_result = PrivateChannel::create(server_claim.take(), contexts.server, true);
+    assert(client_result && server_result);
+    auto client = client_result.take();
+    auto server = server_result.take();
+    auto client_handshake = std::make_shared<Observation>();
+    auto server_handshake = std::make_shared<Observation>();
+    [[maybe_unused]] auto client_handshake_task = observe(client->handshake(), client_handshake);
+    [[maybe_unused]] auto server_handshake_task = observe(server->handshake(), server_handshake);
+    if (cooperative)
+    {
+      for (unsigned turn = 0; turn < 30000 &&
+           (!client_handshake->done() || !server_handshake->done()); ++turn)
+        assert(provider.poll());
+    }
+    else
+    {
+      assert(client_handshake->wait_for(std::chrono::seconds(5)));
+      assert(server_handshake->wait_for(std::chrono::seconds(5)));
+    }
+    assert(client_handshake->status() == vix::CompletionStatus::Success);
+    assert(server_handshake->status() == vix::CompletionStatus::Success);
+
+    std::array<std::byte, 4> inbound{};
+    auto read_observation = std::make_shared<ReadObservation>();
+    [[maybe_unused]] auto read_task = observe_read(server->read(inbound), read_observation);
+    server.reset();
+
+    constexpr std::array<std::byte, 4> payload{
+        std::byte{'l'}, std::byte{'i'}, std::byte{'f'}, std::byte{'e'}};
+    auto write_observation = std::make_shared<Observation>();
+    [[maybe_unused]] auto write_task = observe(client->write(payload), write_observation);
+    if (cooperative)
+    {
+      for (unsigned turn = 0; turn < 30000 &&
+           (!read_observation->done() || !write_observation->done()); ++turn)
+        assert(provider.poll());
+    }
+    else
+    {
+      assert(read_observation->wait_for(std::chrono::seconds(5)));
+      assert(write_observation->wait_for(std::chrono::seconds(5)));
+    }
+    assert(write_observation->status() == vix::CompletionStatus::Success);
+    {
+      std::lock_guard lock(read_observation->mutex);
+      assert(read_observation->completion);
+      assert(read_observation->completion->status() == vix::CompletionStatus::Success);
+      assert(read_observation->completion->value() == payload.size());
+    }
+    assert(inbound == payload);
+    client->close();
+    client.reset();
+    for (unsigned turn = 0; turn < 100 && provider.poll(); ++turn) {}
+    assert(provider.shutdown());
   }
 
   void network_children_retire_before_parent(bool cooperative)
@@ -1570,6 +1699,8 @@ int main()
   vix::tls::TlsServerOptions invalid_server_options{};
   assert(!vix::tls::TlsServerConfig::create(std::move(invalid_server_options)));
   memory_bio_handshake_and_retry_contract();
+  destroyed_channel_retains_active_child(true);
+  destroyed_channel_retains_active_child(false);
   network_children_retire_before_parent(true);
   network_children_retire_before_parent(false);
   logical_read_write_full_duplex(true);

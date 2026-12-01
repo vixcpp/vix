@@ -5,11 +5,44 @@
 #include <openssl/x509v3.h>
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <new>
 
 namespace vix::tls::detail
 {
+#ifdef VIX_TLS_TEST_HOOKS
+  namespace
+  {
+    std::atomic<unsigned> creation_failure_for_test{};
+    bool consume_creation_failure_for_test(unsigned stage) noexcept
+    {
+      return creation_failure_for_test.compare_exchange_strong(
+          stage, 0, std::memory_order_acq_rel, std::memory_order_acquire);
+    }
+  }
+
+  void OpenSslDriver::fail_next_creation_for_test(unsigned stage) noexcept
+  {
+    creation_failure_for_test.store(stage, std::memory_order_release);
+  }
+
+  void OpenSslDriver::fail_next_engine_call_for_test(
+      vix::ErrorIdentity identity) noexcept
+  {
+    std::lock_guard lock(mutex_);
+    injected_failure_for_test_ = identity;
+  }
+
+  void OpenSslDriver::force_next_want_for_test(
+      OperationForTest operation, EngineWant want) noexcept
+  {
+    std::lock_guard lock(mutex_);
+    if (want == EngineWant::read || want == EngineWant::write)
+      scripted_want_for_test_ = ScriptedWantForTest{operation, want};
+  }
+#endif
+
   namespace
   {
     EngineProgress failure(vix::ErrorIdentity identity = backend_failure) noexcept
@@ -35,6 +68,10 @@ namespace vix::tls::detail
     std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> context_ref{
         context, SSL_CTX_free};
 
+#ifdef VIX_TLS_TEST_HOOKS
+    if (consume_creation_failure_for_test(1))
+      return vix::Error{backend_failure, "injected TLS session allocation failure"};
+#endif
     std::unique_ptr<SSL, decltype(&SSL_free)> session{SSL_new(context), SSL_free};
     if (!session)
       return vix::Error{backend_failure, "OpenSSL session allocation failed"};
@@ -51,6 +88,10 @@ namespace vix::tls::detail
     std::unique_ptr<BIO, BioDeleter> network_bio;
     BIO *ssl_bio_raw{};
     BIO *network_bio_raw{};
+#ifdef VIX_TLS_TEST_HOOKS
+    if (consume_creation_failure_for_test(2))
+      return vix::Error{backend_failure, "injected TLS BIO initialization failure"};
+#endif
     if (BIO_new_bio_pair(&ssl_bio_raw, bio_capacity,
                          &network_bio_raw, bio_capacity) != 1)
     {
@@ -91,10 +132,14 @@ namespace vix::tls::detail
       SSL_set_connect_state(session.get());
     }
 
+#ifdef VIX_TLS_TEST_HOOKS
+    if (consume_creation_failure_for_test(3))
+      return vix::Error{resource_limit, "injected TLS driver allocation failure"};
+#endif
     auto *driver = new (std::nothrow) OpenSslDriver(
         context_ref.release(), session.release(), network_bio.release());
     if (driver == nullptr)
-      return vix::Error{backend_failure, "TLS driver allocation failed"};
+      return vix::Error{resource_limit, "TLS driver allocation failed"};
     return std::unique_ptr<OpenSslDriver>{driver};
   }
 
@@ -136,6 +181,46 @@ namespace vix::tls::detail
     else if (call == PendingCall::write &&
              read_pending_.active && read_pending_.want == EngineWant::write)
       return failure(operation_conflict);
+
+#ifdef VIX_TLS_TEST_HOOKS
+    if (injected_failure_for_test_)
+    {
+      const auto identity = *injected_failure_for_test_;
+      injected_failure_for_test_.reset();
+      if (call == PendingCall::handshake)
+        handshake_pending_ = false;
+      else if (call == PendingCall::read)
+        read_pending_ = {};
+      else if (call == PendingCall::write)
+        write_pending_ = {};
+      else
+      {
+        shutdown_pending_ = {};
+        shutdown_started_ = false;
+      }
+      return failure(identity);
+    }
+    const auto test_operation = call == PendingCall::handshake
+                                    ? OperationForTest::handshake
+                                : call == PendingCall::shutdown
+                                    ? OperationForTest::shutdown
+                                : call == PendingCall::read
+                                    ? OperationForTest::read
+                                    : OperationForTest::write;
+    if (scripted_want_for_test_ &&
+        scripted_want_for_test_->operation == test_operation)
+    {
+      const auto want = scripted_want_for_test_->want;
+      scripted_want_for_test_.reset();
+      if (call == PendingCall::read)
+        read_pending_ = {true, want};
+      else if (call == PendingCall::write)
+        write_pending_ = {true, want};
+      else if (call == PendingCall::shutdown)
+        shutdown_pending_ = {true, want};
+      return {want, 0, backend_failure, 0};
+    }
+#endif
 
     ERR_clear_error();
     int result{};

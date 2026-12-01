@@ -265,6 +265,10 @@ if (VIX_BUILD_TLS_EXPERIMENTAL OR VIX_BUILD_TLS_I0B_TESTS)
   target_link_libraries(vix_tls_experimental
     PUBLIC vix::network vix::standard
     PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+  if (VIX_BUILD_TLS_I0B_TESTS)
+    # Private fault injection is compiled only into the opt-in TLS test build.
+    target_compile_definitions(vix_tls_experimental PRIVATE VIX_TLS_TEST_HOOKS=1)
+  endif()
   # Keep the build-tree and installed target spelling aligned without exposing
   # backend or Network-private include directories to consumers.
   set_target_properties(vix_tls_experimental PROPERTIES

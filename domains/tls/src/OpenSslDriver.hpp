@@ -10,6 +10,9 @@
 #include <mutex>
 #include <span>
 #include <string_view>
+#ifdef VIX_TLS_TEST_HOOKS
+#include <optional>
+#endif
 
 typedef struct ssl_ctx_st SSL_CTX;
 typedef struct ssl_st SSL;
@@ -55,6 +58,16 @@ namespace vix::tls::detail
       bool pending{};
       EngineWant pending_want{EngineWant::complete};
     };
+
+#ifdef VIX_TLS_TEST_HOOKS
+    // Private state-machine fault injection. It returns a WANT result before
+    // entering SSL; it does not establish OpenSSL/backend behavior.
+    enum class OperationForTest { handshake, shutdown, read, write };
+    static void fail_next_creation_for_test(unsigned stage) noexcept;
+    void fail_next_engine_call_for_test(vix::ErrorIdentity identity) noexcept;
+    void force_next_want_for_test(OperationForTest operation,
+                                  EngineWant want) noexcept;
+#endif
 
     static vix::Result<std::unique_ptr<OpenSslDriver>> create(
         SSL_CTX *context, bool server_role,
@@ -108,6 +121,15 @@ namespace vix::tls::detail
     bool shutdown_started_{};
     bool shutdown_complete_{};
     PendingDirection shutdown_pending_{};
+#ifdef VIX_TLS_TEST_HOOKS
+    struct ScriptedWantForTest
+    {
+      OperationForTest operation{};
+      EngineWant want{};
+    };
+    std::optional<vix::ErrorIdentity> injected_failure_for_test_;
+    std::optional<ScriptedWantForTest> scripted_want_for_test_;
+#endif
     int last_shutdown_result_{};
     int last_shutdown_error_{};
     std::size_t last_shutdown_ciphertext_{};
