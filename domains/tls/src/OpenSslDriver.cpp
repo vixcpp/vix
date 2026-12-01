@@ -2,6 +2,7 @@
 
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#include <openssl/x509v3.h>
 
 #include <algorithm>
 #include <climits>
@@ -70,6 +71,10 @@ namespace vix::tls::detail
       if (!expected_identity.empty())
       {
         X509_VERIFY_PARAM *parameters = SSL_get0_param(session.get());
+        if (!identity_is_ip)
+          X509_VERIFY_PARAM_set_hostflags(
+              parameters, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT |
+                              X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
         const int configured = identity_is_ip
             ? X509_VERIFY_PARAM_set1_ip_asc(parameters,
                                             std::string{expected_identity}.c_str())

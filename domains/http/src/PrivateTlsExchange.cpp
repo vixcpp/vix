@@ -280,8 +280,13 @@ namespace vix::http::detail
               // response was received. A bare TLS EOF at this point cannot
               // truncate that response; preserve its validated result.
               if (shutdown.status() == vix::CompletionStatus::Failure &&
-                  shutdown.error().identity() == vix::tls::peer_truncated)
+                  (shutdown.error().identity() == vix::tls::peer_truncated ||
+                   shutdown.error().identity() == vix::network::peer_closed))
               {
+                // A peer may close its TCP side before our reciprocal alert
+                // can be sent. Network preserves that send-side identity;
+                // the already-complete HTTP framing independently proves the
+                // response body boundary, as allowed by RFC 9112 Section 9.8.
                 finish(state, parent,
                        vix::Completion<ExchangeResponse>{std::move(response)});
                 co_return;

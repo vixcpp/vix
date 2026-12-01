@@ -244,7 +244,10 @@ if (VIX_BUILD_TLS_EXPERIMENTAL OR VIX_BUILD_TLS_I0B_TESTS)
   if (NOT VIX_HAS_NETWORK OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "Experimental TLS currently requires the Linux Network provider.")
   endif()
-  find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
+  # OpenSSL 3.0 reached public EOL in September 2026. Keep the experimental
+  # backend on a maintained LTS line; patch updates remain the packager's
+  # responsibility and should track the latest supported security release.
+  find_package(OpenSSL 3.5.9...<3.6 REQUIRED COMPONENTS SSL Crypto)
   add_library(vix_tls_experimental STATIC
     domains/tls/src/OpenSslDriver.cpp
     domains/tls/src/PrivateChannel.cpp
@@ -448,6 +451,7 @@ if (VIX_BUILD_TESTS)
         "-DVIX_BINARY_DIR=${CMAKE_BINARY_DIR}"
         "-DVIX_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
         "-DVIX_CONFIGURATION=$<CONFIG>"
+        "-DVIX_OPENSSL_ROOT_DIR=${OPENSSL_ROOT_DIR}"
         "-DVIX_SANITIZER_LINK_FLAGS=${_vix_package_sanitizer_link_flags}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VixTlsPackageTest.cmake"
     )
@@ -460,6 +464,7 @@ if (VIX_BUILD_TESTS)
         "-DVIX_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
         "-DVIX_CONFIGURATION=$<CONFIG>"
         "-DVIX_EXPECT_HTTPS=${VIX_HAS_HTTP_TLS_EXPERIMENTAL}"
+        "-DVIX_OPENSSL_ROOT_DIR=${OPENSSL_ROOT_DIR}"
         "-DVIX_SANITIZER_LINK_FLAGS=${_vix_package_sanitizer_link_flags}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VixHttpPackageTest.cmake"
     )

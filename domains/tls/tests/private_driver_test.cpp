@@ -44,6 +44,16 @@ using namespace vix::network::detail;
 
 namespace
 {
+  struct CertificateOptions
+  {
+    std::string common_name{"vix-test.invalid"};
+    std::string subject_alt_name{"DNS:vix-test.invalid,IP:127.0.0.1"};
+    std::string extended_key_usage{"serverAuth"};
+    long not_before_offset{-60};
+    long not_after_offset{3600};
+    bool mismatched_issuer{};
+  };
+
   struct Contexts
   {
     SSL_CTX *client{SSL_CTX_new(TLS_client_method())};
@@ -51,10 +61,10 @@ namespace
     EVP_PKEY *key{};
     X509 *certificate{};
 
-    Contexts()
+    explicit Contexts(const CertificateOptions &options = {})
     {
       assert(client != nullptr && server != nullptr);
-      SSL_CTX_set_verify(client, SSL_VERIFY_NONE, nullptr); // Feasibility fixture only.
+      SSL_CTX_set_verify(client, SSL_VERIFY_PEER, nullptr);
       EVP_PKEY_CTX *key_context = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr);
       assert(key_context != nullptr);
       assert(EVP_PKEY_keygen_init(key_context) == 1);
@@ -66,14 +76,28 @@ namespace
       assert(certificate != nullptr);
       assert(X509_set_version(certificate, 2) == 1);
       assert(ASN1_INTEGER_set(X509_get_serialNumber(certificate), 1) == 1);
-      assert(X509_gmtime_adj(X509_getm_notBefore(certificate), -60) != nullptr);
-      assert(X509_gmtime_adj(X509_getm_notAfter(certificate), 3600) != nullptr);
+      assert(X509_gmtime_adj(X509_getm_notBefore(certificate),
+                             options.not_before_offset) != nullptr);
+      assert(X509_gmtime_adj(X509_getm_notAfter(certificate),
+                             options.not_after_offset) != nullptr);
       assert(X509_set_pubkey(certificate, key) == 1);
       X509_NAME *name = X509_get_subject_name(certificate);
-      constexpr unsigned char common_name[] = "vix-test.invalid";
-      assert(X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, common_name,
+      assert(X509_NAME_add_entry_by_txt(
+          name, "CN", MBSTRING_ASC,
+          reinterpret_cast<const unsigned char *>(options.common_name.c_str()),
                                         -1, -1, 0) == 1);
-      assert(X509_set_issuer_name(certificate, name) == 1);
+      X509_NAME *issuer = name;
+      X509_NAME *other_issuer = nullptr;
+      if (options.mismatched_issuer)
+      {
+        other_issuer = X509_NAME_new();
+        assert(other_issuer != nullptr);
+        constexpr unsigned char issuer_name[] = "wrong-issuer.invalid";
+        assert(X509_NAME_add_entry_by_txt(other_issuer, "CN", MBSTRING_ASC,
+                                          issuer_name, -1, -1, 0) == 1);
+        issuer = other_issuer;
+      }
+      assert(X509_set_issuer_name(certificate, issuer) == 1);
       X509V3_CTX extension_context{};
       X509V3_set_ctx(&extension_context, certificate, certificate, nullptr, nullptr, 0);
       char basic_constraints_text[] = "critical,CA:TRUE";
@@ -83,14 +107,32 @@ namespace
       assert(basic_constraints != nullptr);
       assert(X509_add_ext(certificate, basic_constraints, -1) == 1);
       X509_EXTENSION_free(basic_constraints);
-      char subject_alt_name_text[] = "DNS:vix-test.invalid,IP:127.0.0.1";
-      X509_EXTENSION *subject_alt_name = X509V3_EXT_conf_nid(
-          nullptr, &extension_context, NID_subject_alt_name,
-          subject_alt_name_text);
-      assert(subject_alt_name != nullptr);
-      assert(X509_add_ext(certificate, subject_alt_name, -1) == 1);
-      X509_EXTENSION_free(subject_alt_name);
+      if (!options.subject_alt_name.empty())
+      {
+        auto san_text = options.subject_alt_name;
+        X509_EXTENSION *subject_alt_name = X509V3_EXT_conf_nid(
+            nullptr, &extension_context, NID_subject_alt_name,
+            san_text.data());
+        assert(subject_alt_name != nullptr);
+        assert(X509_add_ext(certificate, subject_alt_name, -1) == 1);
+        X509_EXTENSION_free(subject_alt_name);
+      }
+      auto extended_key_usage_text = options.extended_key_usage;
+      X509_EXTENSION *extended_key_usage = X509V3_EXT_conf_nid(
+          nullptr, &extension_context, NID_ext_key_usage,
+          extended_key_usage_text.data());
+      assert(extended_key_usage != nullptr);
+      assert(X509_add_ext(certificate, extended_key_usage, -1) == 1);
+      X509_EXTENSION_free(extended_key_usage);
+      if (other_issuer != nullptr)
+        X509_NAME_free(other_issuer);
       assert(X509_sign(certificate, key, EVP_sha256()) > 0);
+      assert(X509_STORE_add_cert(SSL_CTX_get_cert_store(client), certificate) == 1);
+      assert(X509_VERIFY_PARAM_set1_host(SSL_CTX_get0_param(client),
+                                         "vix-test.invalid", 0) == 1);
+      X509_VERIFY_PARAM_set_hostflags(
+          SSL_CTX_get0_param(client), X509_CHECK_FLAG_NEVER_CHECK_SUBJECT |
+                                          X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
       assert(SSL_CTX_use_certificate(server, certificate) == 1);
       assert(SSL_CTX_use_PrivateKey(server, key) == 1);
       assert(SSL_CTX_check_private_key(server) == 1);
@@ -672,6 +714,29 @@ namespace
     std::array<std::byte, 4> cancelled_buffer{};
     [[maybe_unused]] auto cancelled_read_task = observe_read(
         server->read(cancelled_buffer, read_cancellation.token()), cancelled_read);
+    std::array<std::byte, 4> competing_read_buffer{};
+    auto competing_read = std::make_shared<ReadObservation>();
+    [[maybe_unused]] auto competing_read_task = observe_read(
+        server->read(competing_read_buffer), competing_read);
+    assert(competing_read->done());
+    {
+      std::lock_guard lock(competing_read->mutex);
+      assert(competing_read->completion);
+      assert(competing_read->completion->status() == vix::CompletionStatus::Failure);
+      assert(competing_read->completion->error().identity() ==
+             vix::tls::operation_conflict);
+    }
+    auto shutdown_during_read = std::make_shared<Observation>();
+    [[maybe_unused]] auto shutdown_during_read_task = observe(
+        server->shutdown(), shutdown_during_read);
+    assert(shutdown_during_read->done());
+    {
+      std::lock_guard lock(shutdown_during_read->mutex);
+      assert(shutdown_during_read->completion->status() ==
+             vix::CompletionStatus::Failure);
+      assert(shutdown_during_read->completion->error().identity() ==
+             vix::tls::operation_conflict);
+    }
     if (cooperative)
     {
       for (unsigned turn = 0; turn < 8; ++turn)
@@ -703,7 +768,10 @@ namespace
       assert(cancelled_read->completion->status() == vix::CompletionStatus::Cancelled);
     }
 
-    const auto read_deadline = vix::Deadline::after(vix::Duration::milliseconds(20));
+    // Leave a deliberate arm window for the background provider before this
+    // deadline expires; the test waits until both TLS and transport records
+    // are active before checking deadline completion.
+    const auto read_deadline = vix::Deadline::after(vix::Duration::milliseconds(500));
     auto timed_read = std::make_shared<ReadObservation>();
     const auto before_timed_read = core->active_operations_for_test();
     [[maybe_unused]] auto timed_read_task = observe_read(
@@ -778,6 +846,28 @@ namespace
       auto cancelled_write = std::make_shared<Observation>();
       [[maybe_unused]] auto cancelled_write_task = observe(
           client->write(cancelled_payload, write_cancellation.token()), cancelled_write);
+      auto competing_write = std::make_shared<Observation>();
+      [[maybe_unused]] auto competing_write_task = observe(
+          client->write(cancelled_payload), competing_write);
+      assert(competing_write->done());
+      {
+        std::lock_guard lock(competing_write->mutex);
+        assert(competing_write->completion->status() ==
+               vix::CompletionStatus::Failure);
+        assert(competing_write->completion->error().identity() ==
+               vix::tls::operation_conflict);
+      }
+      auto shutdown_during_write = std::make_shared<Observation>();
+      [[maybe_unused]] auto shutdown_during_write_task = observe(
+          client->shutdown(), shutdown_during_write);
+      assert(shutdown_during_write->done());
+      {
+        std::lock_guard lock(shutdown_during_write->mutex);
+        assert(shutdown_during_write->completion->status() ==
+               vix::CompletionStatus::Failure);
+        assert(shutdown_during_write->completion->error().identity() ==
+               vix::tls::operation_conflict);
+      }
       assert(!cancelled_write->done());
       const auto pending_write_until = std::chrono::steady_clock::now() +
                                        std::chrono::seconds(2);
@@ -1003,10 +1093,153 @@ namespace
     assert(provider.shutdown());
   }
 
-  void public_authenticated_channel(bool cooperative, bool identity_matches,
-                                    bool trust_fixture, bool identity_is_ip = false)
+  void shutdown_interruption(bool cooperative, bool deadline_case)
   {
     Contexts credentials;
+    PemCredentials pem{credentials};
+    vix::tls::TlsClientOptions client_options;
+    client_options.expected_peer = {vix::tls::PeerIdentityKind::dns_name,
+                                    "vix-test.invalid"};
+    client_options.use_system_trust = false;
+    client_options.ca_file = pem.certificate_path;
+    auto client_config = vix::tls::TlsClientConfig::create(std::move(client_options));
+    assert(client_config);
+    vix::tls::TlsServerOptions server_options;
+    server_options.certificate_chain_file = pem.certificate_path;
+    server_options.private_key_file = pem.key_path;
+    auto server_config = vix::tls::TlsServerConfig::create(std::move(server_options));
+    assert(server_config);
+
+    auto provider_result = cooperative ? Provider::create_cooperative() : Provider::create();
+    assert(provider_result);
+    auto provider = provider_result.take();
+    int sockets[2]{-1, -1};
+    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
+                        0, sockets) == 0);
+    auto client_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[0]);
+    auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
+    sockets[0] = sockets[1] = -1;
+    auto client_result = vix::tls::TlsChannel::create_client(
+        std::move(client_connection), client_config.value());
+    auto server_result = vix::tls::TlsChannel::create_server(
+        std::move(server_connection), server_config.value());
+    assert(client_result && server_result);
+    auto client = client_result.take();
+    auto server = server_result.take();
+
+    auto client_handshake = std::make_shared<Observation>();
+    auto server_handshake = std::make_shared<Observation>();
+    [[maybe_unused]] auto client_handshake_task = observe(
+        client.handshake(), client_handshake);
+    [[maybe_unused]] auto server_handshake_task = observe(
+        server.handshake(), server_handshake);
+    if (cooperative)
+    {
+      for (unsigned turn = 0; turn < 30000 &&
+           (!client_handshake->done() || !server_handshake->done()); ++turn)
+        assert(provider.poll());
+    }
+    else
+    {
+      assert(client_handshake->wait_for(std::chrono::seconds(5)));
+      assert(server_handshake->wait_for(std::chrono::seconds(5)));
+    }
+    assert(client_handshake->status() == vix::CompletionStatus::Success);
+    assert(server_handshake->status() == vix::CompletionStatus::Success);
+
+    vix::CancellationSource cancellation;
+    vix::network::OperationOptions options;
+    const auto deadline = vix::Deadline::after(vix::Duration::milliseconds(30));
+    if (deadline_case)
+      options.deadline = deadline;
+    else
+      options.cancellation = cancellation.token();
+    auto shutdown = std::make_shared<Observation>();
+    [[maybe_unused]] auto shutdown_task = observe(
+        client.shutdown(std::move(options)), shutdown);
+    const auto core = NetworkAccess::core_for_test(provider);
+    if (cooperative)
+    {
+      for (unsigned turn = 0; turn < 16 &&
+           core->active_operations_for_test() < 2; ++turn)
+        assert(provider.poll());
+    }
+    else
+    {
+      const auto armed_until = std::chrono::steady_clock::now() +
+                               std::chrono::seconds(2);
+      while (core->active_operations_for_test() < 2 &&
+             std::chrono::steady_clock::now() < armed_until)
+        std::this_thread::yield();
+    }
+    assert(core->active_operations_for_test() >= 2);
+    assert(!shutdown->done());
+    if (deadline_case)
+    {
+      const auto reached_by = std::chrono::steady_clock::now() +
+                              std::chrono::seconds(1);
+      while (!deadline.reached() && std::chrono::steady_clock::now() < reached_by)
+        std::this_thread::yield();
+      assert(deadline.reached());
+    }
+    else
+      assert(cancellation.request_cancel());
+
+    if (cooperative)
+    {
+      for (unsigned turn = 0; turn < 1000 && !shutdown->done(); ++turn)
+        assert(provider.poll());
+    }
+    else
+      assert(shutdown->wait_for(std::chrono::seconds(5)));
+    assert(shutdown->done());
+    {
+      std::lock_guard lock(shutdown->mutex);
+      assert(shutdown->completion);
+      if (deadline_case)
+      {
+        assert(shutdown->completion->status() == vix::CompletionStatus::Failure);
+        assert(shutdown->completion->error().identity() == timed_out);
+      }
+      else
+        assert(shutdown->completion->status() == vix::CompletionStatus::Cancelled);
+    }
+    auto later_send = std::make_shared<Observation>();
+    [[maybe_unused]] auto later_send_task = observe(
+        client.send(std::span<const std::byte>{}), later_send);
+    assert(later_send->done());
+    {
+      std::lock_guard lock(later_send->mutex);
+      assert(later_send->completion->status() == vix::CompletionStatus::Failure);
+      assert(later_send->completion->error().identity() == vix::tls::channel_closed);
+    }
+    client.close();
+    server.close();
+    if (cooperative)
+    {
+      for (unsigned turn = 0; turn < 1000; ++turn)
+        assert(provider.poll());
+    }
+    else
+    {
+      const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      while (core->active_resources_for_test() != 0 &&
+             std::chrono::steady_clock::now() < until)
+        std::this_thread::yield();
+      assert(core->active_resources_for_test() == 0);
+    }
+    assert(provider.shutdown());
+  }
+
+  void public_authenticated_channel(
+      bool cooperative, bool identity_matches, bool trust_fixture,
+      bool identity_is_ip = false, CertificateOptions certificate_options = {},
+      std::string expected_dns_identity = "vix-test.invalid",
+      std::optional<vix::tls::TlsVersion> client_version = {},
+      std::optional<vix::tls::TlsVersion> server_version = {},
+      std::optional<vix::ErrorIdentity> expected_failure = {})
+  {
+    Contexts credentials{certificate_options};
     PemCredentials pem{credentials};
     vix::tls::TlsClientOptions client_options;
     client_options.expected_peer = {
@@ -1014,18 +1247,28 @@ namespace
                        : vix::tls::PeerIdentityKind::dns_name,
         identity_is_ip
             ? (identity_matches ? "127.0.0.1" : "127.0.0.2")
-            : (identity_matches ? "vix-test.invalid" : "wrong-test.invalid")};
+            : (identity_matches ? expected_dns_identity : "wrong-test.invalid")};
     client_options.use_system_trust = trust_fixture;
     if (!trust_fixture)
       client_options.ca_file = pem.certificate_path;
     // An explicit SNI value differs from the reference identity to check that
     // SNI is not accidentally used as the certificate verification name.
     client_options.server_name = "sni-test.invalid";
+    if (client_version)
+    {
+      client_options.minimum_version = *client_version;
+      client_options.maximum_version = *client_version;
+    }
     auto client_config = vix::tls::TlsClientConfig::create(std::move(client_options));
     assert(client_config);
     vix::tls::TlsServerOptions server_options;
     server_options.certificate_chain_file = pem.certificate_path;
     server_options.private_key_file = pem.key_path;
+    if (server_version)
+    {
+      server_options.minimum_version = *server_version;
+      server_options.maximum_version = *server_version;
+    }
     auto server_config = vix::tls::TlsServerConfig::create(std::move(server_options));
     assert(server_config);
 
@@ -1091,18 +1334,20 @@ namespace
       assert(client_handshake->wait_for(std::chrono::seconds(5)));
       assert(server_handshake->wait_for(std::chrono::seconds(5)));
     }
-    if (!identity_matches || trust_fixture)
+    const bool expect_success = !expected_failure && identity_matches && !trust_fixture &&
+                                (!client_version || !server_version ||
+                                 *client_version == *server_version);
+    if (!expect_success)
     {
       {
         std::lock_guard lock(client_handshake->mutex);
         assert(client_handshake->completion);
         assert(client_handshake->completion->status() == vix::CompletionStatus::Failure);
-        if (!identity_matches)
-          assert(client_handshake->completion->error().identity() ==
-                 vix::tls::peer_identity_mismatch);
-        else
-          assert(client_handshake->completion->error().identity() ==
-                 vix::tls::authentication_failed);
+        const auto required_identity = expected_failure.value_or(
+            !identity_matches ? vix::tls::peer_identity_mismatch :
+            trust_fixture ? vix::tls::authentication_failed :
+                            vix::tls::protocol_failure);
+        assert(client_handshake->completion->error().identity() == required_identity);
       }
       client.close();
       server.close();
@@ -1111,6 +1356,36 @@ namespace
     {
       assert(client_handshake->status() == vix::CompletionStatus::Success);
       assert(server_handshake->status() == vix::CompletionStatus::Success);
+      auto repeated_handshake = std::make_shared<Observation>();
+      [[maybe_unused]] auto repeated_handshake_task = observe(
+          client.handshake(), repeated_handshake);
+      assert(repeated_handshake->done());
+      {
+        std::lock_guard lock(repeated_handshake->mutex);
+        assert(repeated_handshake->completion->status() ==
+               vix::CompletionStatus::Failure);
+        assert(repeated_handshake->completion->error().identity() ==
+               vix::tls::operation_conflict);
+      }
+
+      vix::tls::TlsChannel moved_client{std::move(client)};
+      client.close();
+      client = std::move(moved_client);
+      std::array<std::byte, 0> empty{};
+      auto empty_send = std::make_shared<Observation>();
+      auto empty_receive = std::make_shared<ReadObservation>();
+      [[maybe_unused]] auto empty_send_task = observe(client.send(empty), empty_send);
+      [[maybe_unused]] auto empty_receive_task = observe_read(
+          client.receive(empty), empty_receive);
+      assert(empty_send->done() && empty_receive->done());
+      assert(empty_send->status() == vix::CompletionStatus::Success);
+      {
+        std::lock_guard lock(empty_receive->mutex);
+        assert(empty_receive->completion->status() ==
+               vix::CompletionStatus::Success);
+        assert(empty_receive->completion->take() == 0);
+      }
+
       std::array<std::byte, OpenSslDriver::buffer_capacity + 1> oversized_plaintext{};
       auto oversized_send = std::make_shared<Observation>();
       [[maybe_unused]] auto oversized_task = observe(
@@ -1177,6 +1452,19 @@ namespace
       }
       assert(client_shutdown->status() == vix::CompletionStatus::Success);
       assert(server_shutdown->status() == vix::CompletionStatus::Success);
+      client.close();
+      client.close();
+      auto after_close = std::make_shared<Observation>();
+      [[maybe_unused]] auto after_close_task = observe(
+          client.send(std::span<const std::byte>{}), after_close);
+      assert(after_close->done());
+      {
+        std::lock_guard lock(after_close->mutex);
+        assert(after_close->completion->status() ==
+               vix::CompletionStatus::Failure);
+        assert(after_close->completion->error().identity() ==
+               vix::tls::channel_closed);
+      }
     }
     if (cooperative)
     {
@@ -1196,6 +1484,85 @@ namespace
   }
 }
 
+namespace
+{
+  void tls_configuration_rejects_unsupported_trust_and_identity()
+  {
+    vix::tls::TlsClientOptions no_roots;
+    no_roots.expected_peer = {vix::tls::PeerIdentityKind::dns_name,
+                              "vix-test.invalid"};
+    no_roots.use_system_trust = false;
+    auto no_roots_result = vix::tls::TlsClientConfig::create(std::move(no_roots));
+    assert(!no_roots_result &&
+           no_roots_result.error().identity() == vix::tls::invalid_configuration);
+
+    vix::tls::TlsClientOptions malformed_ca;
+    malformed_ca.expected_peer = {vix::tls::PeerIdentityKind::dns_name,
+                                  "vix-test.invalid"};
+    malformed_ca.use_system_trust = false;
+    char ca_template[] = "/tmp/vix-tls-invalid-ca-XXXXXX";
+    const int ca_fd = ::mkstemp(ca_template);
+    assert(ca_fd >= 0);
+    constexpr char malformed_pem[] = "not a PEM certificate\n";
+    assert(::write(ca_fd, malformed_pem, sizeof(malformed_pem) - 1) ==
+           static_cast<ssize_t>(sizeof(malformed_pem) - 1));
+    assert(::close(ca_fd) == 0);
+    malformed_ca.ca_file = ca_template;
+    auto malformed_result = vix::tls::TlsClientConfig::create(std::move(malformed_ca));
+    assert(!malformed_result &&
+           malformed_result.error().identity() == vix::tls::invalid_configuration);
+    assert(::unlink(ca_template) == 0);
+
+    for (auto invalid_identity : {
+             vix::tls::PeerIdentity{vix::tls::PeerIdentityKind::dns_name,
+                                    "*.vix-test.invalid"},
+             vix::tls::PeerIdentity{vix::tls::PeerIdentityKind::dns_name,
+                                    "bad..vix-test.invalid"},
+             vix::tls::PeerIdentity{vix::tls::PeerIdentityKind::ip_address,
+                                    "127.0.0.999"}})
+    {
+      vix::tls::TlsClientOptions options;
+      options.expected_peer = std::move(invalid_identity);
+      options.ca_file = "/nonexistent/vix-test-ca.pem";
+      options.use_system_trust = false;
+      auto result = vix::tls::TlsClientConfig::create(std::move(options));
+      assert(!result && result.error().identity() == vix::tls::invalid_configuration);
+    }
+
+    vix::tls::TlsClientOptions invalid_sni;
+    invalid_sni.expected_peer = {vix::tls::PeerIdentityKind::ip_address,
+                                 "127.0.0.1"};
+    invalid_sni.ca_file = "/nonexistent/vix-test-ca.pem";
+    invalid_sni.use_system_trust = false;
+    invalid_sni.server_name = "bad_name.invalid";
+    auto invalid_sni_result = vix::tls::TlsClientConfig::create(std::move(invalid_sni));
+    assert(!invalid_sni_result &&
+           invalid_sni_result.error().identity() == vix::tls::invalid_configuration);
+
+    vix::tls::TlsClientOptions bad_range;
+    bad_range.expected_peer = {vix::tls::PeerIdentityKind::dns_name,
+                               "vix-test.invalid"};
+    bad_range.minimum_version = vix::tls::TlsVersion::tls_1_3;
+    bad_range.maximum_version = vix::tls::TlsVersion::tls_1_2;
+    auto bad_range_result = vix::tls::TlsClientConfig::create(std::move(bad_range));
+    assert(!bad_range_result &&
+           bad_range_result.error().identity() == vix::tls::invalid_configuration);
+  }
+
+  void tls_server_rejects_mismatched_certificate_key()
+  {
+    Contexts first;
+    Contexts second;
+    PemCredentials first_pem{first};
+    PemCredentials second_pem{second};
+    vix::tls::TlsServerOptions options;
+    options.certificate_chain_file = first_pem.certificate_path;
+    options.private_key_file = second_pem.key_path;
+    auto result = vix::tls::TlsServerConfig::create(std::move(options));
+    assert(!result && result.error().identity() == vix::tls::invalid_configuration);
+  }
+}
+
 int main()
 {
   vix::tls::TlsClientOptions invalid_client_options{};
@@ -1211,6 +1578,10 @@ int main()
   private_channel_graceful_shutdown(false);
   private_channel_detects_truncated_eof(true);
   private_channel_detects_truncated_eof(false);
+  shutdown_interruption(true, false);
+  shutdown_interruption(false, false);
+  shutdown_interruption(true, true);
+  shutdown_interruption(false, true);
   public_authenticated_channel(true, true, false);
   public_authenticated_channel(false, true, false);
   public_authenticated_channel(true, false, false);
@@ -1220,4 +1591,56 @@ int main()
   public_authenticated_channel(true, true, false, true);
   public_authenticated_channel(false, true, false, true);
   public_authenticated_channel(true, false, false, true);
+  tls_configuration_rejects_unsupported_trust_and_identity();
+  tls_server_rejects_mismatched_certificate_key();
+
+  const auto tls12 = vix::tls::TlsVersion::tls_1_2;
+  const auto tls13 = vix::tls::TlsVersion::tls_1_3;
+  public_authenticated_channel(false, true, false, false, {},
+                               "vix-test.invalid", tls12, tls12);
+  public_authenticated_channel(false, true, false, false, {},
+                               "vix-test.invalid", tls13, tls13);
+  public_authenticated_channel(false, true, false, false, {},
+                               "vix-test.invalid", tls13, tls12,
+                               vix::tls::protocol_failure);
+
+  CertificateOptions expired;
+  expired.not_before_offset = -7200;
+  expired.not_after_offset = -3600;
+  public_authenticated_channel(false, true, false, false, expired,
+                               "vix-test.invalid", {}, {},
+                               vix::tls::authentication_failed);
+  CertificateOptions not_yet_valid;
+  not_yet_valid.not_before_offset = 3600;
+  not_yet_valid.not_after_offset = 7200;
+  public_authenticated_channel(false, true, false, false, not_yet_valid,
+                               "vix-test.invalid", {}, {},
+                               vix::tls::authentication_failed);
+  CertificateOptions invalid_chain;
+  invalid_chain.mismatched_issuer = true;
+  public_authenticated_channel(false, true, false, false, invalid_chain,
+                               "vix-test.invalid", {}, {},
+                               vix::tls::authentication_failed);
+  CertificateOptions wrong_purpose;
+  wrong_purpose.extended_key_usage = "clientAuth";
+  public_authenticated_channel(false, true, false, false, wrong_purpose,
+                               "vix-test.invalid", {}, {},
+                               vix::tls::authentication_failed);
+  CertificateOptions common_name_only;
+  common_name_only.subject_alt_name.clear();
+  public_authenticated_channel(false, true, false, false, common_name_only,
+                               "vix-test.invalid", {}, {},
+                               vix::tls::peer_identity_mismatch);
+  CertificateOptions valid_wildcard;
+  valid_wildcard.subject_alt_name = "DNS:*.test.invalid";
+  public_authenticated_channel(false, true, false, false, valid_wildcard,
+                               "node.test.invalid");
+  public_authenticated_channel(false, true, false, false, valid_wildcard,
+                               "deep.node.test.invalid", {}, {},
+                               vix::tls::peer_identity_mismatch);
+  CertificateOptions partial_wildcard;
+  partial_wildcard.subject_alt_name = "DNS:node*.test.invalid";
+  public_authenticated_channel(false, true, false, false, partial_wildcard,
+                               "node.test.invalid", {}, {},
+                               vix::tls::peer_identity_mismatch);
 }

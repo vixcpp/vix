@@ -37,6 +37,9 @@ namespace vix::tls
     TlsChannel &operator=(const TlsChannel &) = delete;
     ~TlsChannel() = default;
 
+    // After moving, the source is valid for destruction, assignment, and
+    // close(); handshake/receive/send/shutdown require a non-moved-from value.
+
     vix::network::Operation<void> handshake(
         vix::network::OperationOptions = {});
     // output is borrowed until terminal completion. Clean peer close_notify is

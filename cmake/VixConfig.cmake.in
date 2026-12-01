@@ -53,7 +53,7 @@ if (@VIX_WITH_OPENSSL@)
     endif()
   endif()
 
-  find_dependency(OpenSSL REQUIRED)
+  find_dependency(OpenSSL 3.5.9...<3.6 REQUIRED)
 
   if (NOT TARGET OpenSSL::SSL OR NOT TARGET OpenSSL::Crypto)
     message(FATAL_ERROR

@@ -377,7 +377,15 @@ namespace vix::network::detail
     std::condition_variable cv;
     bool done = false;
     bool accepted = const_cast<ProviderCore *>(this)->enqueue(kind, [&]
-                                                              {f();{std::lock_guard l(m);done=true;}cv.notify_one(); });
+                                                              {
+                                                                f();
+                                                                std::lock_guard l(m);
+                                                                done = true;
+                                                                // Keep the notifier inside the condition-variable lifetime:
+                                                                // the waiter cannot reacquire m and return until notify_one has
+                                                                // completed.
+                                                                cv.notify_one();
+                                                              });
     if (!accepted)
       return false;
     std::unique_lock l(m);
