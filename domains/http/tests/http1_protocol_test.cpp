@@ -623,6 +623,31 @@ namespace
                       MessageKind::response, "GET") == ParseError::malformed_chunk);
   }
 
+  void aggregate_message_budgets_are_enforced()
+  {
+    const std::string wire = "POST /budget HTTP/1.1\r\nHost: x\r\n"
+                             "Content-Length: 40\r\n\r\n" + std::string(40, 'b');
+    for (const bool decoded_budget : {false, true})
+    {
+      Limits limits;
+      if (decoded_budget)
+        limits.decoded_message_bytes = 64;
+      else
+        limits.serialized_message_bytes = 64;
+      Http1Parser parser{limits};
+      CHECK(parser.append(bytes(wire)) == wire.size());
+      CHECK(parser.next(MessageKind::request, {}, {}).status == ParseStatus::headers_complete);
+      std::array<std::byte, 32> output{};
+      ParseStep step{};
+      do
+      {
+        step = parser.next(MessageKind::request, {}, output);
+      } while (step.status == ParseStatus::body_data);
+      CHECK(step.status == ParseStatus::protocol_error);
+      CHECK(step.error == ParseError::message_too_large);
+    }
+  }
+
   void serialization_round_trips_and_injection_rejection()
   {
     const HeaderField request_fields[]{{"Host", "example.test"}, {"Accept", "text/plain"}};
@@ -956,6 +981,7 @@ int main()
   http10_host_and_205_semantics();
   repeated_informational_responses_are_bounded_and_make_progress();
   bounded_input_and_sticky_errors();
+  aggregate_message_budgets_are_enforced();
   serialization_round_trips_and_injection_rejection();
   fixed_seed_bounded_mutation_property_corpus();
   return 0;

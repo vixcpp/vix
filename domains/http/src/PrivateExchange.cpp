@@ -16,7 +16,7 @@ namespace vix::http::detail
 {
   namespace
   {
-    constexpr std::size_t request_limit = 8192;
+    constexpr std::size_t request_limit = 131072;
     constexpr std::size_t response_body_limit = 65536;
 
     struct ParentFrame
@@ -63,12 +63,14 @@ namespace vix::http::detail
                     std::span<const std::byte> request_bytes,
                     std::string request_method,
                     std::size_t receive_chunk_for_test,
-                    std::size_t response_body_limit_for_exchange)
+                    std::size_t response_body_limit_for_exchange,
+                    Limits parser_configuration)
           : lease(std::move(owned_lease)), provider(std::move(owned_provider)),
             request(request_bytes.begin(), request_bytes.end()),
             method(std::move(request_method)),
             receive_chunk_size(receive_chunk_for_test),
-            response_limit(response_body_limit_for_exchange)
+            response_limit(response_body_limit_for_exchange),
+            parser(std::move(parser_configuration))
       {
       }
 
@@ -78,12 +80,7 @@ namespace vix::http::detail
       std::string method;
       std::size_t receive_chunk_size{};
       std::size_t response_limit{};
-      Http1Parser parser{[]
-                         {
-                           Limits limits;
-                           limits.staged_bytes = 65536;
-                           return limits;
-                         }()};
+      Http1Parser parser;
       std::array<std::byte, max_exchange_receive_chunk> input{};
       std::array<std::byte, response_body_limit> body{};
       std::size_t body_size{};
@@ -98,10 +95,29 @@ namespace vix::http::detail
       if (state->provider->cooperative() && !state->provider->on_owner_thread())
       {
         if (!state->provider->post([state] { state->lease.close(); }))
-          std::terminate(); // A live lease prevents normal provider shutdown.
+          std::terminate();
+        parent->complete(std::move(completion));
+        return;
       }
-      else
-        state->lease.close();
+      if (!state->provider->on_owner_thread())
+      {
+        std::shared_ptr<vix::Completion<ExchangeResponse>> owned_completion;
+        try
+        {
+          owned_completion = std::make_shared<vix::Completion<ExchangeResponse>>(
+              std::move(completion));
+        }
+        catch (...)
+        {
+          std::terminate();
+        }
+        if (!state->provider->post([state, parent, owned_completion]
+                                   { state->lease.close();
+                                     parent->complete(std::move(*owned_completion)); }))
+          std::terminate(); // A live lease prevents normal provider shutdown.
+        return;
+      }
+      state->lease.close();
       parent->complete(std::move(completion));
     }
 
@@ -297,7 +313,8 @@ namespace vix::http::detail
       vix::Duration exchange_lifetime,
       std::size_t receive_chunk_for_test,
       bool establish_default_deadline,
-      std::size_t response_body_limit_for_exchange)
+      std::size_t response_body_limit_for_exchange,
+      Limits parser_configuration)
   {
     if (receive_chunk_for_test == 0 ||
         receive_chunk_for_test > max_exchange_receive_chunk)
@@ -349,7 +366,8 @@ namespace vix::http::detail
     {
       auto state = std::make_shared<ExchangeState>(
           std::move(lease), provider, serialized_request, std::move(request_method),
-          receive_chunk_for_test, response_body_limit_for_exchange);
+          receive_chunk_for_test, response_body_limit_for_exchange,
+          std::move(parser_configuration));
       auto operation = vix::network::detail::OperationFactory<ExchangeResponse>::make(
           provider, [state, options = std::move(options)](auto parent) mutable
           {

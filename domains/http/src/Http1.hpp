@@ -36,6 +36,7 @@ namespace vix::http::detail
     malformed_chunk,
     forbidden_trailer,
     truncated_message,
+    message_too_large,
     invalid_state,
   };
   enum class BodyMode : unsigned char
@@ -57,7 +58,9 @@ namespace vix::http::detail
     std::size_t chunk_metadata_bytes{65536};
     std::size_t trailer_bytes{8192};
     std::size_t trailer_fields{32};
-    std::size_t staged_bytes{65536};
+    std::size_t staged_bytes{131072};
+    std::size_t serialized_message_bytes{131072};
+    std::size_t decoded_message_bytes{131072};
   };
 
   struct HeaderField
@@ -135,6 +138,7 @@ namespace vix::http::detail
 
     [[nodiscard]] LineResult take_line(std::size_t maximum, bool eof);
     [[nodiscard]] ParseStep fail(ParseError) noexcept;
+    [[nodiscard]] bool account_decoded(std::size_t) noexcept;
     [[nodiscard]] bool parse_start_line(std::string_view);
     [[nodiscard]] bool parse_header(std::string_view, bool trailer);
     [[nodiscard]] bool select_framing(std::string_view response_to_method);
@@ -154,6 +158,8 @@ namespace vix::http::detail
     std::size_t header_bytes_{};
     std::size_t trailer_bytes_{};
     std::size_t chunk_metadata_bytes_{};
+    std::size_t serialized_message_bytes_{};
+    std::size_t decoded_message_bytes_{};
     std::uint64_t remaining_{};
     std::uint64_t chunk_remaining_{};
     bool leading_empty_line_seen_{};

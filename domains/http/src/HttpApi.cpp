@@ -67,7 +67,7 @@ namespace vix::http::detail
   {
     constexpr vix::Duration exchange_lifetime = vix::Duration::seconds(30);
     constexpr std::size_t max_body = 65536;
-    constexpr std::size_t max_wire_message = 8192;
+    constexpr std::size_t max_wire_message = 131072;
 
     struct Detached
     {
@@ -141,21 +141,41 @@ namespace vix::http::detail
       return false;
     }
 
-    bool to_private(const std::vector<vix::http::HeaderField> &source,
-                    std::vector<HeaderField> &target)
+    bool header_block_within_limits(std::string_view head,
+                                    const vix::http::Limits &limits)
     {
-      constexpr std::size_t maximum_fields = 100;
-      constexpr std::size_t maximum_bytes = 32768;
-      if (source.size() > maximum_fields)
+      const auto first_line_end = head.find("\r\n");
+      const auto end = head.find("\r\n\r\n");
+      if (first_line_end == std::string_view::npos || end == std::string_view::npos ||
+          end < first_line_end + 2 || end - first_line_end - 2 > limits.header_bytes)
+        return false;
+      std::size_t count = 0;
+      auto remaining = head.substr(first_line_end + 2, end - first_line_end - 2);
+      while (!remaining.empty())
+      {
+        ++count;
+        const auto line_end = remaining.find("\r\n");
+        if (line_end == std::string_view::npos)
+          break;
+        remaining.remove_prefix(line_end + 2);
+      }
+      return count <= std::min(limits.header_fields, std::size_t{100});
+    }
+
+    bool to_private(const std::vector<vix::http::HeaderField> &source,
+                    std::vector<HeaderField> &target,
+                    const vix::http::Limits &limits)
+    {
+      if (source.size() > std::min(limits.header_fields, std::size_t{100}))
         return false;
       std::size_t total = 0;
       target.reserve(source.size());
       for (const auto &field : source)
       {
-        if (field.name.size() > maximum_bytes - total)
+        if (total > limits.header_bytes || field.name.size() > limits.header_bytes - total)
           return false;
         total += field.name.size();
-        if (field.value.size() > maximum_bytes - total)
+        if (total > limits.header_bytes || field.value.size() > limits.header_bytes - total)
           return false;
         total += field.value.size();
         target.push_back({field.name, field.value});
@@ -187,14 +207,17 @@ namespace vix::http::detail
       std::string head;
       try
       {
-        if (!to_private(request.headers, fields))
+        if (!to_private(request.headers, fields, limits))
           return vix::Error{message_too_large, "request headers exceed configured parser limits"};
         fields.push_back({"Connection", "close"});
         if (!serialize_request_head(request.method, request.target, fields,
                                     {OutgoingFraming::Kind::fixed_length,
                                      request.body.size()}, head))
           return vix::Error{invalid_message, "invalid HTTP request fields or framing"};
-        if (request.body.size() + head.size() >
+        if (!header_block_within_limits(head, limits))
+          return vix::Error{message_too_large, "request headers exceed configured limits"};
+        if (request.body.size() > std::numeric_limits<std::size_t>::max() - head.size() ||
+            request.body.size() + head.size() >
             std::min(limits.serialized_message_bytes, max_wire_message))
           return vix::Error{message_too_large, "serialized HTTP request exceeds limit"};
         std::vector<std::byte> bytes;
@@ -227,12 +250,13 @@ namespace vix::http::detail
       std::string head;
       try
       {
-        if (!to_private(response.headers, fields))
+        if (!to_private(response.headers, fields, limits))
           return vix::Error{message_too_large, "response headers exceed configured parser limits"};
         fields.push_back({"Connection", "close"});
         const bool status_forbids_body =
             (response.status_code >= 100 && response.status_code < 200) ||
-            response.status_code == 204 || response.status_code == 304;
+            response.status_code == 204 || response.status_code == 205 ||
+            response.status_code == 304;
         if (response.status_code < 200)
           return vix::Error{unsupported_message,
                             "informational and protocol-switch responses are not server finals"};
@@ -245,7 +269,11 @@ namespace vix::http::detail
                                                            response.body.size()},
                                      head))
           return vix::Error{invalid_message, "invalid HTTP response fields or framing"};
-        if (response.body.size() + head.size() >
+        if (!header_block_within_limits(head, limits))
+          return vix::Error{message_too_large, "response headers exceed configured limits"};
+        const auto transmitted_body_size = response_to_head ? 0U : response.body.size();
+        if (transmitted_body_size > std::numeric_limits<std::size_t>::max() - head.size() ||
+            transmitted_body_size + head.size() >
             std::min(limits.serialized_message_bytes, max_wire_message))
           return vix::Error{message_too_large, "serialized HTTP response exceeds limit"};
         std::vector<std::byte> bytes;
@@ -268,14 +296,18 @@ namespace vix::http::detail
     {
       ClientState(vix::network::Operation<vix::network::TcpConnection> child,
                   std::vector<std::byte> bytes, std::shared_ptr<vix::network::detail::ProviderCore> owner,
-                  vix::network::OperationOptions opts, std::size_t body_limit)
+                  vix::network::OperationOptions opts, std::size_t body_limit,
+                  vix::http::Limits configured_limits)
           : connect(std::move(child)), request(std::move(bytes)), provider(std::move(owner)),
-            options(std::move(opts)), response_limit(body_limit) {}
+            options(std::move(opts)), response_limit(body_limit),
+            message_limits(std::move(configured_limits)), parser(parser_limits(message_limits)) {}
       vix::network::Operation<vix::network::TcpConnection> connect;
       std::vector<std::byte> request;
       std::shared_ptr<vix::network::detail::ProviderCore> provider;
       vix::network::OperationOptions options;
       std::size_t response_limit{};
+      vix::http::Limits message_limits;
+      Http1Parser parser;
     };
 
     Detached drive_client(std::shared_ptr<ClientState> state,
@@ -301,8 +333,8 @@ namespace vix::http::detail
         }
         auto child = start_private_exchange(
             std::move(connection), state->request, state->options,
-            vix::Duration::zero(), default_exchange_receive_chunk, false,
-            state->response_limit);
+            vix::Duration::zero(), max_exchange_receive_chunk, false,
+            state->response_limit, parser_limits(state->message_limits));
         if (!child)
         {
           complete(parent, vix::Completion<Response>{child.error()});
@@ -341,7 +373,7 @@ namespace vix::http::detail
           : session(std::move(owner)), options(std::move(opts)) {}
       std::shared_ptr<SessionState> session;
       vix::network::OperationOptions options;
-      Http1Parser parser;
+      Http1Parser parser{parser_limits(session->limits)};
       std::array<std::byte, 4096> input{};
       std::array<std::byte, 4096> body_chunk{};
       std::vector<std::byte> body;
@@ -529,6 +561,13 @@ namespace vix::http::detail
         std::lock_guard lock(session->mutex);
         session->closed = true;
       }
+      if (!(co_await ProviderHandoff{session->provider}))
+      {
+        complete(parent, vix::Completion<void>{vix::Error{
+            vix::network::provider_stopped,
+            "Network provider stopped while retiring HTTP session"}});
+        co_return;
+      }
       if (sent.status() == vix::CompletionStatus::Success)
         complete(parent, vix::Completion<void>::success());
       else if (sent.status() == vix::CompletionStatus::Cancelled)
@@ -696,7 +735,7 @@ namespace vix::http
       auto request_snapshot = request_bytes.take();
       auto client_state = std::make_shared<detail::ClientState>(
           std::move(connect), std::move(request_snapshot), core, options.operation,
-          std::min(options.limits.response_body_bytes, detail::max_body));
+          std::min(options.limits.response_body_bytes, detail::max_body), options.limits);
       auto operation = vix::network::detail::OperationFactory<Response>::make(
           core, [client_state](auto parent)
           { (void)detail::drive_client(client_state, parent); });

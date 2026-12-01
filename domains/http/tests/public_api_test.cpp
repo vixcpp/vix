@@ -67,6 +67,7 @@ namespace
     auto local_result = listener.local_endpoint();
     require(static_cast<bool>(local_result), "read bound endpoint");
     const auto endpoint = local_result.take();
+    const std::string large_body(65536, 'x');
 
     std::atomic<bool> server_ok{false};
     std::thread server([&]
@@ -98,9 +99,9 @@ namespace
         if (index == 0)
         {
           if (received.method != "POST" || received.target != "/snapshot" ||
-              string_of(received.body) != "request-body")
+              string_of(received.body) != large_body)
             return;
-          response.body = bytes("response-body");
+          response.body = bytes(large_body);
         }
         else
         {
@@ -127,7 +128,7 @@ namespace
     outgoing.method = "POST";
     outgoing.target = "/snapshot";
     outgoing.headers.push_back({"Host", "localhost"});
-    outgoing.body = bytes("request-body");
+    outgoing.body = bytes(large_body);
     auto exchange_operation = vix::http::exchange(provider, endpoint, outgoing);
     require(static_cast<bool>(exchange_operation), "prepare HTTP exchange");
     outgoing.target = "/changed";
@@ -138,10 +139,7 @@ namespace
             "HTTP exchange terminal success");
     auto received = response.take().take();
     require(received.status_code == 200, "response status");
-    if (string_of(received.body) != "response-body")
-      std::cerr << "unexpected response body size=" << received.body.size()
-                << " text=" << string_of(received.body) << '\n';
-    require(string_of(received.body) == "response-body", "response snapshot body");
+    require(string_of(received.body) == large_body, "64 KiB response body");
 
     vix::http::Request head_request;
     head_request.method = "HEAD";
@@ -158,7 +156,10 @@ namespace
     server.join();
     require(server_ok.load(std::memory_order_acquire), "server exchange completed");
     require(static_cast<bool>(listener.close()), "close listener");
-    require(static_cast<bool>(provider.shutdown()), "shutdown provider");
+    auto shutdown = provider.shutdown();
+    if (!shutdown)
+      std::cerr << "HTTP provider shutdown error: " << shutdown.error().message() << '\n';
+    require(static_cast<bool>(shutdown), "shutdown provider");
   }
 
   void cooperative_client_exchange()
