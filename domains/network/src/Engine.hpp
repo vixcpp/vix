@@ -279,6 +279,8 @@ namespace vix::network::detail
       std::size_t write_offset_at_terminal_release{};
       std::uint64_t descriptor_arm_attempts{};
       std::uint64_t descriptor_arm_wrong_thread{};
+      std::size_t maximum_native_receive_bytes{};
+      std::size_t maximum_native_send_bytes{};
     };
     static void hold_transport_progression_for_test(const TcpConnection &, bool) noexcept;
     static void fail_descriptor_arm_for_test(const TcpConnection &, bool) noexcept;
@@ -308,6 +310,7 @@ namespace vix::network::detail
     static void set_before_start_execute_hook_for_test(const TcpConnection &,
                                                         void (*)(void *) noexcept, void *) noexcept;
     static void limit_send_chunk_for_test(const TcpConnection &, std::size_t) noexcept;
+    static void limit_receive_chunk_for_test(const TcpConnection &, std::size_t) noexcept;
 #endif
 
   private:
@@ -441,7 +444,7 @@ namespace vix::network::detail
     std::shared_ptr<ProviderCore> provider_;
     std::shared_ptr<ResumeTicket> ticket_;
     std::optional<vix::CancellationRegistration> cancellation_;
-    std::uint64_t deadline_token_{};
+    std::atomic<std::uint64_t> deadline_token_{};
     std::uint64_t descriptor_token_{};
     bool descriptor_read_{};
     std::atomic<bool> borrow_allowed_{true};
@@ -530,11 +533,8 @@ namespace vix::network::detail
     // The phase CAS in claim_terminal() has already selected the only winner.
     // All ordinary terminal paths share this cleanup/storage sequence.
     record_event(TerminalEvent::readiness_revoked);
-    if (deadline_token_)
-    {
-      (void)provider_->invalidate_deadline(deadline_token_);
-      deadline_token_ = 0;
-    }
+    if (auto token = deadline_token_.exchange(0))
+      (void)provider_->invalidate_deadline(token);
     record_event(TerminalEvent::deadline_invalidated);
     if (descriptor_token_)
       (void)provider_->release_descriptor_direction(descriptor_token_, descriptor_read_);

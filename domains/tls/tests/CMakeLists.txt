@@ -11,7 +11,10 @@ add_executable(vix_tls_i0b_private_driver_test
   private_driver_test.cpp
 )
 target_compile_features(vix_tls_i0b_private_driver_test PRIVATE cxx_std_20)
-target_compile_definitions(vix_tls_i0b_private_driver_test PRIVATE VIX_TLS_TEST_HOOKS=1)
+target_compile_definitions(vix_tls_i0b_private_driver_test PRIVATE
+  VIX_TLS_TEST_HOOKS=1
+  VIX_NETWORK_TEST_CAPTURE=1
+)
 target_include_directories(vix_tls_i0b_private_driver_test PRIVATE
   ../src
   ../../network/src

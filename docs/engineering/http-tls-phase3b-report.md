@@ -1,5 +1,41 @@
 # HTTP/TLS Phase 3B — Deterministic fault injection and lifecycle qualification
 
+## Durable recovery and resumed qualification (2026-12-01)
+
+This section supersedes the environment-blocked status below. The preceding text records the earlier Phase 3B attempt and is retained as historical evidence. Phase 3B remains **unqualified** pending resolution of the TSan findings and remaining staged memory and deterministic lifecycle gates.
+
+The bundle `/home/softadastra/vixcpp/vix-phase3b-dbaf719.bundle` was verified with SHA-256 `b6edecbd6d40466edf59428e918ec5bdf91610d358702ffdc6e35d050282df2a`; `git bundle verify` reported complete history. It was cloned without overwriting another directory into `/home/softadastra/vixcpp/vix-http-tls-integration`, on `integration/http-tls-release` at clean baseline `dbaf7194b8e1dbc38aa37ee58c7f50d4192df627`. The original `/home/softadastra/vixcpp/vix` was not edited. The previously available upstream OpenSSL 3.5.9 archive was copied into `/home/softadastra/vixcpp/dependencies/sources/`; its SHA-256 matches `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a`. OpenSSL 3.5.9 was source-built and installed at `/home/softadastra/vixcpp/dependencies/openssl-3.5.9`. CMake found version 3.5.9 in the required `3.5.9...<3.6` range. The verified source archive, build source, and installed library are persistent outside `/tmp`.
+
+### Resumed execution evidence
+
+| Gate | Evidence | Status |
+|---|---|---|
+| Debug canonical suite | Full CTest 42/42; TLS, HTTPS, and all three SDK package consumers passed. The four affected TLS/HTTPS/Network executables passed again after the deadline-token correction. | Passed. |
+| Release canonical suite | Full CTest 42/42, including installed and relocated SDK consumers. The four affected executables passed again after the correction. | Passed. |
+| ASan/UBSan canonical suite | Full CTest 42/42; focused TLS driver also passed separately. The four affected executables passed again after the correction. No ASan/UBSan finding was reported. | Passed. |
+| Real TLS short I/O | Private Network seam capped successful sends at 7 bytes and receives at 5 bytes in cooperative and background provider modes. OpenSSL handshake and subsequent lifecycle tests passed; counters established caps and repeated native send attempts. | Passed for the exercised path. |
+| Backend fault scripting | Test-only OpenSSL creation-stage, fatal-error, WANT_READ-on-write and WANT_WRITE-on-read scripts ran within the passing private driver suite. The scripts prove state-machine handling, not that each OpenSSL direction naturally occurs. | Partial. |
+| Timing-sensitive repetition | Debug private TLS driver, HTTPS public API, and HTTPS private exchange each passed 10 consecutive executions (30 executions total). | Passed for these executables. |
+| Focused TSan | TLS private driver and Network cooperative-progress test passed. Network transport-lease test first reported three data races: deadline-token assignment/retirement in production and two observation/coroutine-lifetime races in its test harness. After the atomic deadline-token correction, retest reported only the two harness races. | **Failed; two unresolved findings.** |
+| Memory | `/usr/bin/time` measured 12,724 KiB maximum RSS for the Debug private TLS test process (4.11 s) and 12,820 KiB for the HTTPS exchange test process (4.67 s). These whole-process peaks include baseline, OpenSSL, fixtures, and sequential cases. They do not separate context, idle/handshaking/active channels, exchange buffers, or churn. | Partial. |
+| HTTP-only inventory and isolation | With `VIX_INSTALL_HTTP_EXPERIMENTAL=ON`, the fresh HTTP-only Debug suite passed 38/38, including the relocated package consumer. The earlier 37-test Phase 3B configuration had that option OFF; no test was removed. The HTTP-only cache had no OpenSSL entry, `ldd` on the HTTP API test had no SSL/crypto dependency, and `nm -u` on the HTTP library had no OpenSSL symbols. | Passed for Debug. |
+
+The private driver test was corrected to pump each bounded 11-byte ciphertext transfer until OpenSSL completed the read. Its prior one-step assumption was invalid under partial progression. The provider lifecycle regression now waits for the observable resource count to reach zero before asserting shutdown, in both modes. The transport receive/send caps and maximum successful native byte counters are compiled only under private test definitions; they are absent from public Network headers. The OpenSSL session is still exercised in the regression. No public API or TLS policy changed.
+
+The deadline-token race was reproduced by TSan at `OperationRecord::observe_deadline` and its deadline callback. The token is now atomic, and terminal cleanup uses `exchange(0)` to claim invalidation once. The affected Debug, Release, ASan/UBSan and TSan targets were rebuilt; the affected four-test subset passed in each of Debug, Release and ASan/UBSan, and the production race did not reappear in focused TSan. TSan still reported two races in `transport_lease_test.cpp` around `ResumeObservation` lifetime; neither may be suppressed or dismissed as a clean run. The Linux zero-sanitizer-findings gate therefore remains open.
+
+### Updated TLS-I0–I3 gate status
+
+| Acceptance area | Resumed evidence | Gate status |
+|---|---|---|
+| I0 supported backend and dependency provenance | Verified 3.5.9 archive and persistent installation; Debug/Release/ASan suites executed against it. | Substantially evidenced on Linux x86_64. |
+| I0 transport lease, progress, memory bound | Real short I/O in both modes; private fault scripts; 10 TLS driver repetitions. TSan exposed a deadline-token race; staged allocation data and some deterministic arbitration cases remain absent. | Open. |
+| I1 authentication and packaging | Accepted Phase 3 fixtures executed within 42-test suites; installed/relocated TLS and HTTPS consumers passed. | Evidenced for exercised Linux cases; human review pending. |
+| I2 channel lifecycle and closure | Destruction, graceful shutdown, truncation and HTTPS framing cases ran; timing-sensitive suites repeated ten times. TSan harness races and unforced cancellation/deadline outcome permutations remain. | Open. |
+| I3 isolation and promotion | Fresh HTTP-only 38/38 Debug suite, package relocation, cache/link/symbol isolation; no stable promotion or platform expansion. | Open pending formal approval and other platform qualification. |
+
+No criterion is promoted to complete on the basis of source inspection, a scripted backend result alone, or the pre-correction test runs. The exact resulting commit and new durable bundle are recorded in the engineering handoff after commit creation.
+
 ## Result
 
 Phase 3B work started from the accepted report commit `ed0f0a8489ed2c47170f99cfc5244f5c6c36dd3d` on `integration/http-tls-release`. The Phase 3 implementation and its Linux x86_64 evidence remain the accepted baseline. This phase adds private test-only TLS state-machine fault injection and corrects the channel-handle destruction behavior described below.

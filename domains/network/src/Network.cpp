@@ -5,6 +5,7 @@
 #include <vix/network/TcpListener.hpp>
 #include <vix/network/Address.hpp>
 #include <vix/network/Errors.hpp>
+#include <algorithm>
 #include <optional>
 #include <limits>
 #include <utility>
@@ -237,6 +238,11 @@ namespace vix::network::detail
       std::lock_guard lock(mutex_);
       max_send_chunk_for_test_ = limit == 0 ? 1 : limit;
     }
+    void limit_receive_chunk_for_test(std::size_t limit) noexcept
+    {
+      std::lock_guard lock(mutex_);
+      max_receive_chunk_for_test_ = limit == 0 ? 1 : limit;
+    }
     void set_before_native_receive_hook_for_test(void (*hook)(void *) noexcept, void *context) noexcept
     {
       std::lock_guard lock(mutex_);
@@ -280,7 +286,7 @@ namespace vix::network::detail
     {
       std::lock_guard lock(mutex_);
       return {read_progressions_for_test_, write_progressions_for_test_, native_recv_attempts_for_test_, native_send_attempts_for_test_,
-              read_buffer_accesses_for_test_, write_buffer_accesses_for_test_, read_slot_releases_for_test_, write_slot_releases_for_test_, write_offset_, write_offset_at_terminal_release_for_test_, descriptor_arm_attempts_for_test_, descriptor_arm_wrong_thread_for_test_};
+              read_buffer_accesses_for_test_, write_buffer_accesses_for_test_, read_slot_releases_for_test_, write_slot_releases_for_test_, write_offset_, write_offset_at_terminal_release_for_test_, descriptor_arm_attempts_for_test_, descriptor_arm_wrong_thread_for_test_, maximum_native_receive_bytes_for_test_, maximum_native_send_bytes_for_test_};
     }
     NativeSocket fd_{invalid_socket};
     std::shared_ptr<ProviderCore> provider_;
@@ -308,6 +314,7 @@ namespace vix::network::detail
     void (*before_start_execute_hook_for_test_)(void *) noexcept{};
     void *before_start_execute_context_for_test_{};
     std::size_t max_send_chunk_for_test_{static_cast<std::size_t>(-1)};
+    std::size_t max_receive_chunk_for_test_{static_cast<std::size_t>(-1)};
 #endif
     std::uint64_t read_progressions_for_test_{}, write_progressions_for_test_{};
     std::uint64_t native_recv_attempts_for_test_{}, native_send_attempts_for_test_{};
@@ -316,6 +323,8 @@ namespace vix::network::detail
     std::size_t write_offset_at_terminal_release_for_test_{};
     std::uint64_t descriptor_arm_attempts_for_test_{};
     std::uint64_t descriptor_arm_wrong_thread_for_test_{};
+    std::size_t maximum_native_receive_bytes_for_test_{};
+    std::size_t maximum_native_send_bytes_for_test_{};
   };
 
   class TcpListenerState : public std::enable_shared_from_this<TcpListenerState>
@@ -469,6 +478,9 @@ namespace vix::network::detail
     std::span<std::byte> buffer;
     NativeSocket fd;
 #ifdef VIX_NETWORK_TEST_CAPTURE
+    std::size_t max_receive_chunk;
+#endif
+#ifdef VIX_NETWORK_TEST_CAPTURE
     void (*before_native_receive)(void *) noexcept{};
     void *before_native_receive_context{};
 #endif
@@ -485,6 +497,7 @@ namespace vix::network::detail
       buffer = read_buffer_;
       fd = fd_;
 #ifdef VIX_NETWORK_TEST_CAPTURE
+      max_receive_chunk = max_receive_chunk_for_test_;
       before_native_receive = before_native_receive_hook_for_test_;
       before_native_receive_context = before_native_receive_context_for_test_;
 #endif
@@ -502,13 +515,20 @@ namespace vix::network::detail
       if (before_native_receive)
         before_native_receive(before_native_receive_context);
 #endif
-      const auto result = receive_socket(fd, buffer);
+      auto receive_buffer = buffer;
+#ifdef VIX_NETWORK_TEST_CAPTURE
+      if (receive_buffer.size() > max_receive_chunk)
+        receive_buffer = receive_buffer.first(max_receive_chunk);
+#endif
+      const auto result = receive_socket(fd, receive_buffer);
       if (result >= 0)
       {
         {
           std::lock_guard lock(mutex_);
           if (!read_active_ || closed_ || read_result_published_ || read_record_.lock() != record)
             return false;
+          maximum_native_receive_bytes_for_test_ = std::max(
+              maximum_native_receive_bytes_for_test_, static_cast<std::size_t>(result));
           read_result_published_ = true;
         }
         record->publish_native_for_test(vix::Completion<std::size_t>{static_cast<std::size_t>(result)});
@@ -581,6 +601,8 @@ namespace vix::network::detail
           std::lock_guard lock(mutex_);
           if (!write_active_)
             return false;
+          maximum_native_send_bytes_for_test_ = std::max(
+              maximum_native_send_bytes_for_test_, static_cast<std::size_t>(result));
           write_offset_ = offset;
         }
         if (offset == buffer.size())
@@ -1063,6 +1085,12 @@ namespace vix::network::detail
   {
     if (connection.state_)
       connection.state_->limit_send_chunk_for_test(limit);
+  }
+  void NetworkAccess::limit_receive_chunk_for_test(const TcpConnection &connection,
+                                                   std::size_t limit) noexcept
+  {
+    if (connection.state_)
+      connection.state_->limit_receive_chunk_for_test(limit);
   }
   void NetworkAccess::capture_next_receive_record_for_test(const TcpConnection &connection, std::shared_ptr<OperationRecord<std::size_t>> &record)
   {

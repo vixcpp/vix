@@ -527,16 +527,28 @@ namespace
     assert(independent_read.want == EngineWant::read);
     auto actual_write_retry = client->retry_write();
     assert(actual_write_retry.want == EngineWant::complete);
-    client_to_server.progress(*client, *server);
-    auto received_retry_payload = server->retry_read();
+    EngineProgress received_retry_payload{EngineWant::read, 0, backend_failure};
+    for (unsigned turn = 0; turn < 1000 &&
+         received_retry_payload.want != EngineWant::complete; ++turn)
+    {
+      client_to_server.progress(*client, *server);
+      received_retry_payload = turn == 0 ? server->read_step() : server->retry_read();
+      assert(received_retry_payload.want != EngineWant::failure);
+    }
     assert(received_retry_payload.want == EngineWant::complete);
     assert(received_retry_payload.bytes == reply.size());
     auto retry_payload = server->take_plaintext(reply_plaintext);
     assert(retry_payload && retry_payload.value() == reply.size());
     auto retry_reply_write = server->write_step(reply);
     assert(retry_reply_write.want == EngineWant::complete);
-    server_to_client.progress(*server, *client);
-    auto completed_independent_read = client->retry_read();
+    EngineProgress completed_independent_read{EngineWant::read, 0, backend_failure};
+    for (unsigned turn = 0; turn < 1000 &&
+         completed_independent_read.want != EngineWant::complete; ++turn)
+    {
+      server_to_client.progress(*server, *client);
+      completed_independent_read = client->retry_read();
+      assert(completed_independent_read.want != EngineWant::failure);
+    }
     assert(completed_independent_read.want == EngineWant::complete);
     assert(completed_independent_read.bytes == reply.size());
     auto independent_plaintext = client->take_plaintext(reply_plaintext);
@@ -649,7 +661,18 @@ namespace
     assert(inbound == payload);
     client->close();
     client.reset();
-    for (unsigned turn = 0; turn < 100 && provider.poll(); ++turn) {}
+    const auto core = NetworkAccess::core_for_test(provider);
+    const auto retirement_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (core->active_resources_for_test() != 0 &&
+           std::chrono::steady_clock::now() < retirement_deadline)
+    {
+      if (cooperative)
+        (void)provider.poll();
+      else
+        std::this_thread::yield();
+    }
+    assert(core->active_resources_for_test() == 0);
     assert(provider.shutdown());
   }
 
@@ -666,6 +689,14 @@ namespace
     auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
     sockets[0] = -1;
     sockets[1] = -1;
+    auto client_transport_monitor = NetworkAccess::alias_tcp_for_test(client_connection);
+    auto server_transport_monitor = NetworkAccess::alias_tcp_for_test(server_connection);
+    constexpr std::size_t forced_send_chunk = 7;
+    constexpr std::size_t forced_receive_chunk = 5;
+    NetworkAccess::limit_send_chunk_for_test(client_connection, forced_send_chunk);
+    NetworkAccess::limit_send_chunk_for_test(server_connection, forced_send_chunk);
+    NetworkAccess::limit_receive_chunk_for_test(client_connection, forced_receive_chunk);
+    NetworkAccess::limit_receive_chunk_for_test(server_connection, forced_receive_chunk);
     auto client_claim = NetworkAccess::claim_tcp_for_tls(std::move(client_connection));
     auto server_claim = NetworkAccess::claim_tcp_for_tls(std::move(server_connection));
     assert(client_claim && server_claim);
@@ -695,6 +726,22 @@ namespace
     report_handshake_failure("server", *server_observation);
     assert(client_observation->status() == vix::CompletionStatus::Success);
     assert(server_observation->status() == vix::CompletionStatus::Success);
+    const auto client_transport =
+        NetworkAccess::transport_counters_for_test(client_transport_monitor);
+    const auto server_transport =
+        NetworkAccess::transport_counters_for_test(server_transport_monitor);
+    assert(client_transport.maximum_native_send_bytes > 0 &&
+           client_transport.maximum_native_send_bytes <= forced_send_chunk);
+    assert(server_transport.maximum_native_send_bytes > 0 &&
+           server_transport.maximum_native_send_bytes <= forced_send_chunk);
+    assert(client_transport.maximum_native_receive_bytes > 0 &&
+           client_transport.maximum_native_receive_bytes <= forced_receive_chunk);
+    assert(server_transport.maximum_native_receive_bytes > 0 &&
+           server_transport.maximum_native_receive_bytes <= forced_receive_chunk);
+    assert(client_transport.native_send_attempts >
+           client_transport.write_progressions);
+    assert(server_transport.native_send_attempts >
+           server_transport.write_progressions);
     client.reset();
     server.reset();
     if (!cooperative)
