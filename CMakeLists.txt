@@ -98,17 +98,15 @@ function(vix_enable_sanitizers target)
     return()
   endif()
 
-  if (_target_type STREQUAL "INTERFACE_LIBRARY")
-    message(STATUS "Sanitizers: skipping interface target '${target}'")
+  if (_target_type STREQUAL "INTERFACE_LIBRARY" OR _target_type STREQUAL "UTILITY")
     return()
   endif()
 
-  if (MSVC)
-    message(FATAL_ERROR "Sanitizers are not supported on MSVC. Use Clang or GCC.")
-  endif()
-  if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(${target} PRIVATE
-      -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined)
+  target_compile_options(${target} PRIVATE
+    -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined)
+  if (_target_type STREQUAL "EXECUTABLE" OR
+      _target_type STREQUAL "SHARED_LIBRARY" OR
+      _target_type STREQUAL "MODULE_LIBRARY")
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)
   endif()
 endfunction()
@@ -170,6 +168,15 @@ option(VIX_BUILD_TLS_I0B_TESTS      "Build the private Linux TLS-I0-B feasibilit
 option(VIX_BUILD_TLS_EXPERIMENTAL   "Build the experimental Linux TLS Domain"                    OFF)
 option(VIX_INSTALL_TLS_EXPERIMENTAL "Install/export the experimental Linux TLS package component" OFF)
 
+if (VIX_ENABLE_SANITIZERS)
+  if (CMAKE_SYSTEM_NAME STREQUAL "WASI" OR
+      NOT CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" OR
+      NOT CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+    message(FATAL_ERROR
+      "VIX_ENABLE_SANITIZERS requires GCC or Clang C/C++ toolchains on a native target.")
+  endif()
+endif()
+
 function(vix_apply_canonical_warnings target)
   if (NOT VIX_ENABLE_WARNINGS OR NOT TARGET "${target}")
     return()
@@ -193,6 +200,7 @@ function(vix_apply_canonical_warnings_recursively directory)
   foreach(_vix_target IN LISTS _vix_targets)
     if (_vix_target MATCHES "^vix_(standard|files|process|network|concurrency|http|tls_i0b|tls_experimental)(_|$)")
       vix_apply_canonical_warnings("${_vix_target}")
+      vix_enable_sanitizers("${_vix_target}")
     endif()
   endforeach()
 
@@ -410,7 +418,9 @@ if (VIX_BUILD_TESTS)
       BASE_DIR "${CMAKE_SOURCE_DIR}")
   endif()
   set(_vix_package_sanitizer_link_flags "")
-  if (CMAKE_EXE_LINKER_FLAGS MATCHES "-fsanitize")
+  if (VIX_ENABLE_SANITIZERS)
+    set(_vix_package_sanitizer_link_flags "-fsanitize=address,undefined")
+  elseif (CMAKE_EXE_LINKER_FLAGS MATCHES "-fsanitize")
     set(_vix_package_sanitizer_link_flags "${CMAKE_EXE_LINKER_FLAGS}")
   endif()
   add_test(
@@ -437,7 +447,21 @@ if (VIX_BUILD_TESTS)
       COMMAND "${CMAKE_COMMAND}"
         "-DVIX_BINARY_DIR=${CMAKE_BINARY_DIR}"
         "-DVIX_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "-DVIX_CONFIGURATION=$<CONFIG>"
+        "-DVIX_SANITIZER_LINK_FLAGS=${_vix_package_sanitizer_link_flags}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VixTlsPackageTest.cmake"
+    )
+  endif()
+  if (VIX_INSTALL_HTTP_EXPERIMENTAL)
+    add_test(
+      NAME vix_http_experimental_package_consumer_test
+      COMMAND "${CMAKE_COMMAND}"
+        "-DVIX_BINARY_DIR=${CMAKE_BINARY_DIR}"
+        "-DVIX_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "-DVIX_CONFIGURATION=$<CONFIG>"
+        "-DVIX_EXPECT_HTTPS=${VIX_HAS_HTTP_TLS_EXPERIMENTAL}"
+        "-DVIX_SANITIZER_LINK_FLAGS=${_vix_package_sanitizer_link_flags}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VixHttpPackageTest.cmake"
     )
   endif()
 endif()

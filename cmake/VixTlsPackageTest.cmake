@@ -3,6 +3,9 @@ foreach(_required VIX_BINARY_DIR VIX_SOURCE_DIR)
     message(FATAL_ERROR "${_required} is required")
   endif()
 endforeach()
+if (NOT DEFINED VIX_CONFIGURATION OR VIX_CONFIGURATION STREQUAL "")
+  set(VIX_CONFIGURATION Debug)
+endif()
 
 string(RANDOM LENGTH 10 ALPHABET 0123456789abcdef _run_id)
 set(_root "${VIX_BINARY_DIR}/tls-pkg1-${_run_id}")
@@ -13,6 +16,7 @@ set(_disabled_build "${_root}/disabled-consumer-build")
 
 execute_process(
   COMMAND "${CMAKE_COMMAND}" --install "${VIX_BINARY_DIR}" --prefix "${_prefix}"
+    --config "${VIX_CONFIGURATION}"
   RESULT_VARIABLE _install_result
 )
 if (NOT _install_result EQUAL 0)
@@ -54,10 +58,18 @@ foreach(_forbidden "${VIX_SOURCE_DIR}" "${VIX_BINARY_DIR}/domains")
 endforeach()
 
 file(RENAME "${_prefix}" "${_relocated}")
+set(_tls_consumer_flags)
+if (DEFINED VIX_SANITIZER_LINK_FLAGS AND NOT VIX_SANITIZER_LINK_FLAGS STREQUAL "")
+  # Instrumented static archives need their matching runtime in this isolated
+  # consumer. The installed targets do not export sanitizer requirements.
+  list(APPEND _tls_consumer_flags
+    "-DCMAKE_CXX_FLAGS=${VIX_SANITIZER_LINK_FLAGS}"
+    "-DCMAKE_EXE_LINKER_FLAGS=${VIX_SANITIZER_LINK_FLAGS}")
+endif()
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -S "${VIX_SOURCE_DIR}/tests/sdk_tls_consumer"
     -B "${_tls_build}" "-DCMAKE_PREFIX_PATH=${_relocated}"
-    -DCMAKE_BUILD_TYPE=Debug
+    "-DCMAKE_BUILD_TYPE=${VIX_CONFIGURATION}" ${_tls_consumer_flags}
   RESULT_VARIABLE _tls_configure
 )
 if (NOT _tls_configure EQUAL 0)
@@ -84,6 +96,7 @@ execute_process(
   COMMAND "${CMAKE_COMMAND}" -S "${VIX_SOURCE_DIR}/tests/sdk_tls_disabled_consumer"
     -B "${_disabled_build}" "-DCMAKE_PREFIX_PATH=${_relocated}"
     -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE
+    "-DCMAKE_BUILD_TYPE=${VIX_CONFIGURATION}" ${_tls_consumer_flags}
   RESULT_VARIABLE _disabled_configure
 )
 if (NOT _disabled_configure EQUAL 0)
