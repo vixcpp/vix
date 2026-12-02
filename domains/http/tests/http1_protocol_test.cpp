@@ -965,6 +965,85 @@ namespace
       CHECK(outcome.failed);
     }
   }
+
+  void exact_protocol_boundaries()
+  {
+    const std::string prefix = "GET /";
+    const std::string suffix = " HTTP/1.1\r\nHost: x\r\n\r\n";
+    const auto target_bytes = Limits{}.start_line_bytes - prefix.size() -
+                              std::string_view{" HTTP/1.1"}.size();
+    const std::string at_start_limit = prefix + std::string(target_bytes, 'a') + suffix;
+    CHECK(parse_error(at_start_limit) == ParseError::none);
+    CHECK(parse_error(prefix + std::string(target_bytes + 1, 'a') + suffix) ==
+          ParseError::line_too_large);
+
+    std::string at_field_limit = "GET / HTTP/1.1\r\nHost: x\r\n";
+    for (std::size_t i = 1; i < Limits{}.header_fields; ++i)
+      at_field_limit += "X: y\r\n";
+    at_field_limit += "\r\n";
+    CHECK(parse_error(at_field_limit) == ParseError::none);
+    CHECK(parse_error(at_field_limit.substr(0, at_field_limit.size() - 2) +
+                      "X: y\r\n\r\n") == ParseError::too_many_headers);
+
+    const std::string chunk_prefix = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    const auto chunk_digits = Limits{}.chunk_line_bytes;
+    CHECK(parse_error(chunk_prefix + std::string(chunk_digits, '0') + "\r\n\r\n",
+                      MessageKind::response, "GET") == ParseError::none);
+    CHECK(parse_error(chunk_prefix + std::string(chunk_digits + 1, '0') + "\r\n\r\n",
+                      MessageKind::response, "GET") == ParseError::line_too_large);
+
+    const auto body_at_limit = std::string(65536, 'b');
+    std::string head;
+    const HeaderField host[]{ {"Host", "x"} };
+    CHECK(serialize_request_head("POST", "/", host,
+                                 {OutgoingFraming::Kind::fixed_length, body_at_limit.size()},
+                                 head));
+    CHECK(head.size() + body_at_limit.size() <= Limits{}.serialized_message_bytes);
+    CHECK(parse_corpus_input(head + body_at_limit, MessageKind::request, {}, 0).status ==
+          ParseStatus::message_complete);
+
+    CHECK(parse_error("GET / HTTP/1.1\r\nHost: x\r\nX: one\r\n\tcontinued\r\n\r\n") ==
+          ParseError::obsolete_line_folding);
+    CHECK(parse_error(std::string{"GET / HTTP/1.1\r\nHost: x\r\nX: a"} + '\0' +
+                      "b\r\n\r\n") == ParseError::malformed_header);
+    CHECK(parse_error("GET / HTTP/1.1\r\nHost: x\r\nX: a\rZ\r\n\r\n") ==
+          ParseError::malformed_header);
+  }
+
+  void status_code_semantics_matrix()
+  {
+    for (const unsigned status : {100U, 103U, 204U, 205U, 304U, 599U})
+    {
+      std::string wire;
+      CHECK(serialize_response_head(status, "X", {},
+                                    {OutgoingFraming::Kind::no_body, 0}, wire));
+      Http1Parser parser;
+      CHECK(parser.append(bytes(wire)) == wire.size());
+      CHECK(parser.next(MessageKind::response, "GET", {}).status ==
+            ParseStatus::headers_complete);
+      CHECK(parser.head().status_code == status);
+      if (status != 205 && status != 599)
+        CHECK(parser.head().body_mode == BodyMode::none);
+      if (status == 205 || status == 599)
+        CHECK(parser.head().body_mode == BodyMode::close_delimited);
+      CHECK(parser.next(MessageKind::response, "GET", {}, true).status ==
+            ParseStatus::message_complete);
+    }
+    CHECK(parse_error("HTTP/1.1 099 X\r\n\r\n", MessageKind::response, "GET") ==
+          ParseError::malformed_start_line);
+    CHECK(parse_error("HTTP/1.1 600 X\r\n\r\n", MessageKind::response, "GET") ==
+          ParseError::malformed_start_line);
+    std::string output = "unchanged";
+    CHECK(!serialize_response_head(99, "X", {},
+                                   {OutgoingFraming::Kind::no_body, 0}, output));
+    CHECK(!serialize_response_head(600, "X", {},
+                                   {OutgoingFraming::Kind::no_body, 0}, output));
+    CHECK(!serialize_response_head(204, "X", {},
+                                   {OutgoingFraming::Kind::fixed_length, 0}, output));
+    CHECK(!serialize_response_head(304, "X", {},
+                                   {OutgoingFraming::Kind::chunked, 0}, output));
+    CHECK(output == "unchanged");
+  }
 } // namespace
 
 int main()
@@ -984,5 +1063,7 @@ int main()
   aggregate_message_budgets_are_enforced();
   serialization_round_trips_and_injection_rejection();
   fixed_seed_bounded_mutation_property_corpus();
+  exact_protocol_boundaries();
+  status_code_semantics_matrix();
   return 0;
 }
