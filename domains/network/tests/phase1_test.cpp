@@ -12,6 +12,7 @@
 #include <cassert>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <memory>
 #include <thread>
@@ -237,7 +238,41 @@ int main(){
   auto deadline_observation=std::make_shared<AwaitObservation<void>>();auto deadline_task=await_operation(Operation<void>{operations,[](auto record){record->observe_deadline(vix::Deadline::after(vix::Duration::milliseconds(2)));}},deadline_observation,operations);assert(wait_await(deadline_observation));{std::lock_guard lock(deadline_observation->mutex);assert(deadline_observation->completion->status()==vix::CompletionStatus::Failure);}assert(deadline_observation->released_before_resume);
   // The worker gate turns an actual queued continuation into the Phase 1D
   // queued->abandoned path while this integrated Provider remains live.
-  Continuations::hold_for_test(true);auto abandoned_observation=std::make_shared<AwaitObservation<void>>();std::shared_ptr<OperationRecord<void>> abandoned_record;auto abandoned_task=std::make_unique<AwaitHarness<void>>(await_operation(Operation<void>{operations,[&](auto record){abandoned_record=record;record->publish_native_for_test(vix::Completion<void>::success());}},abandoned_observation,operations));assert(wait_terminal(abandoned_record));abandoned_task->abandon_while_continuation_held_for_test();abandoned_task.reset();Continuations::hold_for_test(false);std::atomic<int>continuation_fence{};Continuations::enqueue([&]{++continuation_fence;});assert(wait_for(continuation_fence,1));assert(!abandoned_observation->finished&&operations->active_operations_for_test()==0);
+  Continuations::hold_for_test(true);
+  auto abandoned_observation = std::make_shared<AwaitObservation<void>>();
+  std::shared_ptr<OperationRecord<void>> abandoned_record;
+  auto abandoned_task = std::make_unique<AwaitHarness<void>>(
+      await_operation(Operation<void>{operations, [&](auto record) {
+                                   abandoned_record = record;
+                                   record->publish_native_for_test(
+                                       vix::Completion<void>::success());
+                                 }}, abandoned_observation, operations));
+  // The native result was queued before this fence. Wait for the reactor to
+  // process both commands before abandoning the queued continuation.
+  std::mutex reactor_fence_mutex;
+  std::condition_variable reactor_fence_changed;
+  bool reactor_fence_done{};
+  assert(operations->post_for_test([&] {
+    {
+      std::lock_guard lock(reactor_fence_mutex);
+      reactor_fence_done = true;
+    }
+    reactor_fence_changed.notify_one();
+  }));
+  {
+    std::unique_lock lock(reactor_fence_mutex);
+    assert(reactor_fence_changed.wait_for(
+        lock, std::chrono::seconds(5), [&] { return reactor_fence_done; }));
+  }
+  assert(wait_terminal(abandoned_record));
+  abandoned_task->abandon_while_continuation_held_for_test();
+  abandoned_task.reset();
+  Continuations::hold_for_test(false);
+  std::atomic<int> continuation_fence{};
+  Continuations::enqueue([&] { ++continuation_fence; });
+  assert(wait_for(continuation_fence, 1));
+  assert(!abandoned_observation->finished &&
+         operations->active_operations_for_test() == 0);
   for(int i=0;i<100&&operations->active_operations_for_test()!=0;i++)std::this_thread::sleep_for(std::chrono::milliseconds(1));
   assert(operations->active_operations_for_test()==0);
   assert(operations->shutdown());
