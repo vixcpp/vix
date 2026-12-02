@@ -338,6 +338,7 @@ namespace
     auto completion = co_await std::move(operation);
     {
       std::lock_guard lock(result->mutex);
+      assert(!result->completion);
       result->completion.emplace(std::move(completion));
     }
     result->changed.notify_all();
@@ -349,6 +350,7 @@ namespace
     auto completion = co_await std::move(operation);
     {
       std::lock_guard lock(result->mutex);
+      assert(!result->completion);
       result->completion.emplace(std::move(completion));
     }
     result->changed.notify_all();
@@ -742,6 +744,36 @@ namespace
            client_transport.write_progressions);
     assert(server_transport.native_send_attempts >
            server_transport.write_progressions);
+    std::array<std::byte, 4> close_buffer{};
+    auto close_read = std::make_shared<ReadObservation>();
+    [[maybe_unused]] auto close_read_task = observe_read(
+        client->read(close_buffer), close_read);
+    const auto child_core = NetworkAccess::core_for_test(provider);
+    const auto child_bound = std::chrono::steady_clock::now() +
+                             std::chrono::seconds(2);
+    while (child_core->active_operations_for_test() < 2 &&
+           std::chrono::steady_clock::now() < child_bound)
+    {
+      if (cooperative)
+        (void)provider.poll();
+      else
+        std::this_thread::yield();
+    }
+    assert(child_core->active_operations_for_test() >= 2);
+    assert(!close_read->done());
+    client->close();
+    if (cooperative)
+    {
+      for (unsigned turn = 0; turn < 100 && !close_read->done(); ++turn)
+        assert(provider.poll());
+    }
+    else
+      assert(close_read->wait_for(std::chrono::seconds(5)));
+    assert(close_read->done());
+    {
+      std::lock_guard lock(close_read->mutex);
+      assert(close_read->completion->status() == vix::CompletionStatus::Cancelled);
+    }
     client.reset();
     server.reset();
     if (!cooperative)
@@ -841,6 +873,8 @@ namespace
                         0, sockets) == 0);
     auto client_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[0]);
     auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
+    auto client_transport_monitor = NetworkAccess::alias_tcp_for_test(client_connection);
+    NetworkAccess::limit_send_chunk_for_test(client_connection, 7);
     sockets[0] = sockets[1] = -1;
     auto client_claim = NetworkAccess::claim_tcp_for_tls(std::move(client_connection));
     auto server_claim = NetworkAccess::claim_tcp_for_tls(std::move(server_connection));
@@ -990,9 +1024,14 @@ namespace
     auto server_write = std::make_shared<Observation>();
     auto client_read = std::make_shared<ReadObservation>();
     auto server_read = std::make_shared<ReadObservation>();
+    vix::CancellationSource success_cancellation;
+    const auto success_deadline =
+        vix::Deadline::after(vix::Duration::seconds(5));
     [[maybe_unused]] auto client_read_task = observe_read(client->read(client_input), client_read);
-    [[maybe_unused]] auto server_read_task = observe_read(server->read(server_input), server_read);
-    [[maybe_unused]] auto client_write_task = observe(client->write(from_client), client_write);
+    [[maybe_unused]] auto server_read_task = observe_read(
+        server->read(server_input, {}, success_deadline), server_read);
+    [[maybe_unused]] auto client_write_task = observe(
+        client->write(from_client, success_cancellation.token()), client_write);
     [[maybe_unused]] auto server_write_task = observe(server->write(from_server), server_write);
     if (cooperative)
     {
@@ -1015,11 +1054,16 @@ namespace
     }
     assert(std::equal(from_server.begin(), from_server.end(), client_input.begin()));
     assert(std::equal(from_client.begin(), from_client.end(), server_input.begin()));
+    assert(success_cancellation.request_cancel());
+    assert(client_write->status() == vix::CompletionStatus::Success);
+    assert(core->live_deadlines_for_test() == 0);
     if (cooperative)
     {
       std::array<std::byte, OpenSslDriver::buffer_capacity> cancelled_payload{};
       vix::CancellationSource write_cancellation;
       auto cancelled_write = std::make_shared<Observation>();
+      const auto native_sends_before =
+          NetworkAccess::transport_counters_for_test(client_transport_monitor).native_send_attempts;
       [[maybe_unused]] auto cancelled_write_task = observe(
           client->write(cancelled_payload, write_cancellation.token()), cancelled_write);
       auto competing_write = std::make_shared<Observation>();
@@ -1045,6 +1089,12 @@ namespace
                vix::tls::operation_conflict);
       }
       assert(!cancelled_write->done());
+      for (unsigned turn = 0; turn < 1000 &&
+           NetworkAccess::transport_counters_for_test(client_transport_monitor).native_send_attempts == native_sends_before; ++turn)
+        assert(provider.poll());
+      assert(NetworkAccess::transport_counters_for_test(client_transport_monitor).native_send_attempts > native_sends_before);
+      assert(!cancelled_write->done());
+      NetworkAccess::hold_transport_progression_for_test(client_transport_monitor, true);
       const auto pending_write_until = std::chrono::steady_clock::now() +
                                        std::chrono::seconds(2);
       while (core->active_operations_for_test() < 2 &&
@@ -1056,6 +1106,16 @@ namespace
         assert(provider.poll());
       assert(cancelled_write->done());
       assert(cancelled_write->status() == vix::CompletionStatus::Cancelled);
+      NetworkAccess::hold_transport_progression_for_test(client_transport_monitor, false);
+      auto unsafe_reuse = std::make_shared<Observation>();
+      [[maybe_unused]] auto unsafe_reuse_task = observe(
+          client->write(cancelled_payload), unsafe_reuse);
+      assert(unsafe_reuse->done());
+      {
+        std::lock_guard lock(unsafe_reuse->mutex);
+        assert(unsafe_reuse->completion->status() == vix::CompletionStatus::Failure);
+        assert(unsafe_reuse->completion->error().identity() == vix::tls::channel_closed);
+      }
     }
     client.reset();
     server.reset();
@@ -1081,6 +1141,7 @@ namespace
                         0, sockets) == 0);
     auto client_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[0]);
     auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
+    auto server_transport_monitor = NetworkAccess::alias_tcp_for_test(server_connection);
     sockets[0] = sockets[1] = -1;
     auto client_claim = NetworkAccess::claim_tcp_for_tls(std::move(client_connection));
     auto server_claim = NetworkAccess::claim_tcp_for_tls(std::move(server_connection));
@@ -1108,12 +1169,27 @@ namespace
     assert(client_handshake->status() == vix::CompletionStatus::Success);
     assert(server_handshake->status() == vix::CompletionStatus::Success);
 
+    NetworkAccess::hold_transport_progression_for_test(server_transport_monitor, true);
     auto server_shutdown = std::make_shared<Observation>();
     [[maybe_unused]] auto server_shutdown_task = observe(server->shutdown(), server_shutdown);
     std::array<std::byte, 4> peer_eof_buffer{};
     auto peer_close_observation = std::make_shared<ReadObservation>();
     [[maybe_unused]] auto peer_close_task = observe_read(
         client->read(peer_eof_buffer), peer_close_observation);
+    if (cooperative)
+    {
+      for (unsigned turn = 0; turn < 8; ++turn)
+        assert(provider.poll());
+    }
+    const auto shutdown_core = NetworkAccess::core_for_test(provider);
+    const auto armed_until = std::chrono::steady_clock::now() +
+                             std::chrono::seconds(2);
+    while (shutdown_core->active_operations_for_test() < 2 &&
+           std::chrono::steady_clock::now() < armed_until)
+      std::this_thread::yield();
+    assert(shutdown_core->active_operations_for_test() >= 2);
+    assert(!server_shutdown->done() && !peer_close_observation->done());
+    NetworkAccess::hold_transport_progression_for_test(server_transport_monitor, false);
     if (cooperative)
     {
       for (unsigned turn = 0; turn < 30000 && !peer_close_observation->done(); ++turn)

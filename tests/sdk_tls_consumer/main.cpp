@@ -137,14 +137,61 @@ namespace
 
   struct Detached
   {
+    struct FinalState
+    {
+      std::mutex mutex;
+      std::condition_variable changed;
+      bool suspended{};
+    };
+
     struct promise_type
     {
-      Detached get_return_object() const noexcept { return {}; }
+      std::shared_ptr<FinalState> final_state = std::make_shared<FinalState>();
+      Detached get_return_object() noexcept
+      {
+        return Detached{std::coroutine_handle<promise_type>::from_promise(*this)};
+      }
       std::suspend_never initial_suspend() const noexcept { return {}; }
-      std::suspend_never final_suspend() const noexcept { return {}; }
+      struct FinalAwaiter
+      {
+        bool await_ready() const noexcept { return false; }
+        void await_suspend(std::coroutine_handle<promise_type> handle) const noexcept
+        {
+          auto state = handle.promise().final_state;
+          {
+            std::lock_guard lock(state->mutex);
+            state->suspended = true;
+          }
+          state->changed.notify_all();
+        }
+        void await_resume() const noexcept {}
+      };
+      FinalAwaiter final_suspend() const noexcept { return {}; }
       void return_void() const noexcept {}
       void unhandled_exception() const noexcept { std::terminate(); }
     };
+
+    std::coroutine_handle<promise_type> handle;
+    explicit Detached(std::coroutine_handle<promise_type> value) noexcept
+        : handle(value) {}
+    Detached(const Detached &) = delete;
+    Detached(Detached &&other) noexcept
+        : handle(std::exchange(other.handle, {})) {}
+    ~Detached() { wait_and_destroy(); }
+
+    void wait_and_destroy() noexcept
+    {
+      if (!handle)
+        return;
+      auto state = handle.promise().final_state;
+      std::unique_lock lock(state->mutex);
+      if (!state->changed.wait_for(lock, std::chrono::seconds(10),
+                                   [&] { return state->suspended; }))
+        std::terminate();
+      auto finished = std::exchange(handle, {});
+      lock.unlock();
+      finished.destroy();
+    }
   };
 
   Detached serve(std::shared_ptr<vix::network::TcpListener> listener,
@@ -170,10 +217,12 @@ namespace
     auto handshake = co_await channel.handshake();
     if (handshake.status() != vix::CompletionStatus::Success)
     {
+      channel.close();
       observation->publish(std::move(handshake));
       co_return;
     }
     auto shutdown = co_await channel.shutdown();
+    channel.close();
     observation->publish(std::move(shutdown));
   }
 
@@ -201,10 +250,12 @@ namespace
     auto handshake = co_await channel.handshake();
     if (handshake.status() != vix::CompletionStatus::Success)
     {
+      channel.close();
       observation->publish(std::move(handshake));
       co_return;
     }
     auto shutdown = co_await channel.shutdown();
+    channel.close();
     observation->publish(std::move(shutdown));
   }
 }
@@ -242,14 +293,16 @@ int main()
 
   auto client_observation = std::make_shared<Observation>();
   auto server_observation = std::make_shared<Observation>();
-  [[maybe_unused]] auto server_task = serve(listener, server_config.take(),
-                                            server_observation);
-  [[maybe_unused]] auto client_task = connect_and_handshake(
+  auto server_task = serve(listener, server_config.take(),
+                           server_observation);
+  auto client_task = connect_and_handshake(
       &provider, local_endpoint.take(), client_config.take(), client_observation);
   assert(client_observation->wait());
   assert(server_observation->wait());
   assert(client_observation->status() == vix::CompletionStatus::Success);
   assert(server_observation->status() == vix::CompletionStatus::Success);
+  client_task.wait_and_destroy();
+  server_task.wait_and_destroy();
   assert(listener->close());
   assert(provider.shutdown());
 }

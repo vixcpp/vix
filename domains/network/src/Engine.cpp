@@ -757,6 +757,11 @@ namespace vix::network::detail
     if (!command_and_wait(CommandKind::deadline_add, [this, request]
                           {if(!impl_->next_timer||!impl_->next_timer_generation)return;auto id=impl_->next_timer++;auto generation=impl_->next_timer_generation++;impl_->deadline_controls.emplace(id,Impl::DeadlineControl{generation,true});impl_->deadlines.push({request->deadline,id,generation,std::move(request->callback)});request->token=encode_token(id,generation); }))
       return 0;
+#ifdef VIX_NETWORK_TEST_CAPTURE
+    for (bool held = hold_deadline_return_for_test_.load(std::memory_order_acquire);
+         held; held = hold_deadline_return_for_test_.load(std::memory_order_acquire))
+      hold_deadline_return_for_test_.wait(true, std::memory_order_acquire);
+#endif
     return request->token;
   }
   bool ProviderCore::invalidate_deadline(std::uint64_t token)

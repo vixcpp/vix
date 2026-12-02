@@ -98,6 +98,14 @@ namespace vix::network::detail
     bool release_descriptor_direction(std::uint64_t, bool read);
     void retire(std::uint64_t);
     std::uint64_t add_deadline(vix::Deadline, std::function<void()>);
+#ifdef VIX_NETWORK_TEST_CAPTURE
+    void hold_deadline_return_for_test(bool hold) noexcept
+    {
+      hold_deadline_return_for_test_.store(hold, std::memory_order_release);
+      if (!hold)
+        hold_deadline_return_for_test_.notify_all();
+    }
+#endif
     bool invalidate_deadline(std::uint64_t);
     [[nodiscard]] bool accepts(std::uint64_t) const noexcept;
     [[nodiscard]] static std::uint64_t encode_token(std::uint32_t, std::uint32_t) noexcept;
@@ -123,6 +131,9 @@ namespace vix::network::detail
     [[nodiscard]] std::uint64_t maximum_consecutive_zero_waits_for_test() const noexcept;
 
   private:
+#ifdef VIX_NETWORK_TEST_CAPTURE
+    std::atomic<bool> hold_deadline_return_for_test_{};
+#endif
     vix::Result<std::size_t> poll_impl(bool wait_for_event);
     enum class CommandKind : std::uint8_t
     {
