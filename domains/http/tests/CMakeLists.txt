@@ -89,7 +89,8 @@ if (VIX_HAS_NETWORK AND TARGET vix_tls_experimental AND NOT WIN32 AND
     ../../network/src
     ../../network/tests)
   target_link_libraries(vix_http_private_tls_exchange_test PRIVATE
-    vix_tls_experimental vix_network vix::standard Threads::Threads)
+    vix_tls_experimental vix_network vix::standard Threads::Threads
+    OpenSSL::SSL OpenSSL::Crypto)
   add_test(NAME vix_http_private_tls_exchange_test
     COMMAND vix_http_private_tls_exchange_test)
   set_tests_properties(vix_http_private_tls_exchange_test PROPERTIES TIMEOUT 60)
