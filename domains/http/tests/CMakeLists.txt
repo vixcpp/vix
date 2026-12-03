@@ -34,7 +34,7 @@ if (VIX_BUILD_HTTP_TLS_EXPERIMENTAL)
   add_executable(vix_http_https_public_api_test https_public_api_test.cpp)
   target_compile_features(vix_http_https_public_api_test PRIVATE cxx_std_20)
   target_link_libraries(vix_http_https_public_api_test PRIVATE
-    vix::http_tls_experimental Threads::Threads)
+    vix::http_tls_experimental Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
   add_test(NAME vix_http_https_public_api_test
     COMMAND vix_http_https_public_api_test)
   set_tests_properties(vix_http_https_public_api_test PROPERTIES TIMEOUT 45)
