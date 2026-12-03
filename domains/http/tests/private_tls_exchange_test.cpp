@@ -699,6 +699,25 @@ namespace
     else if (reply == HttpReply::complete_length_incomplete_tls_close ||
              reply == HttpReply::complete_chunked_incomplete_tls_close)
     {
+      if (client_completion.status() != vix::CompletionStatus::Success ||
+          server_completion.status() != vix::CompletionStatus::Success)
+      {
+        const auto print_failure = [](const char *side, const auto &completion)
+        {
+          std::fprintf(stderr, "HTTPS complete-framing %s status=%u", side,
+                       static_cast<unsigned>(completion.status()));
+          if (completion.status() == vix::CompletionStatus::Failure)
+            std::fprintf(stderr, " error=%.*s:%u message=%.*s",
+                         static_cast<int>(completion.error().identity().domain().size()),
+                         completion.error().identity().domain().data(),
+                         completion.error().identity().code(),
+                         static_cast<int>(completion.error().message().size()),
+                         completion.error().message().data());
+          std::fputc('\n', stderr);
+        };
+        print_failure("client", client_completion);
+        print_failure("server", server_completion);
+      }
       assert(client_completion.status() == vix::CompletionStatus::Success);
       assert(client_completion.value().body.size() == 2);
       assert(client_completion.value().body[0] == std::byte{'O'});
