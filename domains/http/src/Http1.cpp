@@ -66,8 +66,9 @@ namespace vix::http::detail
 
     bool valid_field_value(std::string_view value) noexcept
     {
-      for (const unsigned char c : value)
+      for (const char ch : value)
       {
+        const auto c = static_cast<unsigned char>(ch);
         if (c == '\t' || c == ' ' || (c >= 0x21 && c <= 0x7e) || c >= 0x80)
           continue;
         return false;
@@ -246,9 +247,12 @@ namespace vix::http::detail
       // authority component; routing policy may still reject that request.
       if (value.empty())
         return true;
-      for (const unsigned char c : value)
+      for (const char ch : value)
+      {
+        const auto c = static_cast<unsigned char>(ch);
         if (c <= 0x20 || c == 0x7f)
           return false;
+      }
 
       std::string_view host = value;
       std::string_view port;

@@ -218,9 +218,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $vcpkg = (Get-Command vcpkg -ErrorAction Stop).Source
-          & $vcpkg install zlib:x64-windows --disable-metrics
+          $vcpkgRoot = Split-Path $vcpkg
+          $env:VCPKG_ROOT = $vcpkgRoot
+          & $vcpkg install --classic zlib:x64-windows --disable-metrics --vcpkg-root $vcpkgRoot
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg zlib provisioning failed' }
-          $toolchain = Join-Path (Split-Path $vcpkg) 'scripts/buildsystems/vcpkg.cmake'
+          $toolchain = Join-Path $vcpkgRoot 'scripts/buildsystems/vcpkg.cmake'
           if (-not (Test-Path $toolchain)) { throw "vcpkg toolchain not found: $toolchain" }
           $cmakeToolchain = $toolchain -replace '\\', '/'
           Add-Content $env:GITHUB_ENV "VIX_VCPKG_TOOLCHAIN=$cmakeToolchain"
