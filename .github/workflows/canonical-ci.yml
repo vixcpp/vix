@@ -212,15 +212,36 @@ jobs:
           & (Join-Path $prefix 'bin/openssl.exe') version
           $cmakePrefix = $prefix -replace '\\', '/'
           Add-Content $env:GITHUB_ENV "OPENSSL_ROOT_DIR=$cmakePrefix"
+      - name: Provision zlib for the native MSVC CLI build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vcpkg = (Get-Command vcpkg -ErrorAction Stop).Source
+          & $vcpkg install zlib:x64-windows --disable-metrics
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg zlib provisioning failed' }
+          $toolchain = Join-Path (Split-Path $vcpkg) 'scripts/buildsystems/vcpkg.cmake'
+          if (-not (Test-Path $toolchain)) { throw "vcpkg toolchain not found: $toolchain" }
+          $cmakeToolchain = $toolchain -replace '\\', '/'
+          Add-Content $env:GITHUB_ENV "VIX_VCPKG_TOOLCHAIN=$cmakeToolchain"
       - name: Build native Vix CLI, installer, and release utility
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S modules/cli -B cli-build -DCMAKE_BUILD_TYPE=Release \
-            -DVIX_CLI_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_TESTS=OFF \
-            -DVIX_REQUESTS_BUILD_EXAMPLES=OFF -DVIX_CORE_WITH_UI=OFF \
-            -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
-            -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -S modules/cli -B cli-build -DCMAKE_BUILD_TYPE=Release \
+              -DVIX_CLI_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_TESTS=OFF \
+              -DVIX_REQUESTS_BUILD_EXAMPLES=OFF -DVIX_CORE_WITH_UI=OFF \
+              -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
+              -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
+              -DCMAKE_TOOLCHAIN_FILE="$VIX_VCPKG_TOOLCHAIN" -DVCPKG_TARGET_TRIPLET=x64-windows
+          else
+            cmake -S modules/cli -B cli-build -DCMAKE_BUILD_TYPE=Release \
+              -DVIX_CLI_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_TESTS=OFF \
+              -DVIX_REQUESTS_BUILD_EXAMPLES=OFF -DVIX_CORE_WITH_UI=OFF \
+              -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
+              -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
+          fi
           cmake --build cli-build --config Release --target vix_cli vix_installer vix_release_tool --parallel 2
           if [[ "$RUNNER_OS" == Windows ]]; then
             cli=cli-build/Release/vix.exe; installer=cli-build/Release/vix-installer.exe; release=cli-build/Release/vix-release-tool.exe
