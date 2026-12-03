@@ -155,7 +155,16 @@ jobs:
       - name: Install Windows OpenSSL build prerequisites
         if: runner.os == 'Windows'
         shell: pwsh
-        run: choco install strawberryperl nasm --yes --no-progress
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install strawberryperl nasm --yes --no-progress
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            $nasm = Get-ChildItem -Path "$env:ProgramFiles/NASM", "$env:ChocolateyInstall/lib/nasm" `
+              -Filter nasm.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $nasm) { throw 'NASM was installed by Chocolatey but nasm.exe could not be located' }
+            $env:PATH = "$($nasm.DirectoryName);$env:PATH"
+          }
+          nasm -v
       - name: Provision verified OpenSSL 3.5.9 on POSIX
         if: runner.os != 'Windows'
         shell: bash
