@@ -412,8 +412,11 @@ jobs:
           manifest = "$RELEASE_BASE_URL/latest/download/release-manifest.toml"
           signature = "$RELEASE_BASE_URL/latest/download/release-signature.toml"
           EOF
-          ! grep -Eiq '(^|[^[:alnum:]])(test|example|invalid|placeholder)([^[:alnum:]]|$)' "$RUNNER_TEMP/vix-provision/releases.toml"
-          ! grep -Eiq '(^|[^[:alnum:]])(test|example|invalid|placeholder)([^[:alnum:]]|$)' "$RUNNER_TEMP/vix-provision/source.toml"
+          # Match placeholder tokens, not arbitrary substrings: the supported
+          # stable URL contains "latest", which itself ends with "test".
+          placeholder_pattern='(^|[^[:alnum:]])(test|example|invalid|placeholder)([^[:alnum:]]|$)'
+          ! grep -Eiq "$placeholder_pattern" "$RUNNER_TEMP/vix-provision/releases.toml"
+          ! grep -Eiq "$placeholder_pattern" "$RUNNER_TEMP/vix-provision/source.toml"
       - name: Install Linux SDK and CLI build dependencies
         run: |
           sudo apt-get update
@@ -443,10 +446,9 @@ jobs:
             -DVIX_INSTALLER_TRUST_STORE_FILE="$RUNNER_TEMP/vix-provision/releases.toml" \
             -DVIX_INSTALLER_SOURCE_CONFIG_FILE="$RUNNER_TEMP/vix-provision/source.toml"
           cmake --build cli-build --target vix_cli vix_installer vix_release_tool --parallel 2
-          cli-build/vix --version \
-            | sed -E 's/\x1B\[[0-9;]*m//g' \
-            | tee "$RUNNER_TEMP/package-cli-version.txt"
-          grep -F "version : $RELEASE_VERSION" "$RUNNER_TEMP/package-cli-version.txt"
+          cli-build/vix --version | tee "$RUNNER_TEMP/package-cli-version.txt"
+          sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$RUNNER_TEMP/package-cli-version.txt" \
+            | grep -F "version : $RELEASE_VERSION"
           cli-build/vix-installer --validate-provisioning
       - name: Assemble exact runtime dependencies and canonical distribution trees
         shell: bash
@@ -538,31 +540,31 @@ jobs:
           check_runtime_containment() {
             local executable="$1"
             local bundled_lib_dir="$2"
-            local bundled_real
-            local resolved
+            local canonical_bundle_dir
+            local dependencies
+            local line soname arrow resolved remainder resolved_path
             local failed=0
-            bundled_real="$(realpath "$bundled_lib_dir")"
-            while read -r name arrow location _; do
-              [[ "$arrow" == "=>" ]] || continue
-              case "$name" in
-                libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libresolv.so*|ld-linux*|linux-vdso*)
-                  continue
-                  ;;
-              esac
-              if [[ "$location" == "not" ]]; then
-                echo "missing dependency: $name" >&2
+            canonical_bundle_dir="$(realpath -e -- "$bundled_lib_dir")"
+            dependencies="$(ldd "$executable")"
+            while IFS= read -r line; do
+              read -r soname arrow resolved remainder <<< "$line"
+              [[ "${arrow:-}" == "=>" ]] || continue
+              if [[ "${resolved:-}" == "not" && "${remainder:-}" == "found" ]]; then
+                echo "missing dependency: $soname" >&2
                 failed=1
                 continue
               fi
-              resolved="$(realpath "$location")"
-              case "$resolved" in
-                "$bundled_real"/*) ;;
-                *)
-                  echo "non-system dependency not bundled: $name => $location (resolved: $resolved)" >&2
-                  failed=1
-                  ;;
-              esac
-            done < <(ldd "$executable")
+              [[ "$soname" =~ ^(libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libresolv\.so|ld-linux|linux-vdso) ]] && continue
+              resolved_path="$(realpath -e -- "$resolved")" || {
+                echo "cannot resolve dependency path: $soname => $resolved" >&2
+                failed=1
+                continue
+              }
+              if [[ "$resolved_path" != "$canonical_bundle_dir/"* ]]; then
+                echo "non-system dependency not bundled: $soname => $resolved_path" >&2
+                failed=1
+              fi
+            done <<< "$dependencies"
             return "$failed"
           }
           check_runtime_containment "$RUNNER_TEMP/vix-release-tree/bin/vix" "$RUNNER_TEMP/vix-release-tree/lib"
@@ -700,19 +702,18 @@ jobs:
           tar -xzf "$host_archive" -C "$fresh"
           test -x "$fresh/bin/vix"
           cmp "$fresh/share/vix/release-build-info.toml" dist/release-build-info.toml
-          grep -Fx "cli_version = \"${release_version}\"" dist/release-build-info.toml
-          grep -Fx "sdk = \"${release_version}\"" dist/release-build-info.toml
-          env -u LD_LIBRARY_PATH "$fresh/bin/vix" --version \
-            | sed -E 's/\x1B\[[0-9;]*m//g' \
-            | tee "$RUNNER_TEMP/vix-version.txt"
-          grep -F "version : ${release_version}" "$RUNNER_TEMP/vix-version.txt"
+          grep -Fx "cli_version = \"${GITHUB_REF_NAME#v}\"" dist/release-build-info.toml
+          grep -Fx "sdk = \"${GITHUB_REF_NAME#v}\"" dist/release-build-info.toml
+          env -u LD_LIBRARY_PATH "$fresh/bin/vix" --version | tee "$RUNNER_TEMP/vix-version.txt"
+          sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$RUNNER_TEMP/vix-version.txt" \
+            | grep -F "version : ${GITHUB_REF_NAME#v}"
           env -u LD_LIBRARY_PATH "$fresh/bin/vix" help > "$RUNNER_TEMP/vix-help.txt"
           actual_commands="$(awk '
             /^(Project|Packages|System):$/ { section=1; next }
             /^Global options:/ { section=0 }
             section && /^[[:space:]]+[a-z][a-z0-9-]*[[:space:]]/ { print $1 }
           ' "$RUNNER_TEMP/vix-help.txt" | paste -sd' ' -)"
-          test "$actual_commands" = "new init build run test dev repl add remove update install publish upgrade"
+          test "$actual_commands" = "new init build run test dev add remove update install publish upgrade"
           ! grep -R -F "$GITHUB_WORKSPACE" "$fresh/include" "$fresh/lib/cmake/Vix" "$fresh/share"
           ! find "$fresh/include/vix" -type f \( -path '*/detail/*' -o -name '*Engine.hpp' -o -name '*Test.hpp' \) | grep -q .
           ! find "$fresh" \( -name CMakeCache.txt -o -name build.ninja -o -name compile_commands.json \) -print | grep -q .

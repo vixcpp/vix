@@ -75,6 +75,8 @@ struct SuspendedOperationTask
 {
   struct promise_type
   {
+    std::shared_ptr<vix::network::test_detail::FinalSuspendState> final_suspend_state =
+        std::make_shared<vix::network::test_detail::FinalSuspendState>();
     explicit promise_type(vix::network::Operation<void> &,
                           ResumeObservation *observation_arg) noexcept
         : observation(observation_arg) {}
@@ -88,10 +90,18 @@ struct SuspendedOperationTask
     {
       ResumeObservation *observation;
       bool await_ready() const noexcept { return false; }
-      void await_suspend(std::coroutine_handle<>) const noexcept
+      void await_suspend(std::coroutine_handle<promise_type> handle) const noexcept
       {
+        auto state = handle.promise().final_suspend_state;
         observation->finished.store(true, std::memory_order_release);
         observation->cv.notify_all();
+        // Publish final suspension after the last observation access. The
+        // owner may destroy the frame only after this publication.
+        {
+          std::lock_guard lock(state->mutex);
+          state->suspended = true;
+        }
+        state->cv.notify_all();
       }
       void await_resume() const noexcept {}
     };
@@ -109,8 +119,7 @@ struct SuspendedOperationTask
   SuspendedOperationTask(const SuspendedOperationTask &) = delete;
   ~SuspendedOperationTask()
   {
-    if (handle)
-      handle.destroy();
+    vix::network::test_detail::destroy_after_final_suspend(handle);
   }
   void resume() { handle.resume(); }
   void destroy() noexcept
@@ -366,7 +375,12 @@ static void provider_shutdown_racing_accepted_queued_start(bool cooperative)
   assert(input[0] == std::byte{0x5A});
   assert(core->active_operations_for_test() == 0);
   const auto counters = NetworkAccess::transport_counters_for_test(connection);
-  assert(counters.native_recv_attempts == 1);
+  // The background reactor may try recv before the peer's send reaches the
+  // socket and observe EAGAIN. Exactly one byte must be published, while
+  // every native attempt remains within the active borrowed-buffer window.
+  assert(counters.native_recv_attempts >= 1);
+  assert(counters.read_buffer_accesses == counters.native_recv_attempts);
+  assert(counters.maximum_native_receive_bytes == 1);
   assert(counters.read_slot_releases == 1);
   assert(connection.close());
   assert(core->active_resources_for_test() == 0);
@@ -1318,8 +1332,81 @@ static void background_resume_and_abandonment_lifecycle()
   assert(provider.shutdown());
 }
 
+static void terminal_completion_precedes_deadline_registration()
+{
+  auto provider_result = Provider::create_cooperative();
+  assert(provider_result);
+  auto provider = provider_result.take();
+  auto core = NetworkAccess::core_for_test(provider);
+  auto record = std::make_shared<OperationRecord<void>>(core);
+  record->begin(std::noop_coroutine());
+  assert(record->commit_suspend());
+  record->complete(vix::Completion<void>::success());
+  record->observe_deadline(vix::Deadline::after(vix::Duration::seconds(10)));
+  assert(core->live_deadlines_for_test() == 0);
+  assert(record->take_completion().status() == vix::CompletionStatus::Success);
+  assert(core->active_operations_for_test() == 0);
+  assert(provider.shutdown());
+}
+
+static void deadline_publication_arbitration(bool callback_wins)
+{
+  auto made = Provider::create();
+  assert(made);
+  auto provider = made.take();
+  auto core = NetworkAccess::core_for_test(provider);
+  auto record = std::make_shared<OperationRecord<void>>(core);
+  record->begin(std::noop_coroutine());
+  assert(record->commit_suspend());
+  record->hold_evaluation_for_test(callback_wins);
+  core->hold_deadline_return_for_test(true);
+  const auto deadline = vix::Deadline::after(vix::Duration::milliseconds(500));
+  std::thread registration([record, deadline]
+                           { record->observe_deadline(deadline); });
+  const auto bound = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (core->live_deadlines_for_test() != 1 &&
+         std::chrono::steady_clock::now() < bound)
+    std::this_thread::yield();
+  assert(core->live_deadlines_for_test() == 1);
+  if (callback_wins)
+  {
+    while (!deadline.reached())
+      std::this_thread::yield();
+    const auto callback_bound = std::chrono::steady_clock::now() +
+                                std::chrono::seconds(2);
+    while (core->live_deadlines_for_test() != 0 &&
+           std::chrono::steady_clock::now() < callback_bound)
+      std::this_thread::yield();
+    assert(core->live_deadlines_for_test() == 0);
+  }
+  else
+    record->complete(vix::Completion<void>::success());
+  core->hold_deadline_return_for_test(false);
+  registration.join();
+  if (callback_wins)
+    record->release_evaluation_for_test();
+  const auto completion_bound = std::chrono::steady_clock::now() +
+                                std::chrono::seconds(2);
+  while (record->phase() != OperationRecord<void>::Phase::completed_scheduled &&
+         std::chrono::steady_clock::now() < completion_bound)
+    std::this_thread::yield();
+  assert(record->phase() == OperationRecord<void>::Phase::completed_scheduled);
+  const auto completion = record->take_completion();
+  if (callback_wins)
+    assert(completion.status() == vix::CompletionStatus::Failure &&
+           completion.error().identity() == timed_out);
+  else
+    assert(completion.status() == vix::CompletionStatus::Success);
+  assert(core->live_deadlines_for_test() == 0);
+  assert(core->active_operations_for_test() == 0);
+  assert(provider.shutdown());
+}
+
 int main()
 {
+  terminal_completion_precedes_deadline_registration();
+  deadline_publication_arbitration(false);
+  deadline_publication_arbitration(true);
   background_connection_descriptor_arming_runs_on_provider();
   queued_start_terminalization_prevents_native_io(false, false);
   queued_start_terminalization_prevents_native_io(true, false);

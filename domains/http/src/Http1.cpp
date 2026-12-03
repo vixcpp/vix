@@ -614,6 +614,10 @@ namespace vix::http::detail
         limits_.chunk_metadata_bytes > defaults.chunk_metadata_bytes ||
         limits_.trailer_bytes == 0 || limits_.trailer_bytes > defaults.trailer_bytes ||
         limits_.trailer_fields == 0 || limits_.trailer_fields > defaults.trailer_fields ||
+        limits_.serialized_message_bytes == 0 ||
+        limits_.serialized_message_bytes > defaults.serialized_message_bytes ||
+        limits_.decoded_message_bytes == 0 ||
+        limits_.decoded_message_bytes > defaults.decoded_message_bytes ||
         limits_.staged_bytes < limits_.start_line_bytes + 2 ||
         limits_.staged_bytes < limits_.header_bytes + 2 ||
         limits_.staged_bytes < limits_.chunk_line_bytes + 2 ||
@@ -661,6 +665,15 @@ namespace vix::http::detail
 
   void Http1Parser::consume(std::size_t count) noexcept
   {
+    if (count > limits_.serialized_message_bytes -
+                    std::min(serialized_message_bytes_, limits_.serialized_message_bytes))
+    {
+      failed_ = true;
+      state_ = State::failed;
+      error_ = ParseError::message_too_large;
+      return;
+    }
+    serialized_message_bytes_ += count;
     offset_ += count;
     if (offset_ == input_.size())
     {
@@ -694,6 +707,11 @@ namespace vix::http::detail
         for (std::size_t j = 0; j < length; ++j)
           result.value.push_back(static_cast<char>(octet(input_[offset_ + j])));
         consume(i + 1);
+        if (failed_)
+        {
+          result.invalid = true;
+          return result;
+        }
         return result;
       }
       if (c == '\r' && i + 1 < available && octet(input_[offset_ + i + 1]) != '\n')
@@ -721,6 +739,20 @@ namespace vix::http::detail
     state_ = State::failed;
     error_ = error;
     return {ParseStatus::protocol_error, error, 0};
+  }
+
+  bool Http1Parser::account_decoded(std::size_t count) noexcept
+  {
+    if (count > limits_.decoded_message_bytes -
+                    std::min(decoded_message_bytes_, limits_.decoded_message_bytes))
+    {
+      failed_ = true;
+      state_ = State::failed;
+      error_ = ParseError::message_too_large;
+      return false;
+    }
+    decoded_message_bytes_ += count;
+    return true;
   }
 
   bool Http1Parser::parse_start_line(std::string_view line)
@@ -1065,12 +1097,18 @@ namespace vix::http::detail
       {
         auto line = take_line(limits_.start_line_bytes, end_of_input);
         if (line.invalid)
+        {
+          if (failed_)
+            return {ParseStatus::protocol_error, error_, 0};
           return fail(line.truncated ? ParseError::truncated_message :
                       buffered_bytes() > limits_.start_line_bytes
                           ? ParseError::line_too_large
                           : ParseError::malformed_start_line);
+        }
         if (!line.ready)
           return {ParseStatus::need_more, ParseError::none, 0};
+        if (!account_decoded(line.value.size() + 2))
+          return {ParseStatus::protocol_error, error_, 0};
         if (line.value.empty() && kind == MessageKind::request &&
             !leading_empty_line_seen_)
         {
@@ -1086,12 +1124,18 @@ namespace vix::http::detail
       {
         auto line = take_line(limits_.header_bytes, end_of_input);
         if (line.invalid)
+        {
+          if (failed_)
+            return {ParseStatus::protocol_error, error_, 0};
           return fail(line.truncated ? ParseError::truncated_message :
                       buffered_bytes() > limits_.header_bytes
                           ? ParseError::headers_too_large
                           : ParseError::malformed_header);
+        }
         if (!line.ready)
           return {ParseStatus::need_more, ParseError::none, 0};
+        if (!account_decoded(line.value.size() + 2))
+          return {ParseStatus::protocol_error, error_, 0};
         header_bytes_ += line.value.size() + 2;
         if (header_bytes_ > limits_.header_bytes)
           return fail(ParseError::headers_too_large);
@@ -1135,6 +1179,10 @@ namespace vix::http::detail
           for (std::size_t i = 0; i < count; ++i)
             body_output[i] = input_[offset_ + i];
           consume(count);
+          if (failed_)
+            return {ParseStatus::protocol_error, error_, 0};
+          if (!account_decoded(count))
+            return {ParseStatus::protocol_error, error_, 0};
           if (state_ == State::fixed_body)
           {
             remaining_ -= count;
@@ -1189,6 +1237,8 @@ namespace vix::http::detail
           return fail(ParseError::line_too_large);
         chunk_metadata_bytes_ += 2;
         consume(2);
+        if (failed_)
+          return {ParseStatus::protocol_error, error_, 0};
         state_ = State::chunk_size;
         continue;
       }
@@ -1196,12 +1246,18 @@ namespace vix::http::detail
       {
         auto line = take_line(limits_.trailer_bytes, end_of_input);
         if (line.invalid)
+        {
+          if (failed_)
+            return {ParseStatus::protocol_error, error_, 0};
           return fail(line.truncated ? ParseError::truncated_message :
                       buffered_bytes() > limits_.trailer_bytes
                           ? ParseError::headers_too_large
                           : ParseError::malformed_header);
+        }
         if (!line.ready)
           return {ParseStatus::need_more, ParseError::none, 0};
+        if (!account_decoded(line.value.size() + 2))
+          return {ParseStatus::protocol_error, error_, 0};
         trailer_bytes_ += line.value.size() + 2;
         if (trailer_bytes_ > limits_.trailer_bytes)
           return fail(ParseError::headers_too_large);
@@ -1234,6 +1290,8 @@ namespace vix::http::detail
     remaining_ = 0;
     chunk_remaining_ = 0;
     chunk_metadata_bytes_ = 0;
+    serialized_message_bytes_ = 0;
+    decoded_message_bytes_ = 0;
     leading_empty_line_seen_ = false;
     failed_ = false;
     return true;
@@ -1355,7 +1413,7 @@ namespace vix::http::detail
   bool validated_request_method(std::span<const std::byte> serialized_request,
                                 std::string &method)
   {
-    if (serialized_request.empty() || serialized_request.size() > 8192)
+    if (serialized_request.empty() || serialized_request.size() > Limits{}.serialized_message_bytes)
       return false;
     Http1Parser parser;
     if (parser.append(serialized_request) != serialized_request.size())

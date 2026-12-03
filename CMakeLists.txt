@@ -23,7 +23,7 @@ endif()
 
 # Release/package semantic version. The umbrella identity below may carry
 # additional Git metadata for development builds.
-set(_VIX_VERSION_FALLBACK "2.9.0")
+set(_VIX_VERSION_FALLBACK "3.0.0")
 
 find_package(Git QUIET)
 set(_VIX_GIT_DESCRIBE "")
@@ -98,17 +98,15 @@ function(vix_enable_sanitizers target)
     return()
   endif()
 
-  if (_target_type STREQUAL "INTERFACE_LIBRARY")
-    message(STATUS "Sanitizers: skipping interface target '${target}'")
+  if (_target_type STREQUAL "INTERFACE_LIBRARY" OR _target_type STREQUAL "UTILITY")
     return()
   endif()
 
-  if (MSVC)
-    message(FATAL_ERROR "Sanitizers are not supported on MSVC. Use Clang or GCC.")
-  endif()
-  if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(${target} PRIVATE
-      -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined)
+  target_compile_options(${target} PRIVATE
+    -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined)
+  if (_target_type STREQUAL "EXECUTABLE" OR
+      _target_type STREQUAL "SHARED_LIBRARY" OR
+      _target_type STREQUAL "MODULE_LIBRARY")
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)
   endif()
 endfunction()
@@ -170,6 +168,15 @@ option(VIX_BUILD_TLS_I0B_TESTS      "Build the private Linux TLS-I0-B feasibilit
 option(VIX_BUILD_TLS_EXPERIMENTAL   "Build the experimental Linux TLS Domain"                    OFF)
 option(VIX_INSTALL_TLS_EXPERIMENTAL "Install/export the experimental Linux TLS package component" OFF)
 
+if (VIX_ENABLE_SANITIZERS)
+  if (CMAKE_SYSTEM_NAME STREQUAL "WASI" OR
+      NOT CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" OR
+      NOT CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+    message(FATAL_ERROR
+      "VIX_ENABLE_SANITIZERS requires GCC or Clang C/C++ toolchains on a native target.")
+  endif()
+endif()
+
 function(vix_apply_canonical_warnings target)
   if (NOT VIX_ENABLE_WARNINGS OR NOT TARGET "${target}")
     return()
@@ -193,6 +200,7 @@ function(vix_apply_canonical_warnings_recursively directory)
   foreach(_vix_target IN LISTS _vix_targets)
     if (_vix_target MATCHES "^vix_(standard|files|process|network|concurrency|http|tls_i0b|tls_experimental)(_|$)")
       vix_apply_canonical_warnings("${_vix_target}")
+      vix_enable_sanitizers("${_vix_target}")
     endif()
   endforeach()
 
@@ -236,7 +244,10 @@ if (VIX_BUILD_TLS_EXPERIMENTAL OR VIX_BUILD_TLS_I0B_TESTS)
   if (NOT VIX_HAS_NETWORK OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "Experimental TLS currently requires the Linux Network provider.")
   endif()
-  find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
+  # OpenSSL 3.0 reached public EOL in September 2026. Keep the experimental
+  # backend on a maintained LTS line; patch updates remain the packager's
+  # responsibility and should track the latest supported security release.
+  find_package(OpenSSL 3.5.9...<3.6 REQUIRED COMPONENTS SSL Crypto)
   add_library(vix_tls_experimental STATIC
     domains/tls/src/OpenSslDriver.cpp
     domains/tls/src/PrivateChannel.cpp
@@ -254,6 +265,29 @@ if (VIX_BUILD_TLS_EXPERIMENTAL OR VIX_BUILD_TLS_I0B_TESTS)
   target_link_libraries(vix_tls_experimental
     PUBLIC vix::network vix::standard
     PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+  # Keep the build-tree and installed target spelling aligned without exposing
+  # backend or Network-private include directories to consumers.
+  set_target_properties(vix_tls_experimental PROPERTIES
+    EXPORT_NAME tls_experimental)
+  if (VIX_INSTALL_TLS_EXPERIMENTAL)
+    if (NOT VIX_ENABLE_INSTALL)
+      message(FATAL_ERROR "VIX_INSTALL_TLS_EXPERIMENTAL requires VIX_ENABLE_INSTALL=ON.")
+    endif()
+    install(TARGETS vix_tls_experimental EXPORT VixTlsTargets
+      ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    install(FILES
+      domains/tls/include/vix/tls/Errors.hpp
+      domains/tls/include/vix/tls/TlsConfig.hpp
+      domains/tls/include/vix/tls/TlsChannel.hpp
+      DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/vix/tls")
+    set(VIX_HAS_TLS_EXPERIMENTAL TRUE)
+  else()
+    set(VIX_HAS_TLS_EXPERIMENTAL FALSE)
+  endif()
+  if (VIX_BUILD_TLS_I0B_TESTS)
+    # Private fault injection is compiled only into the opt-in TLS test build.
+    target_compile_definitions(vix_tls_experimental PRIVATE VIX_TLS_TEST_HOOKS=1)
+  endif()
   # Keep the build-tree and installed target spelling aligned without exposing
   # backend or Network-private include directories to consumers.
   set_target_properties(vix_tls_experimental PROPERTIES
@@ -410,7 +444,9 @@ if (VIX_BUILD_TESTS)
       BASE_DIR "${CMAKE_SOURCE_DIR}")
   endif()
   set(_vix_package_sanitizer_link_flags "")
-  if (CMAKE_EXE_LINKER_FLAGS MATCHES "-fsanitize")
+  if (VIX_ENABLE_SANITIZERS)
+    set(_vix_package_sanitizer_link_flags "-fsanitize=address,undefined")
+  elseif (CMAKE_EXE_LINKER_FLAGS MATCHES "-fsanitize")
     set(_vix_package_sanitizer_link_flags "${CMAKE_EXE_LINKER_FLAGS}")
   endif()
   add_test(
@@ -437,7 +473,23 @@ if (VIX_BUILD_TESTS)
       COMMAND "${CMAKE_COMMAND}"
         "-DVIX_BINARY_DIR=${CMAKE_BINARY_DIR}"
         "-DVIX_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "-DVIX_CONFIGURATION=$<CONFIG>"
+        "-DVIX_OPENSSL_ROOT_DIR=${OPENSSL_ROOT_DIR}"
+        "-DVIX_SANITIZER_LINK_FLAGS=${_vix_package_sanitizer_link_flags}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VixTlsPackageTest.cmake"
+    )
+  endif()
+  if (VIX_INSTALL_HTTP_EXPERIMENTAL)
+    add_test(
+      NAME vix_http_experimental_package_consumer_test
+      COMMAND "${CMAKE_COMMAND}"
+        "-DVIX_BINARY_DIR=${CMAKE_BINARY_DIR}"
+        "-DVIX_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "-DVIX_CONFIGURATION=$<CONFIG>"
+        "-DVIX_EXPECT_HTTPS=${VIX_HAS_HTTP_TLS_EXPERIMENTAL}"
+        "-DVIX_OPENSSL_ROOT_DIR=${OPENSSL_ROOT_DIR}"
+        "-DVIX_SANITIZER_LINK_FLAGS=${_vix_package_sanitizer_link_flags}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VixHttpPackageTest.cmake"
     )
   endif()
 endif()

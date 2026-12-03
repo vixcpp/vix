@@ -4,15 +4,60 @@
 #include "TlsContext.hpp"
 
 #include <openssl/ssl.h>
+#include <openssl/rand.h>
 
+#include <arpa/inet.h>
+#include <array>
+#include <algorithm>
 #include <memory>
 #include <new>
+#include <string_view>
 #include <utility>
 
 namespace vix::tls
 {
   namespace
   {
+    bool valid_dns_name(std::string_view name) noexcept
+    {
+      if (name.empty() || name.size() > 253 || name.front() == '.' ||
+          name.back() == '.')
+        return false;
+      std::size_t label_size{};
+      char previous{};
+      for (const unsigned char octet : name)
+      {
+        if (octet == '.')
+        {
+          if (label_size == 0 || label_size > 63 || previous == '-')
+            return false;
+          label_size = 0;
+          previous = '.';
+          continue;
+        }
+        if (!((octet >= 'a' && octet <= 'z') ||
+              (octet >= 'A' && octet <= 'Z') ||
+              (octet >= '0' && octet <= '9') || octet == '-'))
+          return false;
+        if (label_size == 0 && octet == '-')
+          return false;
+        ++label_size;
+        previous = static_cast<char>(octet);
+      }
+      return label_size != 0 && label_size <= 63 && previous != '-';
+    }
+
+    bool valid_ip_address(std::string_view address) noexcept
+    {
+      if (address.empty() || address.size() >= INET6_ADDRSTRLEN)
+        return false;
+      std::array<char, INET6_ADDRSTRLEN> text{};
+      std::copy(address.begin(), address.end(), text.begin());
+      std::array<unsigned char, 16> storage{};
+      return inet_pton(AF_INET, text.data(), storage.data()) == 1 ||
+             inet_pton(AF_INET6, text.data(), storage.data()) == 1;
+    }
+
     int openssl_version(TlsVersion version) noexcept
     {
       switch (version)
@@ -34,17 +79,39 @@ namespace vix::tls
              SSL_CTX_set_min_proto_version(context, min_value) == 1 &&
              SSL_CTX_set_max_proto_version(context, max_value) == 1;
     }
+
+    bool configure_secure_defaults(SSL_CTX *context) noexcept
+    {
+      constexpr char tls12_cipher_list[] =
+          "ECDHE+AESGCM:ECDHE+CHACHA20";
+      constexpr char tls13_cipher_suites[] =
+          "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:"
+          "TLS_CHACHA20_POLY1305_SHA256";
+      constexpr long options = SSL_OP_NO_COMPRESSION | SSL_OP_NO_RENEGOTIATION;
+      SSL_CTX_set_security_level(context, 2);
+      const auto c12 = SSL_CTX_set_cipher_list(context, tls12_cipher_list);
+      const auto c13 = SSL_CTX_set_ciphersuites(context, tls13_cipher_suites);
+      const auto configured_options = SSL_CTX_set_options(context, options);
+      const auto cert_list = SSL_CTX_set_max_cert_list(context, 64U * 1024U);
+      const auto entropy = RAND_status();
+      return c12 == 1 && c13 == 1 &&
+             (configured_options & options) == options && cert_list > 0 &&
+             SSL_CTX_get_max_cert_list(context) == 64U * 1024U && entropy == 1;
+    }
   }
 
   vix::Result<TlsClientConfig> TlsClientConfig::create(TlsClientOptions options)
   {
-    if (options.expected_peer.value.empty() ||
+    if ((options.expected_peer.kind == PeerIdentityKind::dns_name &&
+         !valid_dns_name(options.expected_peer.value)) ||
+        (options.expected_peer.kind == PeerIdentityKind::ip_address &&
+         !valid_ip_address(options.expected_peer.value)) ||
         options.expected_peer.value.find('\0') != std::string::npos ||
         (options.expected_peer.kind != PeerIdentityKind::dns_name &&
          options.expected_peer.kind != PeerIdentityKind::ip_address) ||
         (!options.use_system_trust && !options.ca_file) ||
         (options.server_name &&
-         (options.server_name->empty() ||
+         (!valid_dns_name(*options.server_name) ||
           options.server_name->find('\0') != std::string::npos)) ||
         (options.ca_file && options.ca_file->find('\0') != std::string::npos))
       return vix::Error{invalid_configuration,
@@ -57,12 +124,15 @@ namespace vix::tls
     if (!configure_versions(context.get(), options.minimum_version,
                             options.maximum_version))
       return vix::Error{invalid_configuration, "TLS protocol version range is invalid"};
+    if (!configure_secure_defaults(context.get()))
+      return vix::Error{backend_failure,
+                        "secure TLS defaults or operating-system entropy are unavailable"};
     SSL_CTX_set_verify(context.get(), SSL_VERIFY_PEER, nullptr);
     if (options.use_system_trust && SSL_CTX_set_default_verify_paths(context.get()) != 1)
-      return vix::Error{authentication_failed, "system TLS trust roots are unavailable"};
+      return vix::Error{invalid_configuration, "system TLS trust roots are unavailable"};
     if (options.ca_file &&
         SSL_CTX_load_verify_locations(context.get(), options.ca_file->c_str(), nullptr) != 1)
-      return vix::Error{authentication_failed, "configured TLS CA file could not be loaded"};
+      return vix::Error{invalid_configuration, "configured TLS CA file could not be loaded"};
 
     try
     {
@@ -98,6 +168,9 @@ namespace vix::tls
     if (!configure_versions(context.get(), options.minimum_version,
                             options.maximum_version))
       return vix::Error{invalid_configuration, "TLS protocol version range is invalid"};
+    if (!configure_secure_defaults(context.get()))
+      return vix::Error{backend_failure,
+                        "secure TLS defaults or operating-system entropy are unavailable"};
     if (SSL_CTX_use_certificate_chain_file(context.get(),
                                            options.certificate_chain_file.c_str()) != 1 ||
         SSL_CTX_use_PrivateKey_file(context.get(), options.private_key_file.c_str(),

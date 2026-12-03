@@ -12,6 +12,7 @@
 #include <cassert>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <memory>
 #include <thread>
@@ -120,7 +121,20 @@ int main(){
   auto reached=q->add_deadline(vix::Deadline::at(vix::MonotonicClock::now()-vix::Duration::milliseconds(1)),[&]{expired+=1;});assert(reached);assert(wait_for(expired,12));
   std::atomic<int> simultaneous{};auto equal_boundary=vix::Deadline::after(vix::Duration::milliseconds(25));for(int n=0;n<64;n++)assert(q->add_deadline(equal_boundary,[&]{++simultaneous;}));assert(wait_for(simultaneous,64));assert(simultaneous==64);
   std::atomic<int> concurrent_expiry{};std::vector<std::thread> timer_producers;for(int producer=0;producer<8;producer++)timer_producers.emplace_back([q,&concurrent_expiry]{for(int n=0;n<100;n++)assert(q->add_deadline(vix::Deadline::after(vix::Duration::milliseconds(10)),[&concurrent_expiry]{++concurrent_expiry;}));});for(auto&producer:timer_producers)producer.join();assert(wait_for(concurrent_expiry,800));assert(concurrent_expiry==800);
-  for(int n=0;n<200;n++){auto token=q->add_deadline(vix::Deadline::after(vix::Duration::milliseconds(5)),[&]{expired+=1000;});assert(token);assert(q->invalidate_deadline(token));}assert(q->live_deadlines_for_test()==0);assert(q->shutdown());
+  std::atomic<int> burst_expired{};
+  int burst_invalidated{};
+  for (int n = 0; n < 200; ++n)
+  {
+    auto token = q->add_deadline(vix::Deadline::after(vix::Duration::milliseconds(5)),
+                                 [&] { ++burst_expired; });
+    assert(token);
+    if (q->invalidate_deadline(token))
+      ++burst_invalidated;
+  }
+  assert(wait_for(burst_expired, 200 - burst_invalidated));
+  assert(burst_expired == 200 - burst_invalidated);
+  assert(q->live_deadlines_for_test() == 0);
+  assert(q->shutdown());
 
   // The shutdown boundary rejects new work, while work accepted before it drains exactly once.
   struct StopState{std::atomic<bool>hold{},go{},shutdown_ok{};std::atomic<int>before_stop{};};auto stop_state=std::make_shared<StopState>();auto made3=ProviderCore::create();assert(made3);auto stopping=made3.take();assert(stopping->post_for_test([stop_state]{stop_state->hold=true;while(!stop_state->go.load())std::this_thread::yield();}));for(int i=0;i<100&&!stop_state->hold;i++)std::this_thread::sleep_for(std::chrono::milliseconds(10));assert(stop_state->hold);assert(stopping->post_for_test([stop_state]{++stop_state->before_stop;}));std::thread shutdown_thread([stopping,stop_state]{stop_state->shutdown_ok=bool(stopping->shutdown());});bool rejected=false;for(int i=0;i<100&&!rejected;i++){rejected=!stopping->post_for_test([]{});std::this_thread::sleep_for(std::chrono::milliseconds(1));}assert(rejected);stop_state->go=true;shutdown_thread.join();assert(stop_state->shutdown_ok&&stop_state->before_stop==1);assert(!stopping->post_for_test([]{}));
@@ -224,7 +238,41 @@ int main(){
   auto deadline_observation=std::make_shared<AwaitObservation<void>>();auto deadline_task=await_operation(Operation<void>{operations,[](auto record){record->observe_deadline(vix::Deadline::after(vix::Duration::milliseconds(2)));}},deadline_observation,operations);assert(wait_await(deadline_observation));{std::lock_guard lock(deadline_observation->mutex);assert(deadline_observation->completion->status()==vix::CompletionStatus::Failure);}assert(deadline_observation->released_before_resume);
   // The worker gate turns an actual queued continuation into the Phase 1D
   // queued->abandoned path while this integrated Provider remains live.
-  Continuations::hold_for_test(true);auto abandoned_observation=std::make_shared<AwaitObservation<void>>();std::shared_ptr<OperationRecord<void>> abandoned_record;auto abandoned_task=std::make_unique<AwaitHarness<void>>(await_operation(Operation<void>{operations,[&](auto record){abandoned_record=record;record->publish_native_for_test(vix::Completion<void>::success());}},abandoned_observation,operations));assert(wait_terminal(abandoned_record));abandoned_task->abandon_while_continuation_held_for_test();abandoned_task.reset();Continuations::hold_for_test(false);std::atomic<int>continuation_fence{};Continuations::enqueue([&]{++continuation_fence;});assert(wait_for(continuation_fence,1));assert(!abandoned_observation->finished&&operations->active_operations_for_test()==0);
+  Continuations::hold_for_test(true);
+  auto abandoned_observation = std::make_shared<AwaitObservation<void>>();
+  std::shared_ptr<OperationRecord<void>> abandoned_record;
+  auto abandoned_task = std::make_unique<AwaitHarness<void>>(
+      await_operation(Operation<void>{operations, [&](auto record) {
+                                   abandoned_record = record;
+                                   record->publish_native_for_test(
+                                       vix::Completion<void>::success());
+                                 }}, abandoned_observation, operations));
+  // The native result was queued before this fence. Wait for the reactor to
+  // process both commands before abandoning the queued continuation.
+  std::mutex reactor_fence_mutex;
+  std::condition_variable reactor_fence_changed;
+  bool reactor_fence_done{};
+  assert(operations->post_for_test([&] {
+    {
+      std::lock_guard lock(reactor_fence_mutex);
+      reactor_fence_done = true;
+    }
+    reactor_fence_changed.notify_one();
+  }));
+  {
+    std::unique_lock lock(reactor_fence_mutex);
+    assert(reactor_fence_changed.wait_for(
+        lock, std::chrono::seconds(5), [&] { return reactor_fence_done; }));
+  }
+  assert(wait_terminal(abandoned_record));
+  abandoned_task->abandon_while_continuation_held_for_test();
+  abandoned_task.reset();
+  Continuations::hold_for_test(false);
+  std::atomic<int> continuation_fence{};
+  Continuations::enqueue([&] { ++continuation_fence; });
+  assert(wait_for(continuation_fence, 1));
+  assert(!abandoned_observation->finished &&
+         operations->active_operations_for_test() == 0);
   for(int i=0;i<100&&operations->active_operations_for_test()!=0;i++)std::this_thread::sleep_for(std::chrono::milliseconds(1));
   assert(operations->active_operations_for_test()==0);
   assert(operations->shutdown());

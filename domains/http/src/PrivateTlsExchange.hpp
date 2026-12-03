@@ -26,5 +26,6 @@ namespace vix::http::detail
                                  default_exchange_receive_chunk,
                              PrivateExchangeTestObserver = {},
                              bool establish_default_deadline = true,
-                             std::size_t response_body_limit = 65536);
+                             std::size_t response_body_limit = 65536,
+                             Limits parser_limits = {});
 }

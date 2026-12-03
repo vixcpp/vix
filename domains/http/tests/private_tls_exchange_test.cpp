@@ -232,7 +232,12 @@ namespace
     switching,
     head,
     connect,
-    post
+    post,
+    complete_length_incomplete_tls_close,
+    complete_chunked_incomplete_tls_close,
+    incomplete_chunk_body_incomplete_tls_close,
+    incomplete_trailers_incomplete_tls_close,
+    malformed_framing_incomplete_tls_close
   };
 
   const char *reply_name(HttpReply reply) noexcept
@@ -248,6 +253,16 @@ namespace
     case HttpReply::head: return "head";
     case HttpReply::connect: return "connect";
     case HttpReply::post: return "post";
+    case HttpReply::complete_length_incomplete_tls_close:
+      return "complete_length_incomplete_tls_close";
+    case HttpReply::complete_chunked_incomplete_tls_close:
+      return "complete_chunked_incomplete_tls_close";
+    case HttpReply::incomplete_chunk_body_incomplete_tls_close:
+      return "incomplete_chunk_body_incomplete_tls_close";
+    case HttpReply::incomplete_trailers_incomplete_tls_close:
+      return "incomplete_trailers_incomplete_tls_close";
+    case HttpReply::malformed_framing_incomplete_tls_close:
+      return "malformed_framing_incomplete_tls_close";
     }
     return "unknown";
   }
@@ -390,6 +405,20 @@ namespace
                       "Upgrade: example\r\n\r\n";
     else if (reply == HttpReply::connect)
       response_head = "HTTP/1.1 200 Connection Established\r\n\r\n";
+    else if (reply == HttpReply::complete_length_incomplete_tls_close)
+      response_head = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK";
+    else if (reply == HttpReply::complete_chunked_incomplete_tls_close)
+      response_head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                      "2\r\nOK\r\n0\r\nX-Check: yes\r\n\r\n";
+    else if (reply == HttpReply::incomplete_chunk_body_incomplete_tls_close)
+      response_head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                      "2\r\nO";
+    else if (reply == HttpReply::incomplete_trailers_incomplete_tls_close)
+      response_head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                      "2\r\nOK\r\n0\r\nX-Check:";
+    else if (reply == HttpReply::malformed_framing_incomplete_tls_close)
+      response_head = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
+                      "Transfer-Encoding: chunked\r\n\r\nOK";
     else
     {
       const std::array<HeaderField, 1> response_fields{{{"Connection", "close"}}};
@@ -411,6 +440,16 @@ namespace
     {
       trace->mark("server", "TLS response send failed");
       result->publish(vix::Completion<bool>{sent.error()});
+      co_return;
+    }
+    if (reply == HttpReply::complete_length_incomplete_tls_close ||
+        reply == HttpReply::complete_chunked_incomplete_tls_close ||
+        reply == HttpReply::incomplete_chunk_body_incomplete_tls_close ||
+        reply == HttpReply::incomplete_trailers_incomplete_tls_close ||
+        reply == HttpReply::malformed_framing_incomplete_tls_close)
+    {
+      channel.close();
+      result->publish(vix::Completion<bool>{true});
       co_return;
     }
     if (reply == HttpReply::informational_only || reply == HttpReply::switching ||
@@ -671,6 +710,27 @@ namespace
       assert(client_completion.error().identity() == vix::network::timed_out);
       assert(server_completion.status() != vix::CompletionStatus::Success);
     }
+    else if (reply == HttpReply::complete_length_incomplete_tls_close ||
+             reply == HttpReply::complete_chunked_incomplete_tls_close)
+    {
+      assert(client_completion.status() == vix::CompletionStatus::Success);
+      assert(client_completion.value().body.size() == 2);
+      assert(client_completion.value().body[0] == std::byte{'O'});
+      assert(client_completion.value().body[1] == std::byte{'K'});
+      assert(server_completion.status() == vix::CompletionStatus::Success);
+    }
+    else if (reply == HttpReply::incomplete_chunk_body_incomplete_tls_close ||
+             reply == HttpReply::incomplete_trailers_incomplete_tls_close ||
+             reply == HttpReply::malformed_framing_incomplete_tls_close)
+    {
+      assert(client_completion.status() == vix::CompletionStatus::Failure);
+      if (reply == HttpReply::malformed_framing_incomplete_tls_close)
+        assert(client_completion.error().identity() == malformed_response);
+      else
+        assert(client_completion.error().identity() == malformed_response ||
+               client_completion.error().identity() == vix::tls::peer_truncated);
+      assert(server_completion.status() == vix::CompletionStatus::Success);
+    }
     else if (truncated_response)
     {
       assert(client_completion.status() == vix::CompletionStatus::Failure);
@@ -803,6 +863,26 @@ int main()
                       HttpReply::connect, "CONNECT"));
   assert(run_exchange(true, true, false, false, false, false, false, false,
                       HttpReply::connect, "CONNECT"));
+  assert(run_exchange(false, true, false, false, false, false, false, false,
+                      HttpReply::complete_length_incomplete_tls_close));
+  assert(run_exchange(true, true, false, false, false, false, false, false,
+                      HttpReply::complete_length_incomplete_tls_close));
+  assert(run_exchange(false, true, false, false, false, false, false, false,
+                      HttpReply::complete_chunked_incomplete_tls_close));
+  assert(run_exchange(true, true, false, false, false, false, false, false,
+                      HttpReply::complete_chunked_incomplete_tls_close));
+  assert(run_exchange(false, true, false, false, false, false, false, false,
+                      HttpReply::incomplete_chunk_body_incomplete_tls_close));
+  assert(run_exchange(true, true, false, false, false, false, false, false,
+                      HttpReply::incomplete_chunk_body_incomplete_tls_close));
+  assert(run_exchange(false, true, false, false, false, false, false, false,
+                      HttpReply::incomplete_trailers_incomplete_tls_close));
+  assert(run_exchange(true, true, false, false, false, false, false, false,
+                      HttpReply::incomplete_trailers_incomplete_tls_close));
+  assert(run_exchange(false, true, false, false, false, false, false, false,
+                      HttpReply::malformed_framing_incomplete_tls_close));
+  assert(run_exchange(true, true, false, false, false, false, false, false,
+                      HttpReply::malformed_framing_incomplete_tls_close));
   assert(run_exchange(false, true, false, false, false, false, false, false,
                       HttpReply::post, "POST"));
   assert(run_exchange(true, true, false, false, false, false, false, false,

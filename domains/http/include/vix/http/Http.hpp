@@ -25,8 +25,9 @@ namespace vix::http
     std::string value;
   };
 
-  // Message values own their fields and body. Body is deliberately buffered
-  // and bounded in this experimental API; public streaming is not yet offered.
+  // Message values own their fields, body, and trailers. Operations snapshot
+  // values before returning, so callers may edit or destroy the originals.
+  // Bodies are buffered and bounded; public streaming is not yet offered.
   struct Request
   {
     std::string method{"GET"};
@@ -49,9 +50,17 @@ namespace vix::http
 
   struct Limits
   {
+    // Defaults allow 64 KiB content with headers and chunk framing inside a
+    // separate 128 KiB wire and decoded-message ceiling.
     std::size_t request_body_bytes{65536};
     std::size_t response_body_bytes{65536};
-    std::size_t serialized_message_bytes{8192};
+    std::size_t start_line_bytes{8192};
+    std::size_t header_bytes{32768};
+    std::size_t header_fields{100};
+    std::size_t trailer_bytes{8192};
+    std::size_t trailer_fields{32};
+    std::size_t total_decoded_message_bytes{131072};
+    std::size_t serialized_message_bytes{131072};
   };
 
   struct ExchangeOptions
@@ -68,8 +77,9 @@ namespace vix::http
 
   namespace detail { class SessionState; struct SessionAccess; }
 
-  // A one-request, one-response protocol session. The application decides
-  // what the request means; this type does not dispatch or route it.
+  // A one-request, one-response protocol session. It owns the accepted
+  // transport until close(), destruction, or terminal protocol failure. The
+  // application decides what the request means; this type does not route it.
   class ServerSession final
   {
   public:
@@ -79,8 +89,12 @@ namespace vix::http
     ServerSession &operator=(const ServerSession &) = delete;
     ~ServerSession();
 
+    // May be started once. Cancellation and deadlines use OperationOptions;
+    // a failed or cancelled receive closes the session.
     [[nodiscard]] vix::Result<vix::network::Operation<Request>> receive_request(
         vix::network::OperationOptions = {});
+    // Requires one successfully received request and may be started once.
+    // Cancellation or transport failure closes the session.
     [[nodiscard]] vix::Result<vix::network::Operation<void>> send_response(
         const Response &, vix::network::OperationOptions = {});
     void close() noexcept;
@@ -94,13 +108,19 @@ namespace vix::http
   };
 
   // Synchronously snapshots and validates request before returning an
-  // operation. The operation connects and performs one bounded exchange.
+  // operation. The operation owns the snapshot and connection through one
+  // bounded exchange. Cancellation completes as Cancelled; deadline expiry,
+  // transport errors, and invalid peer messages complete with an error. A
+  // finite 30 second deadline is applied, capped by any earlier caller
+  // deadline.
   [[nodiscard]] vix::Result<vix::network::Operation<Response>> exchange(
       vix::network::Provider &, const vix::network::Endpoint &,
       const Request &, ExchangeOptions = {});
 
   // Accepts one transport and returns an HTTP session operation. A session
-  // accepts exactly one request and sends at most one response.
+  // accepts exactly one request and sends at most one response. The accept
+  // operation is cancellable and uses the earlier of the caller deadline and
+  // a finite 30 second deadline.
   [[nodiscard]] vix::Result<vix::network::Operation<ServerSession>> accept(
       vix::network::Provider &, vix::network::TcpListener &,
       ServerOptions = {});

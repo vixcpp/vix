@@ -1,0 +1,88 @@
+# Vix 3 Phase 6 — Platform qualification status
+
+## Scope and revision
+
+Admission baseline: `3492e67fda661afb732e055887923fc29bf91e01`, branch `integration/http-tls-release`. This report records work on the existing Phase 6 tree. The resulting source revision and bundle digest are recorded by the final commit and handoff. Prior Phase 2B, 3B, 4, and 5 evidence remains applicable where noted; this phase does not rerun the HTTP fuzz campaign or TLS authentication matrix.
+
+Linux x86_64 is the only platform runtime-qualified in this continuation. The canonical workflow already declares Linux x86_64/ARM64, macOS x86_64/ARM64, and Windows x86_64 foundation jobs. Those matrix entries are execution plans, not results obtained in this environment. Native Windows and macOS execution, Android device/emulator execution, and WASI host execution remain open.
+
+## Background-provider LeakSanitizer investigation
+
+The reproduced report was `10,832 byte(s) leaked in 50 allocation(s)` in a standalone background-provider HTTPS process. The allocation stacks included OpenSSL error-queue storage allocated by `ERR_clear_error()` in `OpenSslDriver::invoke()` on Network continuation workers, alongside OpenSSL provider/cipher allocations. The workers belonged to a process-global pool and previously remained alive until its static destructor. OpenSSL had been initialized later than the pool, so process exit ran OpenSSL cleanup while those worker threads still existed. Thread-local OpenSSL state was therefore still reachable only from workers that exited too late.
+
+The cooperative provider has no continuation worker pool; its operations run and retire on the driving thread. Its standalone leak-detection run did not reproduce the background report. A diagnostic-only early OpenSSL initialization changed static cleanup registration order and made the same background test pass. That experiment, together with allocation stacks and the absence of growth in the 2,000-operation probe, identifies shutdown ordering and worker thread-local lifetime as the cause; it was not retained as a production workaround.
+
+Network continuation workers now have provider leases. Background provider creation acquires a lease; explicit shutdown or final core destruction releases it. The last release drains queued callbacks, waits for active work, then stops and joins the workers before process teardown. Provider startup failures release the lease as well. If the final release occurs from a continuation worker, that worker marks the pool for retirement and returns without self-joining. Both worker functions drain and exit; a subsequent provider creation reaps their thread objects before starting a fresh pool. This also covers the otherwise exceptional callback-owned-last-provider case without adding a reaper thread or global OpenSSL cleanup.
+
+`SSL_CTX` and `SSL` remain owned by existing RAII/context state and `OpenSslDriver`; its destruction frees the session and context. Cooperative execution retains its existing ownership model. No OpenSSL global cleanup call, leak suppression, sanitizer option change, public API change, or worker architecture redesign was added. OpenSSL documents that thread-local resources are normally reclaimed when their owning thread exits; see [OpenSSL initialization and cleanup](https://docs.openssl.org/3.5/man3/OPENSSL_init_crypto/).
+
+### Regression evidence
+
+| Evidence | Result |
+| --- | --- |
+| Original background standalone HTTPS LSan diagnostic | Reproduced before the retirement correction: 10,832 bytes / 50 allocations. |
+| 2,000 sequential background TLS exchanges with memory snapshots | In the Release `mallinfo2` probe, live bytes were 687,376 at startup, 776,000 after 1 exchange, 833,456 after 10, 887,856 after 100, 936,192 after 1,000, and 952,448 after 2,000; after destroying TLS config/provider the reading was 935,216/914,144 bytes. The increase plateaus and largely remains as allocator/OpenSSL process state, rather than scaling by a fixed amount per exchange. `mallinfo2` is allocator accounting, not an object-level leak detector. |
+| LeakSanitizer batch at 1 and 2,000 background exchanges | Both final-source runs pass with no leak report. During staged diagnosis, an intermediate worker-originated final-release path left the same 1,808 bytes / two OpenSSL allocations at either count; adding retire-when-idle and callback reacquire coverage removed that residual. ASan's `mallinfo2` values are zero due allocator interception, so LSan result is the relevant sanitizer evidence. |
+| ASan/LSan interop process matrix, background provider | **21/21 pass**, no leak report, `ASAN_OPTIONS=detect_leaks=1`; includes DNS/IP identity failure cases and TLS 1.2/1.3 exchanges. |
+| Continuation startup failure, concurrent startup, process-exit drain, provider retirement | All pass with leak detection. |
+| Provider restart/retirement stress | 32 sequential create/shutdown cycles and 8 concurrent callers × 16 cycles pass. |
+| Final worker release from a continuation callback, including pool reaping and restart | Passes ten LeakSanitizer repetitions. |
+| Background versus cooperative shutdown | Background provider now drains and joins its leased global continuation workers during last-provider retirement. Cooperative provider remains thread-free and progresses synchronously; its shutdown path does not own or retire the background pool. Existing cooperative TLS tests pass. |
+
+The Network worker lifecycle is now explicitly provider-owned rather than process-exit-owned. The pool's static destructor remains a final process-exit drain for abnormal/unretired infrastructure, not the normal resource retirement path.
+
+## HTTP 204 HTTPS shutdown observation
+
+The Phase 5 curl probe received the complete HTTPS 204 response, after which the Vix server's required TLS close handshake returned `vix.network:31` (`peer_closed`). This separates HTTP response transmission from authenticated bidirectional TLS shutdown. The strict `peer_closed`/`peer_truncated` distinction is preserved. Changing the public server completion contract to report response transmission independently requires a separate contract decision; no such behavior change is included here. A Python TLS client that reciprocates `close_notify` continues to pass the 204 case.
+
+## Cross-platform capability inventory
+
+`Verified` means runtime evidence exists for the named environment and capability. Source presence or cross-compilation is not runtime qualification.
+
+| Domain | Linux x86_64 | Linux ARM64 | Windows x86_64/MSVC | macOS ARM64/x86_64 | Android | WASI Preview 2 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Standard | Verified by canonical Debug/Release/sanitizer suites | Declared CI matrix; execution not available here | Declared CI matrix; execution not available here | Declared CI matrix; execution not available here | Build/runtime evidence is capability-specific and not established by this continuation | Exception-free portable subset; host runtime evidence pending |
+| Files | POSIX provider verified by Linux suites | Native job declared, runtime result pending | Windows provider source and CI job declared; runtime result pending | POSIX provider source and CI job declared; runtime result pending | NDK/POSIX source exists; device permissions/runtime evidence pending | Preopened-resource subset only; host capability tests pending |
+| Process | POSIX provider verified by canonical Linux suite | Native job declared, execution pending | Windows source exists; spawn/pipe/handle evidence pending | POSIX source exists; native process evidence pending | API-constrained POSIX source; device runtime evidence pending | Unsupported by current provider |
+| Network | Linux epoll provider, background/cooperative lifecycle and HTTP/TLS suites verified | Provider source exists; native execution evidence pending | Winsock/WSAPoll source and foundation job exist; runtime evidence pending | kqueue source and foundation jobs exist; runtime evidence pending | NDK provider source and tests exist; emulator/device evidence pending | Cooperative P2 provider only; host capability execution pending; background mode unsupported |
+| Concurrency | Native worker tests verified on Linux | Native implementation; runtime evidence pending | Native implementation; runtime evidence pending | Native implementation; runtime evidence pending | Native implementation; device evidence pending | Execution-resource provider unsupported |
+| TLS | OpenSSL 3.5.9 authentication, lifecycle, interop, LSan and HTTP composition verified | CMake remains Linux-only; platform runtime/provider qualification absent | OpenSSL integration blocked by current CMake Linux-only restriction; Winsock transport lease/lifecycle work and CI runtime evidence required | OpenSSL integration blocked by current CMake Linux-only restriction; kqueue transport lease/lifecycle work and CI runtime evidence required | TLS not enabled by current release gate; runtime/certificate-store work pending | Unsupported by current release scope |
+| HTTP/HTTPS | HTTP/1.1 and HTTPS subset verified; HTTP-only OpenSSL isolation and package tests pass | CMake/public target restriction remains; runtime evidence pending | Public experimental targets remain restricted; native HTTP and HTTPS runtime/interoperability/package evidence required | Public experimental targets remain restricted; native HTTP and HTTPS runtime/interoperability/package evidence required | Not qualified; capability-specific tests pending | Unsupported HTTP/HTTPS scope |
+| Toolchain / SDK | GNU 13.3, CMake/Ninja, installed/relocated consumers verified | Runner declared; toolchain and artifact execution pending | MSVC foundation runner declared; CLI/install/SDK package qualification pending | Apple Clang foundation runners declared; CLI/install/SDK package qualification pending | NDK package/consumer tests need device execution | WASI SDK/Wasmtime source configuration exists; host runtime and package evidence pending |
+
+Known source portability issue retained for follow-up: `domains/tls/src/TlsConfig.cpp` uses POSIX `<arpa/inet.h>` and `inet_pton` for IP identity parsing. Replace with a platform-neutral or conditional native implementation only alongside Windows native compile/runtime coverage; CMake currently prevents claiming Windows TLS support. Do not remove that platform restriction until its relevant native tests pass.
+
+Linux musl and Windows ARM64 are additional qualification targets where runners/toolchains permit. Android (`arm64-v8a`, `x86_64`) and WASI must advertise capability-specific support; unsupported Process, Concurrency, background WASI Network, and HTTP/TLS capabilities are not implied by successful compilation.
+
+## CI and dependency provisioning
+
+The existing experimental Linux job now downloads the pinned upstream OpenSSL 3.5.9 source archive, checks SHA-256 `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a`, builds a static installation, and passes that root to SDK consumers. The version remains constrained to `>=3.5.9,<3.6`; this update does not claim new OpenSSL source provenance or alter the supported policy. The checked-in workflow change has not run on GitHub in this task, so hosted CI execution remains required. Existing foundation jobs cover native Standard/Files/Process/Network matrices, but TLS-enabled macOS and Windows jobs cannot be enabled honestly until the CMake gate, platform identity parsing, tests, and native runtime evidence are addressed.
+
+Release qualification still needs native Debug/Release, applicable sanitizers, domain runtime suites, HTTP/HTTPS interop, installed/relocated consumers, HTTP-only dependency isolation, CLI/install checks, and retained logs per mandatory OS and architecture. No publication workflow or stable target was enabled.
+
+## Validation performed in this continuation
+
+Toolchain: GNU C++ 13.3.0, Linux x86_64, OpenSSL 3.5.9 at `/home/softadastra/vixcpp/dependencies/openssl-3.5.9`; strict project warnings enabled. Final source revision includes the worker-originated retirement path.
+
+- Debug canonical CTest suite: **46/46 passed**, including installed TLS/HTTP SDK package consumers, TLS lifecycle, HTTP parser/exchange and HTTPS exchange tests.
+- Release canonical CTest suite: **46/46 passed**.
+- ASan/UBSan canonical CTest suite with `ASAN_OPTIONS=detect_leaks=1`: **46/46 passed**, including installed TLS/HTTP SDK package consumers, TLS private driver, memory qualification, HTTP parser/exchange and HTTPS exchange tests.
+- Release canonical CTest suite: **45/45 passed**.
+- Background standalone HTTP/HTTPS interop under ASan/LSan: **21/21 passed**.
+- Background memory probe under ASan/LSan: **1/1 and 2,000/2,000 exchanges passed**, with no leak report after TLS configuration and provider teardown.
+- ASan/LSan continuation retirement subset, ten repetitions of each: partial startup, concurrent startup, exit drain, provider retirement, worker retirement, and worker reacquire passed (60 executable runs total).
+- Focused TSan subset, five repetitions of each: six continuation startup/retirement cases, transport lease and cooperative progress passed (40 executable runs total; no TSan findings).
+- ASan/LSan lifecycle subset: transport lease, cooperative progress, TLS private driver and HTTPS private exchange passed (8/8 distinct CTest cases before the worker-originated branch was added; canonical ASan suite rerun after the branch passed all 45).
+- Repeated 32-provider sequential and 128-provider concurrent create/shutdown cases passed inside each provider-retirement run.
+- The new CMake workflow YAML was reviewed but not executed by hosted GitHub Actions. Native Windows/macOS and non-x86_64 Linux remain unexecuted in this environment.
+
+No compiler warnings appeared in the completed Debug, Release, or ASan/UBSan builds. Exact CTest counts refer to registered CTest executables/cases, not to every individual assertion in their source.
+
+## Remaining release gates
+
+1. Run the native Windows x86_64/MSVC and macOS ARM64/x86_64 foundation matrices; run Windows ARM64 and Linux musl where practical. Add native TLS/HTTP jobs only after platform integration and CMake restrictions are justified by tests.
+2. Resolve the curl HTTPS 204 application-completion contract through explicit API review; retain strict TLS closure identities until that decision.
+3. Run the changed workflow on hosted CI and retain its OpenSSL provenance/build logs and SDK relocation results.
+4. Obtain formal human security review and platform approval. Stable SDK promotion remains a separate later release gate.
+
+No cross-platform qualification is claimed from the Linux results. The original `/home/softadastra/vixcpp/vix` repository is outside this worktree and must remain unchanged; verify its HEAD and status in the final handoff. No pushes, tag changes, stable promotion, or publication are part of this phase.

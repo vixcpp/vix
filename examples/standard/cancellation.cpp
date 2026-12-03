@@ -23,8 +23,8 @@ int main()
 
   // The registration keeps this callback active until reset or destruction.
   // A cancellation callback runs synchronously on the requesting thread.
-  auto registration = token.on_cancel([&]{ 
-     callback_called.store(true); 
+  auto registration = token.on_cancel([&]{
+     callback_called.store(true);
   });
 
   std::thread worker([token, &steps_completed]{
@@ -36,7 +36,7 @@ int main()
 
       ++steps_completed;
       std::this_thread::sleep_for(std::chrono::milliseconds(30));
-    } 
+    }
   });
 
   std::this_thread::sleep_for(std::chrono::milliseconds(120));

@@ -33,6 +33,9 @@ namespace vix::network::detail
   {
   public:
     static vix::Result<void> ensure();
+    // Retires one background-provider claim. The last claim drains and joins
+    // the shared workers before backend libraries can begin process teardown.
+    static void release() noexcept;
     static void enqueue(std::function<void()>);
     // Private test gate: lets abandonment tests hold a claimed queued ticket.
     static void hold_for_test(bool) noexcept;
@@ -98,6 +101,14 @@ namespace vix::network::detail
     bool release_descriptor_direction(std::uint64_t, bool read);
     void retire(std::uint64_t);
     std::uint64_t add_deadline(vix::Deadline, std::function<void()>);
+#ifdef VIX_NETWORK_TEST_CAPTURE
+    void hold_deadline_return_for_test(bool hold) noexcept
+    {
+      hold_deadline_return_for_test_.store(hold, std::memory_order_release);
+      if (!hold)
+        hold_deadline_return_for_test_.notify_all();
+    }
+#endif
     bool invalidate_deadline(std::uint64_t);
     [[nodiscard]] bool accepts(std::uint64_t) const noexcept;
     [[nodiscard]] static std::uint64_t encode_token(std::uint32_t, std::uint32_t) noexcept;
@@ -123,6 +134,9 @@ namespace vix::network::detail
     [[nodiscard]] std::uint64_t maximum_consecutive_zero_waits_for_test() const noexcept;
 
   private:
+#ifdef VIX_NETWORK_TEST_CAPTURE
+    std::atomic<bool> hold_deadline_return_for_test_{};
+#endif
     vix::Result<std::size_t> poll_impl(bool wait_for_event);
     enum class CommandKind : std::uint8_t
     {
@@ -279,6 +293,8 @@ namespace vix::network::detail
       std::size_t write_offset_at_terminal_release{};
       std::uint64_t descriptor_arm_attempts{};
       std::uint64_t descriptor_arm_wrong_thread{};
+      std::size_t maximum_native_receive_bytes{};
+      std::size_t maximum_native_send_bytes{};
     };
     static void hold_transport_progression_for_test(const TcpConnection &, bool) noexcept;
     static void fail_descriptor_arm_for_test(const TcpConnection &, bool) noexcept;
@@ -308,6 +324,7 @@ namespace vix::network::detail
     static void set_before_start_execute_hook_for_test(const TcpConnection &,
                                                         void (*)(void *) noexcept, void *) noexcept;
     static void limit_send_chunk_for_test(const TcpConnection &, std::size_t) noexcept;
+    static void limit_receive_chunk_for_test(const TcpConnection &, std::size_t) noexcept;
 #endif
 
   private:
@@ -441,7 +458,7 @@ namespace vix::network::detail
     std::shared_ptr<ProviderCore> provider_;
     std::shared_ptr<ResumeTicket> ticket_;
     std::optional<vix::CancellationRegistration> cancellation_;
-    std::uint64_t deadline_token_{};
+    std::atomic<std::uint64_t> deadline_token_{};
     std::uint64_t descriptor_token_{};
     bool descriptor_read_{};
     std::atomic<bool> borrow_allowed_{true};
@@ -530,11 +547,9 @@ namespace vix::network::detail
     // The phase CAS in claim_terminal() has already selected the only winner.
     // All ordinary terminal paths share this cleanup/storage sequence.
     record_event(TerminalEvent::readiness_revoked);
-    if (deadline_token_)
-    {
-      (void)provider_->invalidate_deadline(deadline_token_);
-      deadline_token_ = 0;
-    }
+    constexpr std::uint64_t registering = ~std::uint64_t{0};
+    if (auto token = deadline_token_.exchange(0); token && token != registering)
+      (void)provider_->invalidate_deadline(token);
     record_event(TerminalEvent::deadline_invalidated);
     if (descriptor_token_)
       (void)provider_->release_descriptor_direction(descriptor_token_, descriptor_read_);
@@ -660,8 +675,25 @@ namespace vix::network::detail
     auto weak = this->weak_from_this();
     auto provider = provider_;
     if (provider)
-      deadline_token_ = provider->add_deadline(deadline, [weak]
-                                               { if (auto pending=weak.lock()) { pending->deadline_token_=0; pending->deadline_fact_=true; pending->evaluate_pending_on_reactor(); } });
+    {
+      // Reserve the slot before registration: completion or an immediate
+      // callback may otherwise run before add_deadline returns its token.
+      constexpr std::uint64_t registering = ~std::uint64_t{0};
+      std::uint64_t expected = 0;
+      if (!deadline_token_.compare_exchange_strong(expected, registering))
+        return;
+      const auto phase = phase_.load();
+      if (phase != Phase::suspending && phase != Phase::suspended)
+      {
+        deadline_token_.store(0);
+        return;
+      }
+      const auto token = provider->add_deadline(deadline, [weak]
+      { if (auto pending=weak.lock()) { pending->deadline_token_.exchange(0); pending->deadline_fact_=true; pending->evaluate_pending_on_reactor(); } });
+      expected = registering;
+      if (!deadline_token_.compare_exchange_strong(expected, token) && token)
+        (void)provider->invalidate_deadline(token);
+    }
   }
   template <class T>
   void OperationRecord<T>::evaluate_pending_on_reactor()

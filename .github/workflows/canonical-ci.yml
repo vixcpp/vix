@@ -19,12 +19,29 @@ jobs:
   experimental-http-tls-linux:
     name: Experimental Network/TLS/HTTP (Linux x86_64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Provision verified OpenSSL 3.5.9
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/openssl-3.5.9.tar.gz"
+          curl --fail --location --silent --show-error \
+            https://www.openssl.org/source/openssl-3.5.9.tar.gz \
+            --output "$archive"
+          echo '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a  '"$archive" \
+            | sha256sum --check --status
+          tar -xf "$archive" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/openssl-3.5.9"
+          ./config no-shared no-tests --prefix="$RUNNER_TEMP/openssl-install" --libdir=lib
+          make -j2
+          make install_sw
+          "$RUNNER_TEMP/openssl-install/bin/openssl" version
+          echo "OPENSSL_ROOT_DIR=$RUNNER_TEMP/openssl-install" >> "$GITHUB_ENV"
       - name: Configure opt-in experimental domains and installed exports
         run: >-
           cmake -S . -B experimental-build
@@ -41,6 +58,8 @@ jobs:
           -DVIX_INSTALL_HTTP_EXPERIMENTAL=ON
           -DVIX_INSTALL_TLS_EXPERIMENTAL=ON
           -DVIX_INSTALL_HTTP_TLS_EXPERIMENTAL=ON
+          -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
+          -DOPENSSL_USE_STATIC_LIBS=TRUE
           -DVIX_ENABLE_WARNINGS=ON
       - name: Build experimental domains and canonical architecture
         run: |
@@ -62,6 +81,7 @@ jobs:
             build="$RUNNER_TEMP/$consumer"
             cmake -S "tests/$consumer" -B "$build" \
               -DCMAKE_BUILD_TYPE=Debug \
+              -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
               -DVix_DIR="$prefix/lib/cmake/Vix"
             cmake --build "$build" --parallel 2
           done
@@ -71,7 +91,8 @@ jobs:
           relocated="$RUNNER_TEMP/vix-relocated"
           mv "$prefix" "$relocated"
           cmake -S tests/sdk_http_tls_consumer -B "$RUNNER_TEMP/http-tls-relocated" \
-            -DCMAKE_BUILD_TYPE=Debug -DVix_DIR="$relocated/lib/cmake/Vix"
+            -DCMAKE_BUILD_TYPE=Debug -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
+            -DVix_DIR="$relocated/lib/cmake/Vix"
           cmake --build "$RUNNER_TEMP/http-tls-relocated" --parallel 2
           "$RUNNER_TEMP/http-tls-relocated/vix_https_installed_consumer"
 

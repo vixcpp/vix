@@ -70,5 +70,6 @@ namespace vix::http::detail
                          std::size_t receive_chunk_for_test =
                              default_exchange_receive_chunk,
                          bool establish_default_deadline = true,
-                         std::size_t response_body_limit_for_exchange = 65536);
+                         std::size_t response_body_limit_for_exchange = 65536,
+                         Limits parser_limits = {});
 } // namespace vix::http::detail

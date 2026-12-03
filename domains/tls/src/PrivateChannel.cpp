@@ -1266,8 +1266,8 @@ namespace vix::tls::detail
 
   PrivateChannel::~PrivateChannel()
   {
-    if (state_)
-      request_channel_close(state_);
+    // Started operations own State and its transport lease independently of
+    // this handle. Explicit close() remains the abortive cancellation API.
   }
 
   void PrivateChannel::close() noexcept

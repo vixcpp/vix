@@ -53,6 +53,7 @@ namespace vix::http::detail
   {
     constexpr auto exchange_lifetime = vix::Duration::seconds(30);
     constexpr std::size_t maximum_body = 65536;
+    constexpr std::size_t maximum_tls_write = 16384;
 
     struct Detached
     {
@@ -106,10 +107,12 @@ namespace vix::http::detail
                   std::shared_ptr<vix::network::detail::ProviderCore> owner,
                   vix::tls::TlsClientConfig tls_config,
                   vix::network::OperationOptions operation_options,
-                  std::size_t body_limit)
+                  std::size_t body_limit,
+                  vix::http::Limits configured_limits)
           : connect(std::move(connect_operation)), request(std::move(request_bytes)),
             provider(std::move(owner)), tls(std::move(tls_config)),
-            options(std::move(operation_options)), response_limit(body_limit) {}
+            options(std::move(operation_options)), response_limit(body_limit),
+            message_limits(std::move(configured_limits)) {}
 
       vix::network::Operation<vix::network::TcpConnection> connect;
       std::vector<std::byte> request;
@@ -117,6 +120,7 @@ namespace vix::http::detail
       vix::tls::TlsClientConfig tls;
       vix::network::OperationOptions options;
       std::size_t response_limit{};
+      vix::http::Limits message_limits;
     };
 
     Detached drive_https_client(
@@ -152,8 +156,9 @@ namespace vix::http::detail
         auto exchange = vix::http::detail::start_private_tls_exchange(
             channel.take(), state->request, state->options,
             vix::http::detail::default_exchange_lifetime,
-            vix::http::detail::default_exchange_receive_chunk, {}, false,
-            state->response_limit);
+            vix::http::detail::max_exchange_receive_chunk, {}, false,
+            state->response_limit,
+            vix::http::detail::parser_limits(state->message_limits));
         if (!exchange)
         {
           complete(parent, vix::Completion<vix::http::Response>{exchange.error()});
@@ -256,7 +261,8 @@ namespace vix::http::detail
     {
       RequestState(std::shared_ptr<HttpsSessionState> owner,
                    vix::network::OperationOptions operation_options)
-          : session(std::move(owner)), options(std::move(operation_options)) {}
+          : session(std::move(owner)), options(std::move(operation_options)),
+            parser(vix::http::detail::parser_limits(session->limits)) {}
       std::shared_ptr<HttpsSessionState> session;
       vix::network::OperationOptions options;
       vix::http::detail::Http1Parser parser;
@@ -445,15 +451,32 @@ namespace vix::http::detail
               "Network provider stopped before HTTPS response"}});
           co_return;
         }
-        auto sent = co_await session->channel.send(state->bytes, state->options);
-        if (sent.status() != vix::CompletionStatus::Success)
+        std::size_t response_offset = 0;
+        while (response_offset < state->bytes.size())
         {
-          close_session(session);
-          if (sent.status() == vix::CompletionStatus::Cancelled)
-            complete(parent, vix::Completion<void>::cancelled());
-          else
-            complete(parent, vix::Completion<void>{sent.error()});
-          co_return;
+          if (!(co_await ProviderHandoff{session->provider}))
+          {
+            close_session(session);
+            complete(parent, vix::Completion<void>{vix::Error{
+                vix::network::provider_stopped,
+                "Network provider stopped during HTTPS response"}});
+            co_return;
+          }
+          const auto count = std::min(maximum_tls_write,
+                                      state->bytes.size() - response_offset);
+          auto sent = co_await session->channel.send(
+              std::span<const std::byte>{state->bytes}.subspan(response_offset, count),
+              state->options);
+          if (sent.status() != vix::CompletionStatus::Success)
+          {
+            close_session(session);
+            if (sent.status() == vix::CompletionStatus::Cancelled)
+              complete(parent, vix::Completion<void>::cancelled());
+            else
+              complete(parent, vix::Completion<void>{sent.error()});
+            co_return;
+          }
+          response_offset += count;
         }
         if (!(co_await ProviderHandoff{session->provider}))
         {
@@ -465,6 +488,13 @@ namespace vix::http::detail
         }
         auto shutdown = co_await session->channel.shutdown(state->options);
         close_session(session);
+        if (!(co_await ProviderHandoff{session->provider}))
+        {
+          complete(parent, vix::Completion<void>{vix::Error{
+              vix::network::provider_stopped,
+              "Network provider stopped while retiring HTTPS session"}});
+          co_return;
+        }
         if (shutdown.status() == vix::CompletionStatus::Success)
           complete(parent, vix::Completion<void>::success());
         else if (shutdown.status() == vix::CompletionStatus::Cancelled)
@@ -577,7 +607,8 @@ namespace vix::http
       auto connect = provider.connect(endpoint, options.operation);
       auto state = std::make_shared<detail::ClientState>(
           std::move(connect), request_bytes.take(), core, tls, options.operation,
-          std::min(options.limits.response_body_bytes, detail::maximum_body));
+          std::min(options.limits.response_body_bytes, detail::maximum_body),
+          options.limits);
       auto operation = vix::network::detail::OperationFactory<Response>::make(
           core, [state](auto parent)
           { (void)detail::drive_https_client(state, parent); });

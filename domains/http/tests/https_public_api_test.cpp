@@ -172,6 +172,7 @@ namespace
     auto local = listener.local_endpoint();
     require(static_cast<bool>(local));
     const auto peer = local.take();
+    const std::string large_body(65536, 's');
 
     std::atomic<bool> server_exchange_ok{false};
     std::atomic<int> server_saw_no_http_after_auth_failure{0};
@@ -193,13 +194,13 @@ namespace
         return;
       auto request = request_result.take().take();
       if (request.method != "POST" || request.target != "/secure" ||
-          string_of(request.body) != "secret request")
+          string_of(request.body) != large_body)
         return;
       vix::http::Response response;
       response.status_code = 200;
       response.reason = "OK";
       response.headers.push_back({"Content-Type", "text/plain"});
-      response.body = bytes("authenticated response");
+      response.body = bytes(large_body);
       auto response_op = session.send_response(response);
       if (!response_op) return;
       response.body = bytes("mutated after operation start");
@@ -231,7 +232,7 @@ namespace
     request.method = "POST";
     request.target = "/secure";
     request.headers.push_back({"Host", "localhost"});
-    request.body = bytes("secret request");
+    request.body = bytes(large_body);
     auto operation = vix::http::https_exchange(provider, peer, request, tls_client);
     require(static_cast<bool>(operation));
     request.body = bytes("mutated after operation creation");
@@ -239,7 +240,7 @@ namespace
     require(observed && observed.value().status() == vix::CompletionStatus::Success);
     const auto response = observed.take().take();
     require(response.status_code == 200);
-    require(string_of(response.body) == "authenticated response");
+    require(string_of(response.body) == large_body);
     require(response.headers.size() >= 2);
 
     auto wrong_identity = client_config(credentials, "wrong.example");

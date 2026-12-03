@@ -18,7 +18,7 @@ namespace vix::http::detail
 {
   namespace
   {
-    constexpr std::size_t request_limit = 8192;
+    constexpr std::size_t request_limit = 131072;
     constexpr std::size_t default_response_body_limit = 65536;
 
     struct ParentFrame
@@ -57,19 +57,14 @@ namespace vix::http::detail
                  std::string request_method,
                  std::size_t response_limit,
                  std::size_t receive_chunk_for_test,
-                 PrivateExchangeTestObserver observer)
+                 PrivateExchangeTestObserver observer,
+                 Limits parser_configuration)
           : channel(std::move(owned_channel)), provider(std::move(owned_provider)),
             request(request_bytes.begin(), request_bytes.end()),
             method(std::move(request_method)),
             response_body_limit(response_limit),
             receive_chunk_size(receive_chunk_for_test),
-            test_observer(observer),
-            parser([]
-                   {
-                     Limits limits;
-                     limits.staged_bytes = 65536;
-                     return limits;
-                   }())
+            test_observer(observer), parser(std::move(parser_configuration))
       {
       }
 
@@ -93,6 +88,43 @@ namespace vix::http::detail
                     vix::network::detail::OperationRecord<ExchangeResponse>> &parent,
                 vix::Completion<ExchangeResponse> completion) noexcept
     {
+      if (state->provider->cooperative() && !state->provider->on_owner_thread())
+      {
+        if (state->test_observer.phase)
+          state->test_observer.phase(state->test_observer.context,
+                                     "close TLS channel before parent completion");
+        state->channel.close();
+        parent->complete(std::move(completion));
+        return;
+      }
+      if (!state->provider->on_owner_thread())
+      {
+        std::shared_ptr<vix::Completion<ExchangeResponse>> owned_completion;
+        try
+        {
+          owned_completion = std::make_shared<vix::Completion<ExchangeResponse>>(
+              std::move(completion));
+        }
+        catch (...)
+        {
+          std::terminate();
+        }
+        if (!state->provider->post([state, parent, owned_completion]
+                                   {
+                                     if (state->test_observer.phase)
+                                       state->test_observer.phase(
+                                           state->test_observer.context,
+                                           "close TLS channel before parent completion");
+                                     state->channel.close();
+                                     if (state->test_observer.phase)
+                                       state->test_observer.phase(
+                                           state->test_observer.context,
+                                           "publish parent completion");
+                                     parent->complete(std::move(*owned_completion));
+                                   }))
+          std::terminate();
+        return;
+      }
       if (state->test_observer.phase)
         state->test_observer.phase(state->test_observer.context,
                                    "close TLS channel before parent completion");
@@ -149,14 +181,29 @@ namespace vix::http::detail
         }
 
         mark_phase(state, "await TLS request send");
-        auto sent = co_await state->channel.send(state->request, options);
-        if (sent.status() != vix::CompletionStatus::Success)
+        std::size_t request_offset = 0;
+        while (request_offset < state->request.size())
         {
-          finish(state, parent,
-                 sent.status() == vix::CompletionStatus::Cancelled
-                     ? vix::Completion<ExchangeResponse>::cancelled()
-                     : vix::Completion<ExchangeResponse>{sent.error()});
-          co_return;
+          if (!(co_await ProviderHandoff{state->provider}))
+          {
+            finish(state, parent, vix::Completion<ExchangeResponse>{
+                                      vix::Error{vix::network::provider_stopped,
+                                                 "cannot resume HTTPS request on Network provider"}});
+            co_return;
+          }
+          const auto count = std::min<std::size_t>(16384,
+                                      state->request.size() - request_offset);
+          auto sent = co_await state->channel.send(
+              std::span<const std::byte>{state->request}.subspan(request_offset, count), options);
+          if (sent.status() != vix::CompletionStatus::Success)
+          {
+            finish(state, parent,
+                   sent.status() == vix::CompletionStatus::Cancelled
+                       ? vix::Completion<ExchangeResponse>::cancelled()
+                       : vix::Completion<ExchangeResponse>{sent.error()});
+            co_return;
+          }
+          request_offset += count;
         }
 
         for (;;)
@@ -216,12 +263,34 @@ namespace vix::http::detail
             response.body.assign(state->body.begin(),
                                  state->body.begin() +
                                      static_cast<std::ptrdiff_t>(state->body_size));
-            // The exchange owns the secure channel. Complete a mutual
-            // close_notify exchange before publishing a successful parent.
+            // Return to the provider before starting the close_notify child;
+            // a stale readiness callback from the final read may still be queued.
+            if (!(co_await ProviderHandoff{state->provider}))
+            {
+              finish(state, parent, vix::Completion<ExchangeResponse>{
+                                        vix::Error{vix::network::provider_stopped,
+                                                   "cannot resume HTTPS close on Network provider"}});
+              co_return;
+            }
             mark_phase(state, "await TLS close_notify exchange");
             auto shutdown = co_await state->channel.shutdown(options);
             if (shutdown.status() != vix::CompletionStatus::Success)
             {
+              // HTTP framing has already established that the complete
+              // response was received. A bare TLS EOF at this point cannot
+              // truncate that response; preserve its validated result.
+              if (shutdown.status() == vix::CompletionStatus::Failure &&
+                  (shutdown.error().identity() == vix::tls::peer_truncated ||
+                   shutdown.error().identity() == vix::network::peer_closed))
+              {
+                // A peer may close its TCP side before our reciprocal alert
+                // can be sent. Network preserves that send-side identity;
+                // the already-complete HTTP framing independently proves the
+                // response body boundary, as allowed by RFC 9112 Section 9.8.
+                finish(state, parent,
+                       vix::Completion<ExchangeResponse>{std::move(response)});
+                co_return;
+              }
               finish(state, parent,
                      shutdown.status() == vix::CompletionStatus::Cancelled
                          ? vix::Completion<ExchangeResponse>::cancelled()
@@ -330,7 +399,8 @@ namespace vix::http::detail
       std::size_t receive_chunk_for_test,
       PrivateExchangeTestObserver test_observer,
       bool establish_default_deadline,
-      std::size_t response_body_limit)
+      std::size_t response_body_limit,
+      Limits parser_configuration)
   {
     if (receive_chunk_for_test == 0 ||
         receive_chunk_for_test > max_exchange_receive_chunk)
@@ -373,7 +443,8 @@ namespace vix::http::detail
     {
       auto state = std::make_shared<HttpsState>(
           std::move(channel), provider, serialized_request, std::move(request_method),
-          response_body_limit, receive_chunk_for_test, test_observer);
+          response_body_limit, receive_chunk_for_test, test_observer,
+          std::move(parser_configuration));
       auto operation = vix::network::detail::OperationFactory<ExchangeResponse>::make(
           provider, [state, options = std::move(options)](auto parent) mutable
           {

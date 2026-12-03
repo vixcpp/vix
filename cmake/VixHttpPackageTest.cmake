@@ -1,0 +1,73 @@
+if (NOT DEFINED VIX_BINARY_DIR OR NOT DEFINED VIX_SOURCE_DIR)
+  message(FATAL_ERROR "VIX_BINARY_DIR and VIX_SOURCE_DIR are required")
+endif()
+
+string(RANDOM LENGTH 10 ALPHABET 0123456789abcdef _run_id)
+set(_root "${VIX_BINARY_DIR}/http-pkg1-${_run_id}")
+set(_prefix "${_root}/prefix")
+set(_relocated "${_root}/relocated")
+set(_consumer_flags "-DCMAKE_BUILD_TYPE=${VIX_CONFIGURATION}")
+if (DEFINED VIX_SANITIZER_LINK_FLAGS AND NOT VIX_SANITIZER_LINK_FLAGS STREQUAL "")
+  # Only the test consumers need the runtime for instrumented static archives.
+  list(APPEND _consumer_flags
+    "-DCMAKE_CXX_FLAGS=${VIX_SANITIZER_LINK_FLAGS}"
+    "-DCMAKE_EXE_LINKER_FLAGS=${VIX_SANITIZER_LINK_FLAGS}")
+endif()
+if (DEFINED VIX_OPENSSL_ROOT_DIR AND NOT VIX_OPENSSL_ROOT_DIR STREQUAL "")
+  list(APPEND _consumer_flags "-DOPENSSL_ROOT_DIR=${VIX_OPENSSL_ROOT_DIR}")
+endif()
+
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" --install "${VIX_BINARY_DIR}" --prefix "${_prefix}"
+    --config "${VIX_CONFIGURATION}"
+  RESULT_VARIABLE _install_result)
+if (NOT _install_result EQUAL 0)
+  message(FATAL_ERROR "Experimental HTTP SDK installation failed")
+endif()
+file(RENAME "${_prefix}" "${_relocated}")
+
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -S "${VIX_SOURCE_DIR}/tests/sdk_http_consumer"
+    -B "${_root}/http-build" "-DCMAKE_PREFIX_PATH=${_relocated}"
+    -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE ${_consumer_flags}
+  RESULT_VARIABLE _http_configure)
+if (NOT _http_configure EQUAL 0)
+  message(FATAL_ERROR "Relocated HTTP-only consumer configuration failed")
+endif()
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" --build "${_root}/http-build" --parallel 2
+  RESULT_VARIABLE _http_build)
+if (NOT _http_build EQUAL 0)
+  message(FATAL_ERROR "Relocated HTTP-only consumer build failed")
+endif()
+execute_process(
+  COMMAND "${_root}/http-build/vix_http_installed_consumer"
+  RESULT_VARIABLE _http_run)
+if (NOT _http_run EQUAL 0)
+  message(FATAL_ERROR "Relocated HTTP-only consumer runtime failed")
+endif()
+
+if (VIX_EXPECT_HTTPS)
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${VIX_SOURCE_DIR}/tests/sdk_http_tls_consumer"
+      -B "${_root}/https-build" "-DCMAKE_PREFIX_PATH=${_relocated}"
+      ${_consumer_flags}
+    RESULT_VARIABLE _https_configure)
+  if (NOT _https_configure EQUAL 0)
+    message(FATAL_ERROR "Relocated HTTPS consumer configuration failed")
+  endif()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" --build "${_root}/https-build" --parallel 2
+    RESULT_VARIABLE _https_build)
+  if (NOT _https_build EQUAL 0)
+    message(FATAL_ERROR "Relocated HTTPS consumer build failed")
+  endif()
+  execute_process(
+    COMMAND "${_root}/https-build/vix_https_installed_consumer"
+    RESULT_VARIABLE _https_run)
+  if (NOT _https_run EQUAL 0)
+    message(FATAL_ERROR "Relocated HTTPS consumer runtime failed")
+  endif()
+endif()
+
+file(REMOVE_RECURSE "${_root}")

@@ -23,8 +23,14 @@ namespace vix::network::detail
       std::condition_variable cv;
       std::deque<std::function<void()>> q;
       std::vector<std::thread> workers;
+      unsigned leases{};
+      unsigned active{};
+      unsigned exited{};
       bool started{};
       bool stopping{};
+      bool retire_when_idle{};
+      bool retire_from_worker{};
+      bool reaping{};
       bool held{};
       unsigned fail_after{std::numeric_limits<unsigned>::max()};
 
@@ -57,12 +63,29 @@ namespace vix::network::detail
           std::unique_lock l(p.m);
           p.cv.wait(l, [&] { return p.stopping || !p.q.empty(); });
           if (p.q.empty() && p.stopping)
+          {
+            ++p.exited;
+            p.cv.notify_all();
             return;
+          }
           f = std::move(p.q.front());
           p.q.pop_front();
+          ++p.active;
           p.cv.wait(l, [&] { return p.stopping || !p.held; });
         }
         f();
+        {
+          std::lock_guard lock(p.m);
+          --p.active;
+          if (p.leases == 0 && p.retire_when_idle && p.q.empty() &&
+              p.active == 0)
+          {
+            p.stopping = true;
+            p.retire_when_idle = false;
+            p.retire_from_worker = true;
+          }
+        }
+        p.cv.notify_all();
       }
     }
 #endif
@@ -75,10 +98,37 @@ namespace vix::network::detail
 #else
     auto &p = pool();
     std::unique_lock lock(p.m);
+    while (p.stopping)
+    {
+      if (!p.retire_from_worker || p.reaping)
+      {
+        p.cv.wait(lock, [&] { return !p.stopping ||
+                                    (p.retire_from_worker && !p.reaping); });
+        continue;
+      }
+      p.reaping = true;
+      p.cv.wait(lock, [&] { return p.exited == p.workers.size(); });
+      lock.unlock();
+      for (auto &thread : p.workers)
+        if (thread.joinable())
+          thread.join();
+      lock.lock();
+      p.workers.clear();
+      p.exited = 0;
+      p.started = false;
+      p.stopping = false;
+      p.retire_when_idle = false;
+      p.retire_from_worker = false;
+      p.reaping = false;
+      p.cv.notify_all();
+    }
     if (p.started)
+    {
+      ++p.leases;
+      p.retire_when_idle = false;
+      p.retire_from_worker = false;
       return vix::Result<void>::success();
-    if (p.stopping)
-      return vix::Error{resource_exhausted, "continuation workers are stopping"};
+    }
 
     const auto fail_after = std::exchange(p.fail_after, std::numeric_limits<unsigned>::max());
     try
@@ -103,10 +153,59 @@ namespace vix::network::detail
       lock.lock();
       p.workers.clear();
       p.stopping = false;
+      p.exited = 0;
+      p.retire_when_idle = false;
+      p.retire_from_worker = false;
+      p.retire_when_idle = false;
+      p.reaping = false;
+      lock.unlock();
+      p.cv.notify_all();
       return vix::Error{resource_exhausted, "cannot start continuation workers"};
     }
     p.started = true;
+    ++p.leases;
     return vix::Result<void>::success();
+#endif
+  }
+  void Continuations::release() noexcept
+  {
+#if !defined(__wasi__)
+    auto &p = pool();
+    std::unique_lock lock(p.m);
+    if (p.leases == 0)
+      std::terminate();
+    if (--p.leases != 0)
+      return;
+    if (on_worker_thread())
+    {
+      p.held = false;
+      p.retire_when_idle = true;
+      lock.unlock();
+      p.cv.notify_all();
+      return;
+    }
+    p.held = false;
+    p.cv.notify_all();
+    p.cv.wait(lock, [&] { return p.leases != 0 ||
+                                  (p.q.empty() && p.active == 0); });
+    if (p.leases != 0)
+      return;
+    p.stopping = true;
+    p.retire_when_idle = false;
+    p.retire_from_worker = false;
+    lock.unlock();
+    p.cv.notify_all();
+    for (auto &thread : p.workers)
+      if (thread.joinable())
+        thread.join();
+    lock.lock();
+    p.workers.clear();
+    p.exited = 0;
+    p.started = false;
+    p.stopping = false;
+    p.retire_when_idle = false;
+    lock.unlock();
+    p.cv.notify_all();
 #endif
   }
   void Continuations::enqueue(std::function<void()> f)
@@ -191,6 +290,7 @@ namespace vix::network::detail
     std::thread thread;
 #endif
     std::atomic<bool> running{true}, accepting{true};
+    std::atomic<bool> continuation_lease{};
     std::mutex queue_m;
     std::deque<Command> commands;
     std::mutex resume_m;
@@ -256,14 +356,24 @@ namespace vix::network::detail
     auto native_reactor = Reactor::create();
 #endif
     if (!native_reactor)
+    {
+#if !defined(__wasi__)
+      if (!cooperative) Continuations::release();
+#endif
       return native_reactor.error();
+    }
     std::shared_ptr<ProviderCore> p;
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
     try { p = std::shared_ptr<ProviderCore>(new ProviderCore(native_reactor.take(), cooperative)); }
-    catch (...) { return vix::Error{resource_exhausted, "cannot allocate network provider state"}; }
+    catch (...) {
+      if (!cooperative) Continuations::release();
+      return vix::Error{resource_exhausted, "cannot allocate network provider state"};
+    }
 #else
     p = std::shared_ptr<ProviderCore>(new ProviderCore(native_reactor.take(), cooperative));
 #endif
+    if (!cooperative)
+      p->impl_->continuation_lease = true;
     if (cooperative)
     {
 #if !defined(__wasi__)
@@ -304,6 +414,8 @@ namespace vix::network::detail
         std::terminate();
       stop_and_join();
     }
+    if (impl_ && impl_->continuation_lease.exchange(false))
+      Continuations::release();
   }
   // MPSC publication is protected by queue_m. Background providers require
   // native notification; a cooperative WASI reactor intentionally has no
@@ -377,7 +489,15 @@ namespace vix::network::detail
     std::condition_variable cv;
     bool done = false;
     bool accepted = const_cast<ProviderCore *>(this)->enqueue(kind, [&]
-                                                              {f();{std::lock_guard l(m);done=true;}cv.notify_one(); });
+                                                              {
+                                                                f();
+                                                                std::lock_guard l(m);
+                                                                done = true;
+                                                                // Keep the notifier inside the condition-variable lifetime:
+                                                                // the waiter cannot reacquire m and return until notify_one has
+                                                                // completed.
+                                                                cv.notify_one();
+                                                              });
     if (!accepted)
       return false;
     std::unique_lock l(m);
@@ -749,6 +869,11 @@ namespace vix::network::detail
     if (!command_and_wait(CommandKind::deadline_add, [this, request]
                           {if(!impl_->next_timer||!impl_->next_timer_generation)return;auto id=impl_->next_timer++;auto generation=impl_->next_timer_generation++;impl_->deadline_controls.emplace(id,Impl::DeadlineControl{generation,true});impl_->deadlines.push({request->deadline,id,generation,std::move(request->callback)});request->token=encode_token(id,generation); }))
       return 0;
+#ifdef VIX_NETWORK_TEST_CAPTURE
+    for (bool held = hold_deadline_return_for_test_.load(std::memory_order_acquire);
+         held; held = hold_deadline_return_for_test_.load(std::memory_order_acquire))
+      hold_deadline_return_for_test_.wait(true, std::memory_order_acquire);
+#endif
     return request->token;
   }
   bool ProviderCore::invalidate_deadline(std::uint64_t token)
@@ -847,6 +972,8 @@ namespace vix::network::detail
     if (impl_->thread.joinable())
       impl_->thread.join();
     impl_->reactor.reset();
+    if (impl_->continuation_lease.exchange(false))
+      Continuations::release();
     return vix::Result<void>::success();
 #endif
   }
