@@ -25,6 +25,8 @@ target_link_libraries(vix_tls_i0b_private_driver_test PRIVATE
   vix::tls_experimental
   vix_network
   vix::standard
+  OpenSSL::SSL
+  OpenSSL::Crypto
   Threads::Threads
 )
 add_test(NAME vix_tls_i0b_private_driver_test COMMAND vix_tls_i0b_private_driver_test)
