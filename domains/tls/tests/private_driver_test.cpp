@@ -10,6 +10,8 @@
 #include <vix/Duration.hpp>
 #include <vix/network/Provider.hpp>
 
+#include "../../../tests/support/TemporaryFile.hpp"
+
 #include <openssl/evp.h>
 #include <openssl/rsa.h>
 #include <openssl/ssl.h>
@@ -34,7 +36,6 @@
 #include <thread>
 #include <cstring>
 #include <string>
-#include <unistd.h>
 #include <stdlib.h>
 #include <utility>
 
@@ -151,35 +152,19 @@ namespace
   {
     std::string certificate_path;
     std::string key_path;
+    TemporaryFile certificate_file{"vix-tls-cert"};
+    TemporaryFile key_file{"vix-tls-key"};
 
     explicit PemCredentials(const Contexts &contexts)
     {
-      char certificate_template[] = "/tmp/vix-tls-cert-XXXXXX";
-      const int certificate_fd = ::mkstemp(certificate_template);
-      assert(certificate_fd >= 0);
-      certificate_path = certificate_template;
-      FILE *certificate_file = ::fdopen(certificate_fd, "w");
-      assert(certificate_file != nullptr);
-      assert(PEM_write_X509(certificate_file, contexts.certificate) == 1);
-      assert(std::fclose(certificate_file) == 0);
-
-      char key_template[] = "/tmp/vix-tls-key-XXXXXX";
-      const int key_fd = ::mkstemp(key_template);
-      assert(key_fd >= 0);
-      key_path = key_template;
-      FILE *key_file = ::fdopen(key_fd, "w");
-      assert(key_file != nullptr);
-      assert(PEM_write_PrivateKey(key_file, contexts.key, nullptr, nullptr, 0,
+      assert(certificate_file && key_file);
+      certificate_path = certificate_file.path();
+      key_path = key_file.path();
+      assert(PEM_write_X509(certificate_file.file(), contexts.certificate) == 1);
+      assert(certificate_file.close());
+      assert(PEM_write_PrivateKey(key_file.file(), contexts.key, nullptr, nullptr, 0,
                                   nullptr, nullptr) == 1);
-      assert(std::fclose(key_file) == 0);
-    }
-
-    ~PemCredentials()
-    {
-      if (!certificate_path.empty())
-        (void)::unlink(certificate_path.c_str());
-      if (!key_path.empty())
-        (void)::unlink(key_path.c_str());
+      assert(key_file.close());
     }
   };
 
@@ -1752,18 +1737,16 @@ namespace
     malformed_ca.expected_peer = {vix::tls::PeerIdentityKind::dns_name,
                                   "vix-test.invalid"};
     malformed_ca.use_system_trust = false;
-    char ca_template[] = "/tmp/vix-tls-invalid-ca-XXXXXX";
-    const int ca_fd = ::mkstemp(ca_template);
-    assert(ca_fd >= 0);
+    TemporaryFile ca_file{"vix-tls-invalid-ca"};
+    assert(ca_file);
     constexpr char malformed_pem[] = "not a PEM certificate\n";
-    assert(::write(ca_fd, malformed_pem, sizeof(malformed_pem) - 1) ==
-           static_cast<ssize_t>(sizeof(malformed_pem) - 1));
-    assert(::close(ca_fd) == 0);
-    malformed_ca.ca_file = ca_template;
+    assert(std::fwrite(malformed_pem, 1, sizeof(malformed_pem) - 1,
+                       ca_file.file()) == sizeof(malformed_pem) - 1);
+    assert(ca_file.close());
+    malformed_ca.ca_file = ca_file.path();
     auto malformed_result = vix::tls::TlsClientConfig::create(std::move(malformed_ca));
     assert(!malformed_result &&
            malformed_result.error().identity() == vix::tls::invalid_configuration);
-    assert(::unlink(ca_template) == 0);
 
     for (auto invalid_identity : {
              vix::tls::PeerIdentity{vix::tls::PeerIdentityKind::dns_name,

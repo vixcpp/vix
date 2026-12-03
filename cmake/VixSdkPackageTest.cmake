@@ -1,3 +1,4 @@
+include("${CMAKE_CURRENT_LIST_DIR}/VixTestExecutable.cmake")
 if (NOT DEFINED VIX_BINARY_DIR OR NOT DEFINED VIX_SOURCE_DIR)
   message(FATAL_ERROR "VIX_BINARY_DIR and VIX_SOURCE_DIR are required")
 endif()
@@ -221,8 +222,9 @@ if (VIX_EXPECT_NETWORK)
   endif()
 else()
   if (NOT VIX_TARGET_SYSTEM STREQUAL "WASI")
+    vix_test_executable(_files_process_consumer "${_consumer_build}" vix_sdk_files_process_consumer)
     execute_process(
-      COMMAND "${_consumer_build}/vix_sdk_files_process_consumer"
+      COMMAND "${_files_process_consumer}"
       RESULT_VARIABLE _runtime_result
     )
     if (NOT _runtime_result EQUAL 0)

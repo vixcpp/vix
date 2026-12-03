@@ -9,6 +9,8 @@
 #include <vix/MonotonicClock.hpp>
 #include <vix/tls/Errors.hpp>
 
+#include "../../../tests/support/TemporaryFile.hpp"
+
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/rsa.h>
@@ -25,7 +27,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <unistd.h>
 
 namespace
 {
@@ -55,6 +56,8 @@ namespace
   {
     std::string certificate_path;
     std::string key_path;
+    TemporaryFile certificate_file{"vix-https-cert"};
+    TemporaryFile key_file{"vix-https-key"};
 
     Credentials()
     {
@@ -94,32 +97,18 @@ namespace
       X509_EXTENSION_free(san);
       require(X509_sign(certificate, key, EVP_sha256()) > 0);
 
-      char certificate_template[] = "/tmp/vix-http-tls-cert-XXXXXX";
-      const int certificate_fd = ::mkstemp(certificate_template);
-      require(certificate_fd >= 0);
-      certificate_path = certificate_template;
-      FILE *certificate_file = ::fdopen(certificate_fd, "w");
-      require(certificate_file != nullptr);
-      require(PEM_write_X509(certificate_file, certificate) == 1);
-      require(std::fclose(certificate_file) == 0);
-
-      char key_template[] = "/tmp/vix-http-tls-key-XXXXXX";
-      const int key_fd = ::mkstemp(key_template);
-      require(key_fd >= 0);
-      key_path = key_template;
-      FILE *key_file = ::fdopen(key_fd, "w");
-      require(key_file != nullptr);
-      require(PEM_write_PrivateKey(key_file, key, nullptr, nullptr, 0, nullptr, nullptr) == 1);
-      require(std::fclose(key_file) == 0);
+      require(static_cast<bool>(certificate_file) && static_cast<bool>(key_file));
+      certificate_path = certificate_file.path();
+      key_path = key_file.path();
+      require(PEM_write_X509(certificate_file.file(), certificate) == 1);
+      require(certificate_file.close());
+      require(PEM_write_PrivateKey(key_file.file(), key, nullptr, nullptr, 0,
+                                   nullptr, nullptr) == 1);
+      require(key_file.close());
       X509_free(certificate);
       EVP_PKEY_free(key);
     }
 
-    ~Credentials()
-    {
-      if (!certificate_path.empty()) (void)::unlink(certificate_path.c_str());
-      if (!key_path.empty()) (void)::unlink(key_path.c_str());
-    }
   };
 
   vix::tls::TlsServerConfig server_config(const Credentials &credentials)

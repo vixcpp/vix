@@ -70,6 +70,7 @@ cmake/*
 !cmake/VixCanonicalConfig.cmake.in
 !cmake/VixSdkPackageTest.cmake
 !cmake/VixTlsPackageTest.cmake
+!cmake/VixTestExecutable.cmake
 !cmake/VixVendoredDeps.cmake
 !cmake/AssembleVixDistribution.cmake
 !cmake/WriteVixTargetSdkMetadata.cmake

@@ -1,3 +1,4 @@
+include("${CMAKE_CURRENT_LIST_DIR}/VixTestExecutable.cmake")
 foreach(_required VIX_BINARY_DIR VIX_SOURCE_DIR)
   if (NOT DEFINED ${_required} OR "${${_required}}" STREQUAL "")
     message(FATAL_ERROR "${_required} is required")
@@ -85,8 +86,9 @@ execute_process(
 if (NOT _tls_build_result EQUAL 0)
   message(FATAL_ERROR "Relocated TLS consumer build failed")
 endif()
+vix_test_executable(_tls_consumer_executable "${_tls_build}" vix_tls_package_consumer)
 execute_process(
-  COMMAND "${_tls_build}/vix_tls_package_consumer"
+  COMMAND "${_tls_consumer_executable}"
   RESULT_VARIABLE _tls_run
 )
 if (NOT _tls_run EQUAL 0)
@@ -112,8 +114,9 @@ execute_process(
 if (NOT _disabled_build_result EQUAL 0)
   message(FATAL_ERROR "TLS-disabled consumer build failed")
 endif()
+vix_test_executable(_disabled_consumer_executable "${_disabled_build}" vix_tls_disabled_package_consumer)
 execute_process(
-  COMMAND "${_disabled_build}/vix_tls_disabled_package_consumer"
+  COMMAND "${_disabled_consumer_executable}"
   RESULT_VARIABLE _disabled_run
 )
 if (NOT _disabled_run EQUAL 0)

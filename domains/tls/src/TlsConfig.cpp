@@ -6,7 +6,15 @@
 #include <openssl/ssl.h>
 #include <openssl/rand.h>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
+#endif
 #include <array>
 #include <algorithm>
 #include <memory>
@@ -54,8 +62,13 @@ namespace vix::tls
       std::array<char, INET6_ADDRSTRLEN> text{};
       std::copy(address.begin(), address.end(), text.begin());
       std::array<unsigned char, 16> storage{};
+#if defined(_WIN32)
+      return InetPtonA(AF_INET, text.data(), storage.data()) == 1 ||
+             InetPtonA(AF_INET6, text.data(), storage.data()) == 1;
+#else
       return inet_pton(AF_INET, text.data(), storage.data()) == 1 ||
              inet_pton(AF_INET6, text.data(), storage.data()) == 1;
+#endif
     }
 
     int openssl_version(TlsVersion version) noexcept

@@ -7,6 +7,7 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 find_package(Threads REQUIRED)
+if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
 add_executable(vix_tls_i0b_private_driver_test
   private_driver_test.cpp
 )
@@ -28,6 +29,7 @@ target_link_libraries(vix_tls_i0b_private_driver_test PRIVATE
 )
 add_test(NAME vix_tls_i0b_private_driver_test COMMAND vix_tls_i0b_private_driver_test)
 set_tests_properties(vix_tls_i0b_private_driver_test PROPERTIES TIMEOUT 60)
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(vix_tls_i0b_memory_qualification memory_qualification.cpp)

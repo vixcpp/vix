@@ -1,3 +1,4 @@
+include("${CMAKE_CURRENT_LIST_DIR}/VixTestExecutable.cmake")
 if (NOT DEFINED VIX_BINARY_DIR OR NOT DEFINED VIX_SOURCE_DIR)
   message(FATAL_ERROR "VIX_BINARY_DIR and VIX_SOURCE_DIR are required")
 endif()
@@ -40,8 +41,9 @@ execute_process(
 if (NOT _http_build EQUAL 0)
   message(FATAL_ERROR "Relocated HTTP-only consumer build failed")
 endif()
+vix_test_executable(_http_consumer_executable "${_root}/http-build" vix_http_installed_consumer)
 execute_process(
-  COMMAND "${_root}/http-build/vix_http_installed_consumer"
+  COMMAND "${_http_consumer_executable}"
   RESULT_VARIABLE _http_run)
 if (NOT _http_run EQUAL 0)
   message(FATAL_ERROR "Relocated HTTP-only consumer runtime failed")
@@ -62,8 +64,9 @@ if (VIX_EXPECT_HTTPS)
   if (NOT _https_build EQUAL 0)
     message(FATAL_ERROR "Relocated HTTPS consumer build failed")
   endif()
+  vix_test_executable(_https_consumer_executable "${_root}/https-build" vix_https_installed_consumer)
   execute_process(
-    COMMAND "${_root}/https-build/vix_https_installed_consumer"
+    COMMAND "${_https_consumer_executable}"
     RESULT_VARIABLE _https_run)
   if (NOT _https_run EQUAL 0)
     message(FATAL_ERROR "Relocated HTTPS consumer runtime failed")

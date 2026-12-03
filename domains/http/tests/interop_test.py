@@ -2,10 +2,12 @@
 """Private, finite HTTP/HTTPS interoperability matrix; no production dependency."""
 import argparse
 import os
-import select
+import queue
+import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -177,8 +179,15 @@ def vix_server(protocol, method, status, response_size, request_size, cert, key,
     process = subprocess.Popen(command, env=ENV, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, bufsize=1)
     try:
-        ready, _, _ = select.select([process.stdout], [], [], 15)
-        require(ready and process.stdout.readline().strip() == "READY", "Vix server not ready")
+        ready_line = queue.Queue(maxsize=1)
+        ready_reader = threading.Thread(
+            target=lambda: ready_line.put(process.stdout.readline()), daemon=True)
+        ready_reader.start()
+        try:
+            ready = ready_line.get(timeout=15)
+        except queue.Empty:
+            ready = ""
+        require(ready.strip() == "READY", "Vix server not ready")
         if python_tls_client:
             context = ssl.create_default_context(cafile=str(cert))
             value = (ssl.TLSVersion.TLSv1_2 if tls_version == "12"
@@ -200,7 +209,9 @@ def vix_server(protocol, method, status, response_size, request_size, cert, key,
         else:
             url = f"{protocol}://{identity}:{port}/interop"
             output = Path(TEMP) / "curl-body"
-            command = ["/usr/bin/curl", "--noproxy", "*", "--http1.1", "--max-time", "15",
+            curl = shutil.which("curl")
+            require(curl is not None, "curl executable is required for external-client cases")
+            command = [curl, "--noproxy", "*", "--http1.1", "--max-time", "15",
                        "-sS", "-o", str(output), "-w", "%{http_code}"]
             if protocol == "https":
                 command += ["--cacert", str(cert), "--resolve",
@@ -245,11 +256,19 @@ if __name__ == "__main__":
     args = parser.parse_args()
     PEER = args.peer
     ENV = os.environ.copy()
-    openssl_lib = str(Path(args.openssl).parent.parent / "lib64")
-    ENV["LD_LIBRARY_PATH"] = openssl_lib + ":" + ENV.get("LD_LIBRARY_PATH", "")
-    # The persistent OpenSSL build installs libraries but no default openssl.cnf.
-    ENV["OPENSSL_CONF"] = "/etc/ssl/openssl.cnf"
+    openssl_root = Path(args.openssl).parent.parent
+    if os.name == "nt":
+        ENV["PATH"] = str(Path(args.openssl).parent) + os.pathsep + ENV.get("PATH", "")
+    elif sys.platform == "darwin":
+        openssl_lib = str(openssl_root / "lib")
+        ENV["DYLD_LIBRARY_PATH"] = openssl_lib + os.pathsep + ENV.get("DYLD_LIBRARY_PATH", "")
+    else:
+        openssl_lib = str(openssl_root / "lib64")
+        ENV["LD_LIBRARY_PATH"] = openssl_lib + os.pathsep + ENV.get("LD_LIBRARY_PATH", "")
     with tempfile.TemporaryDirectory(prefix="vix-http-interop-") as TEMP:
+        config = Path(TEMP) / "openssl.cnf"
+        config.write_text("[req]\ndistinguished_name = req_dn\n[req_dn]\n", encoding="utf-8")
+        ENV["OPENSSL_CONF"] = str(config)
         cert, KEY = credentials(Path(TEMP), args.openssl, ENV)
         # Only the OpenSSL command-line fixture generator needs this file.
         ENV.pop("OPENSSL_CONF")

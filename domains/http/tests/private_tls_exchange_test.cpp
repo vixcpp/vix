@@ -17,6 +17,8 @@
 #include <vix/Duration.hpp>
 #include <vix/MonotonicClock.hpp>
 
+#include "../../../tests/support/TemporaryFile.hpp"
+
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/rsa.h>
@@ -39,7 +41,6 @@
 #include <span>
 #include <string>
 #include <thread>
-#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -111,6 +112,8 @@ namespace
     X509 *certificate{};
     std::string certificate_path;
     std::string key_path;
+    TemporaryFile certificate_file{"vix-http-cert"};
+    TemporaryFile key_file{"vix-http-key"};
 
     Credentials()
     {
@@ -151,31 +154,14 @@ namespace
       X509_EXTENSION_free(subject_alt_name);
       assert(X509_sign(certificate, key, EVP_sha256()) > 0);
 
-      char cert_template[] = "/tmp/vix-http-tls-cert-XXXXXX";
-      int fd = ::mkstemp(cert_template);
-      assert(fd >= 0);
-      certificate_path = cert_template;
-      FILE *cert_file = ::fdopen(fd, "w");
-      assert(cert_file && PEM_write_X509(cert_file, certificate) == 1);
-      assert(std::fclose(cert_file) == 0);
-
-      char key_template[] = "/tmp/vix-http-tls-key-XXXXXX";
-      fd = ::mkstemp(key_template);
-      assert(fd >= 0);
-      key_path = key_template;
-      FILE *private_key_file = ::fdopen(fd, "w");
-      assert(private_key_file &&
-             PEM_write_PrivateKey(private_key_file, key, nullptr, nullptr,
+      assert(certificate_file && key_file);
+      certificate_path = certificate_file.path();
+      key_path = key_file.path();
+      assert(PEM_write_X509(certificate_file.file(), certificate) == 1);
+      assert(certificate_file.close());
+      assert(PEM_write_PrivateKey(key_file.file(), key, nullptr, nullptr,
                                   0, nullptr, nullptr) == 1);
-      assert(std::fclose(private_key_file) == 0);
-    }
-
-    ~Credentials()
-    {
-      if (!certificate_path.empty())
-        (void)::unlink(certificate_path.c_str());
-      if (!key_path.empty())
-        (void)::unlink(key_path.c_str());
+      assert(key_file.close());
       X509_free(certificate);
       EVP_PKEY_free(key);
     }

@@ -2,7 +2,7 @@ name: Canonical Vix CI
 
 "on":
   push:
-    branches: [next, "experimental/**"]
+    branches: [next, "experimental/**", "integration/http-tls-release"]
   pull_request:
     branches: [main, next]
   workflow_dispatch:

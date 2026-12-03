@@ -7,12 +7,23 @@
 
 #include <cstdlib>
 #include <iostream>
+#if defined(__GLIBC__)
 #include <malloc.h>
+#endif
 #include <optional>
 #include <string>
 
 namespace
 {
+  std::size_t live_allocator_bytes() noexcept
+  {
+#if defined(__GLIBC__)
+    return mallinfo2().uordblks;
+#else
+    return 0;
+#endif
+  }
+
   template <class T>
   bool successful(const vix::Completion<T> &completion)
   {
@@ -66,7 +77,7 @@ int main(int argc, char **argv)
     vix::http::Request request;
     request.target = "/interop";
     request.headers.push_back({"Host", "localhost"});
-    const auto baseline = mallinfo2().uordblks;
+    const auto baseline = live_allocator_bytes();
     std::cout << "LIVE 0 " << baseline << '\n' << std::flush;
     for (std::size_t i = 1; i <= body_size; ++i)
     {
@@ -78,12 +89,12 @@ int main(int argc, char **argv)
       auto response = observed.take().take();
       if (response.status_code != 200 || response.body.size() != 2) return 31;
       if (i == 1 || i == 10 || i == 100 || i == 1000 || i == 2000)
-        std::cout << "LIVE " << i << ' ' << mallinfo2().uordblks << '\n' << std::flush;
+        std::cout << "LIVE " << i << ' ' << live_allocator_bytes() << '\n' << std::flush;
     }
     config.reset();
-    std::cout << "LIVE after_config " << mallinfo2().uordblks << '\n' << std::flush;
+    std::cout << "LIVE after_config " << live_allocator_bytes() << '\n' << std::flush;
     (void)provider.shutdown();
-    std::cout << "LIVE after_provider " << mallinfo2().uordblks << '\n' << std::flush;
+    std::cout << "LIVE after_provider " << live_allocator_bytes() << '\n' << std::flush;
     return 0;
   }
 

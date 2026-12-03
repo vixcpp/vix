@@ -13,7 +13,7 @@ elseif (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
   target_compile_options(vix_http_p1_protocol_test PRIVATE -UNDEBUG)
 endif()
 
-if (VIX_BUILD_HTTP_EXPERIMENTAL)
+if (VIX_BUILD_HTTP_EXPERIMENTAL AND NOT WIN32)
   add_executable(vix_http_public_api_test public_api_test.cpp)
   target_compile_features(vix_http_public_api_test PRIVATE cxx_std_20)
   target_link_libraries(vix_http_public_api_test PRIVATE vix::http_experimental)
@@ -73,7 +73,7 @@ endif()
 
 # Private HTTPS composition proof. It is opt-in with both the private HTTP
 # tests and explicitly experimental TLS; it is never installed or exported.
-if (VIX_HAS_NETWORK AND TARGET vix_tls_experimental AND
+if (VIX_HAS_NETWORK AND TARGET vix_tls_experimental AND NOT WIN32 AND
     NOT CMAKE_SYSTEM_NAME STREQUAL "WASI")
   find_package(Threads REQUIRED)
   add_executable(vix_http_private_tls_exchange_test
