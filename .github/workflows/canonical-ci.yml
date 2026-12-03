@@ -162,9 +162,15 @@ jobs:
             $nasm = Get-ChildItem -Path "$env:ProgramFiles/NASM", "$env:ChocolateyInstall/lib/nasm" `
               -Filter nasm.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
             if (-not $nasm) { throw 'NASM was installed by Chocolatey but nasm.exe could not be located' }
-            $env:PATH = "$($nasm.DirectoryName);$env:PATH"
+            $nasmPath = $nasm.FullName
+          } else {
+            $nasmPath = (Get-Command nasm).Source
           }
-          nasm -v
+          $nasmBin = Join-Path $env:RUNNER_TEMP 'nasm-bin'
+          New-Item -ItemType Directory -Force $nasmBin | Out-Null
+          Copy-Item -Force $nasmPath (Join-Path $nasmBin 'nasm.exe')
+          Add-Content $env:GITHUB_PATH $nasmBin
+          & (Join-Path $nasmBin 'nasm.exe') -v
       - name: Provision verified OpenSSL 3.5.9 on POSIX
         if: runner.os != 'Windows'
         shell: bash
