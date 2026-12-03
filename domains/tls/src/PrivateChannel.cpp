@@ -1049,8 +1049,16 @@ namespace vix::tls::detail
         auto transport_result = finish_shutdown(state);
         if (result.status() == vix::CompletionStatus::Success && !transport_result)
         {
-          parent->complete(vix::Completion<void>{transport_result.error()});
-          return;
+          // A peer may close its TCP lease immediately after receiving our
+          // close_notify and sending its own. At this point OpenSSL has
+          // already authenticated the bidirectional TLS shutdown; a native
+          // write-half shutdown that races that TCP close is only transport
+          // cleanup and must not turn the completed TLS shutdown into failure.
+          if (transport_result.error().identity() != vix::network::peer_closed)
+          {
+            parent->complete(vix::Completion<void>{transport_result.error()});
+            return;
+          }
         }
         parent->complete(std::move(result));
       };
