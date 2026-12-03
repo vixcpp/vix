@@ -93,6 +93,9 @@ issues_audit.json
 # ======================================================
 registry/
 .vix/
+!docs/registry/
+docs/registry/*
+!docs/registry/VIX_REGISTRY_PROTOCOL_V1.md
 scripts/publish-engine-issues.sh
 issues/
 notes/
