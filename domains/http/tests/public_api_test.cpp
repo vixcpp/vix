@@ -12,11 +12,6 @@
 #include <thread>
 #include <type_traits>
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 namespace
 {
   static_assert(std::is_copy_constructible_v<vix::http::Request>);
@@ -164,56 +159,67 @@ namespace
 
   void cooperative_client_exchange()
   {
-    const int server_fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    require(server_fd >= 0, "create native cooperative peer");
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    address.sin_port = 0;
-    require(::bind(server_fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0,
-            "bind native cooperative peer");
-    require(::listen(server_fd, 1) == 0, "listen native cooperative peer");
-    socklen_t address_size = sizeof(address);
-    require(::getsockname(server_fd, reinterpret_cast<sockaddr *>(&address), &address_size) == 0,
-            "read native cooperative peer port");
-    const auto port = ntohs(address.sin_port);
-    std::thread peer([server_fd]
+    auto server_provider_result = vix::network::Provider::create();
+    require(static_cast<bool>(server_provider_result), "create background peer provider");
+    auto server_provider = server_provider_result.take();
+    auto bind_address = vix::network::Address::parse("127.0.0.1");
+    require(static_cast<bool>(bind_address), "parse peer bind address");
+    auto bind_endpoint = vix::network::Endpoint::create(bind_address.take(), 0);
+    require(static_cast<bool>(bind_endpoint), "create peer listener endpoint");
+    auto listener_result = server_provider.listen(bind_endpoint.value());
+    require(static_cast<bool>(listener_result), "listen for cooperative peer");
+    auto listener = listener_result.take();
+    auto peer_endpoint = listener.local_endpoint();
+    require(static_cast<bool>(peer_endpoint), "read cooperative peer endpoint");
+
+    std::atomic<bool> peer_ok{false};
+    std::thread peer([&]
     {
-      const int connection = ::accept(server_fd, nullptr, nullptr);
-      if (connection >= 0)
-      {
-        char request[4096]{};
-        (void)::recv(connection, request, sizeof(request), 0);
-        constexpr char reply[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
-        std::size_t offset = 0;
-        while (offset < sizeof(reply) - 1)
-        {
-          const auto count = ::send(connection, reply + offset, sizeof(reply) - 1 - offset, 0);
-          if (count <= 0) break;
-          offset += static_cast<std::size_t>(count);
-        }
-        (void)::close(connection);
-      }
-      (void)::close(server_fd);
+      auto accept_operation = vix::http::accept(server_provider, listener);
+      if (!accept_operation)
+        return;
+      auto accepted = vix::network::run(server_provider, accept_operation.take());
+      if (!accepted || accepted.value().status() != vix::CompletionStatus::Success)
+        return;
+      auto session = accepted.take().take();
+      auto request_operation = session.receive_request();
+      if (!request_operation)
+        return;
+      auto request = vix::network::run(server_provider, request_operation.take());
+      if (!request || request.value().status() != vix::CompletionStatus::Success)
+        return;
+      const auto received = request.take().take();
+      if (received.method != "GET" || received.target != "/" ||
+          string_of(received.body) != "")
+        return;
+      vix::http::Response response;
+      response.status_code = 200;
+      response.reason = "OK";
+      response.body = bytes("OK");
+      auto response_operation = session.send_response(response);
+      if (!response_operation)
+        return;
+      auto sent = vix::network::run(server_provider, response_operation.take());
+      peer_ok.store(sent && sent.value().status() == vix::CompletionStatus::Success,
+                    std::memory_order_release);
     });
 
     auto provider_result = vix::network::Provider::create_cooperative();
     require(static_cast<bool>(provider_result), "create cooperative provider");
     auto provider = provider_result.take();
-    auto address_result = vix::network::Address::parse("127.0.0.1");
-    require(static_cast<bool>(address_result), "parse cooperative peer address");
-    auto endpoint = vix::network::Endpoint::create(address_result.take(), port);
-    require(static_cast<bool>(endpoint), "create cooperative peer endpoint");
     vix::http::Request request;
     request.headers.push_back({"Host", "localhost"});
-    auto operation = vix::http::exchange(provider, endpoint.value(), request);
+    auto operation = vix::http::exchange(provider, peer_endpoint.value(), request);
     require(static_cast<bool>(operation), "prepare cooperative HTTP client");
     auto outcome = vix::network::run(provider, operation.take());
     require(outcome && outcome.value().status() == vix::CompletionStatus::Success,
             "cooperative HTTP client completes through runner polling");
     require(outcome.take().take().status_code == 200, "cooperative HTTP response parsed");
     peer.join();
+    require(peer_ok.load(std::memory_order_acquire), "background HTTP peer completed");
     require(static_cast<bool>(provider.shutdown()), "shutdown cooperative provider");
+    require(static_cast<bool>(listener.close()), "close peer listener");
+    require(static_cast<bool>(server_provider.shutdown()), "shutdown peer provider");
   }
 
   void preparation_rejects_invalid_request()

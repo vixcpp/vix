@@ -6,6 +6,8 @@
 #include <vix/network/Provider.hpp>
 #include <vix/network/TcpListener.hpp>
 
+#include "../support/TemporaryFile.hpp"
+
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/rsa.h>
@@ -18,12 +20,12 @@
 #include <coroutine>
 #include <cstdio>
 #include <exception>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
-#include <unistd.h>
 #include <utility>
 
 namespace
@@ -32,6 +34,8 @@ namespace
   {
     std::string certificate_path;
     std::string key_path;
+    TemporaryFile certificate_file{"vix-tls-sdk-cert"};
+    TemporaryFile key_file{"vix-tls-sdk-key"};
 
     TestCredentials()
     {
@@ -72,36 +76,20 @@ namespace
       X509_EXTENSION_free(san);
       assert(X509_sign(certificate, key, EVP_sha256()) > 0);
 
-      char certificate_template[] = "/tmp/vix-tls-sdk-cert-XXXXXX";
-      const int certificate_fd = ::mkstemp(certificate_template);
-      assert(certificate_fd >= 0);
-      certificate_path = certificate_template;
-      FILE *certificate_file = ::fdopen(certificate_fd, "w");
-      assert(certificate_file != nullptr);
-      assert(PEM_write_X509(certificate_file, certificate) == 1);
-      assert(std::fclose(certificate_file) == 0);
-
-      char key_template[] = "/tmp/vix-tls-sdk-key-XXXXXX";
-      const int key_fd = ::mkstemp(key_template);
-      assert(key_fd >= 0);
-      key_path = key_template;
-      FILE *key_file = ::fdopen(key_fd, "w");
-      assert(key_file != nullptr);
-      assert(PEM_write_PrivateKey(key_file, key, nullptr, nullptr, 0, nullptr,
-                                  nullptr) == 1);
-      assert(std::fclose(key_file) == 0);
+      assert(static_cast<bool>(certificate_file));
+      assert(static_cast<bool>(key_file));
+      certificate_path = certificate_file.path();
+      key_path = key_file.path();
+      assert(PEM_write_X509(certificate_file.file(), certificate) == 1);
+      assert(certificate_file.close());
+      assert(PEM_write_PrivateKey(key_file.file(), key, nullptr, nullptr, 0,
+                                  nullptr, nullptr) == 1);
+      assert(key_file.close());
 
       X509_free(certificate);
       EVP_PKEY_free(key);
     }
 
-    ~TestCredentials()
-    {
-      if (!certificate_path.empty())
-        (void)::unlink(certificate_path.c_str());
-      if (!key_path.empty())
-        (void)::unlink(key_path.c_str());
-    }
   };
 
   struct Observation
@@ -304,5 +292,11 @@ int main()
   client_task.wait_and_destroy();
   server_task.wait_and_destroy();
   assert(listener->close());
-  assert(provider.shutdown());
+  auto shutdown = provider.shutdown();
+  if (!shutdown)
+    std::cerr << "TLS SDK provider shutdown failed: "
+              << shutdown.error().identity().domain() << ':'
+              << shutdown.error().identity().code() << " "
+              << shutdown.error().message() << '\n';
+  assert(shutdown);
 }

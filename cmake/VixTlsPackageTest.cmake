@@ -80,7 +80,8 @@ if (NOT _tls_configure EQUAL 0)
   message(FATAL_ERROR "Relocated TLS consumer configuration failed")
 endif()
 execute_process(
-  COMMAND "${CMAKE_COMMAND}" --build "${_tls_build}" --parallel 2
+  COMMAND "${CMAKE_COMMAND}" --build "${_tls_build}"
+    --config "${VIX_CONFIGURATION}" --parallel 2
   RESULT_VARIABLE _tls_build_result
 )
 if (NOT _tls_build_result EQUAL 0)
@@ -108,7 +109,8 @@ if (NOT _disabled_configure EQUAL 0)
   message(FATAL_ERROR "TLS-disabled consumer unexpectedly required OpenSSL")
 endif()
 execute_process(
-  COMMAND "${CMAKE_COMMAND}" --build "${_disabled_build}" --parallel 2
+  COMMAND "${CMAKE_COMMAND}" --build "${_disabled_build}"
+    --config "${VIX_CONFIGURATION}" --parallel 2
   RESULT_VARIABLE _disabled_build_result
 )
 if (NOT _disabled_build_result EQUAL 0)

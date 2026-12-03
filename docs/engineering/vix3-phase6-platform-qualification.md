@@ -94,4 +94,38 @@ No compiler warnings appeared in the completed Debug, Release, or ASan/UBSan bui
 3. Run the changed workflow on hosted CI and retain its OpenSSL provenance/build logs and SDK relocation results.
 4. Obtain formal human security review and platform approval. Stable SDK promotion remains a separate later release gate.
 
-No cross-platform qualification is claimed from the Linux results. Canonical development now continues from `/home/softadastra/vixcpp/vix` on branch `next`; see `vix3-workspace-consolidation.md` for preserved copies, in-root backups, and the remaining cleanup approval gate. No pushes, tag changes, stable promotion, or publication were part of consolidation.
+No cross-platform qualification is claimed from the Linux results. Canonical development now continues from `/home/softadastra/vixcpp/vix` on branch `next`; see `vix3-workspace-consolidation.md` for preserved copies and in-root backups.
+
+## Current continuation — physical cleanup and native CI preparation
+
+This section is the current continuation status and supersedes older statements above where they differ. The repository remains on canonical branch `next`, starting from consolidation baseline `f186bd2c12f2b432d0d678d9e1907fbd6627aed3`.
+
+### Consolidated workspace cleanup
+
+- Before cleanup, the integration checkout was at `0c991afe3ea4bed8466ff526a8b5b2bbdfa2062a`; its live binary diff SHA-256 exactly matched `.vix/backups/vix-http-tls-worktree-20261203T052220Z.patch` (`f99d3ac7d287fbd511976a9344fc4d180555749feb9e457a3cf8417d1edb5e1b`). Its untracked test support file is in the verified backup tar (`a5487cfd47c3f1ae1cde39a28017ee1d9b025b87fe18677f9c8490d02de435d1`).
+- The canonical root bundle `.vix/backups/vix3-consolidated-next-f186bd2-20261203.bundle` verifies and has SHA-256 `a76e54889ac707f83edfef733400dd727411d8d4fb84124311dea6f6220a9ce6`. All 12 historical phase bundles are byte-identical to their pre-deletion external copies and pass `git bundle verify` inside `.vix/backups/historical-bundles`.
+- `/home/softadastra/vixcpp/vix-http-tls-integration`, `/home/softadastra/vixcpp/dependencies`, and 12 external `/home/softadastra/vixcpp/vix-phase*.bundle` files have been removed after verification. The only external project copy intentionally retained is `/home/softadastra/vixcpp/cli` pending its separate history review. No other sibling project was changed.
+- `.vix/` remains Git-ignored. The three active consolidated build caches have no references to the removed directories. Other sibling project build/configuration files had no reference to the removed dependency path.
+
+### Fresh consolidated-source sanitizer baseline
+
+The new `.vix/builds/phase6-consolidated-asan` tree used GNU C++ 13.3.0, OpenSSL 3.5.9 from `.vix/dependencies/openssl-3.5.9`, strict Vix warnings, and `VIX_ENABLE_SANITIZERS=ON`. The first sandboxed CTest attempt could not run LeakSanitizer under the environment's ptrace restriction and could not bind test loopback listeners. The unchanged 46-test suite was rerun outside those restrictions with `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` and `UBSAN_OPTIONS=halt_on_error=1`: **46/46 passed**, no sanitizer findings or compiler warnings.
+
+### Portability corrections and regressions
+
+- `domains/http/tests/public_api_test.cpp` no longer opens a POSIX native socket for its cooperative-client test. It now uses a background Vix Network listener and HTTP session peer, checks the parsed request and response, and still verifies that `network::run` drives the cooperative client. The Windows exclusion was removed from `domains/http/tests/CMakeLists.txt`.
+- `tests/sdk_tls_consumer/main.cpp` no longer uses `/tmp`, `mkstemp`, `fdopen`, or `unlink`. It uses the shared private `tests/support/TemporaryFile.hpp` fixture, which uses the Windows temporary-file APIs or POSIX `mkstemp` as appropriate. Provider shutdown remains asserted; diagnostic output reports its exact error identity if it fails.
+- `cmake/VixTlsPackageTest.cmake` and `cmake/VixHttpPackageTest.cmake` now pass the selected configuration to consumer builds. This closes the multi-config build/executable-path mismatch for Visual Studio and preserves single-config behavior.
+- The portable HTTP API loopback case passed 1/1 in Debug, 1/1 in Release, and 1/1 under ASan/UBSan with leak detection. HTTP package relocation passed in Debug, Release, and ASan/UBSan. TLS package relocation passed 10/10 consecutive Debug repetitions after the test fixture update and passed in Release and ASan/UBSan. The same installed Debug TLS consumer binary then completed 50/50 additional direct executions.
+- One earlier TLS SDK consumer invocation failed at the existing `provider.shutdown()` assertion; that run predated diagnostic output and did not retain the identity. The immediate rerun and ten consecutive repetitions passed. This is recorded as an observed transient rather than silently discarded; hosted native repetitions remain important evidence.
+- The consolidated CLI Release build completed with its configured `-Werror` diagnostics. `vix --version` and `vix --help` passed on Linux x86_64. `vix-installer` and `vix-release-tool` also built; their `--help` arguments are not supported (they print usage and return 2), so no invalid smoke command is included.
+
+### Native workflow and CLI submodule reachability
+
+- `.github/workflows/canonical-ci.yml` now has an `experimental-http-tls-native` matrix for `ubuntu-24.04-arm`, `macos-15-intel`, macOS 15 ARM64, and `windows-2022` MSVC. Each job verifies the CLI gitlink, provisions OpenSSL 3.5.9 from the pinned upstream archive with SHA-256 `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a`, builds the CLI and TLS/HTTP SDK in Debug and Release, runs native CTest, runs the independent HTTP/HTTPS interop harness, and checks HTTP-only OpenSSL isolation. The Windows job uses MSVC, Strawberry Perl, NASM, and the OpenSSL `VC-WIN64A` build. The existing canonical matrix's macOS ARM64 label and release-qualification workflow were updated from retired `macos-14` to `macos-15`; the Intel runner remains `macos-15-intel`. GitHub's [runner image inventory](https://github.com/actions/runner-images) documents the macOS 14 retirement and current macOS 15 architecture labels.
+- The root-pinned CLI commit is `6295e51b782f8de7275af4c4b2b1f4e3fd42dd5f`; it was not present on any previously advertised CLI branch. To make recursive checkout safe without rewriting existing refs, a new CLI remote branch `integration/phase6-native-qualification` was created at exactly that commit. The workflow fetches this dedicated ref and checks the pin is its ancestor before proceeding. No existing CLI branch or tag was changed.
+- YAML syntax parsing and `git diff --check` pass locally. No native Windows, macOS, or ARM64 hosted result is claimed until Actions actually runs.
+
+### Current gate status
+
+Linux x86_64 retains its prior full qualification and has the fresh 46/46 sanitizer baseline plus affected package/public API reruns. The native Windows, macOS, and Linux ARM64 jobs are prepared but pending hosted execution. Android and WASI remain capability-specific as described above. The HTTPS 204 curl observation still reports `vix.network:31 peer_closed` after response transmission; strict TLS shutdown semantics are unchanged. Cross-platform qualification, the curl completion-contract review, and formal human security approval remain open release gates. Stable targets remain experimental.

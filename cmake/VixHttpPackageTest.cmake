@@ -2,6 +2,9 @@ include("${CMAKE_CURRENT_LIST_DIR}/VixTestExecutable.cmake")
 if (NOT DEFINED VIX_BINARY_DIR OR NOT DEFINED VIX_SOURCE_DIR)
   message(FATAL_ERROR "VIX_BINARY_DIR and VIX_SOURCE_DIR are required")
 endif()
+if (NOT DEFINED VIX_CONFIGURATION OR VIX_CONFIGURATION STREQUAL "")
+  set(VIX_CONFIGURATION Debug)
+endif()
 
 string(RANDOM LENGTH 10 ALPHABET 0123456789abcdef _run_id)
 set(_root "${VIX_BINARY_DIR}/http-pkg1-${_run_id}")
@@ -36,7 +39,8 @@ if (NOT _http_configure EQUAL 0)
   message(FATAL_ERROR "Relocated HTTP-only consumer configuration failed")
 endif()
 execute_process(
-  COMMAND "${CMAKE_COMMAND}" --build "${_root}/http-build" --parallel 2
+  COMMAND "${CMAKE_COMMAND}" --build "${_root}/http-build"
+    --config "${VIX_CONFIGURATION}" --parallel 2
   RESULT_VARIABLE _http_build)
 if (NOT _http_build EQUAL 0)
   message(FATAL_ERROR "Relocated HTTP-only consumer build failed")
@@ -59,7 +63,8 @@ if (VIX_EXPECT_HTTPS)
     message(FATAL_ERROR "Relocated HTTPS consumer configuration failed")
   endif()
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build "${_root}/https-build" --parallel 2
+    COMMAND "${CMAKE_COMMAND}" --build "${_root}/https-build"
+      --config "${VIX_CONFIGURATION}" --parallel 2
     RESULT_VARIABLE _https_build)
   if (NOT _https_build EQUAL 0)
     message(FATAL_ERROR "Relocated HTTPS consumer build failed")
