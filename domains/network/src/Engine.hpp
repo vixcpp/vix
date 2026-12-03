@@ -33,6 +33,9 @@ namespace vix::network::detail
   {
   public:
     static vix::Result<void> ensure();
+    // Retires one background-provider claim. The last claim drains and joins
+    // the shared workers before backend libraries can begin process teardown.
+    static void release() noexcept;
     static void enqueue(std::function<void()>);
     // Private test gate: lets abandonment tests hold a claimed queued ticket.
     static void hold_for_test(bool) noexcept;

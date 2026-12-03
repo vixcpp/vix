@@ -3,8 +3,12 @@
 #include <vix/network/Address.hpp>
 #include <vix/network/Provider.hpp>
 
+#include <openssl/ssl.h>
+
 #include <cstdlib>
 #include <iostream>
+#include <malloc.h>
+#include <optional>
 #include <string>
 
 namespace
@@ -36,6 +40,8 @@ int main(int argc, char **argv)
   const auto body_size = static_cast<std::size_t>(std::strtoul(argv[5], nullptr, 10));
   if (port == 0 || body_size > 65536)
     return 3;
+  if (https && std::getenv("VIX_INTEROP_TLS_EARLY_INIT"))
+    if (OPENSSL_init_ssl(0, nullptr) != 1) return 27;
   const bool cooperative = std::getenv("VIX_INTEROP_COOPERATIVE") != nullptr;
   auto created = cooperative ? vix::network::Provider::create_cooperative() :
                                vix::network::Provider::create();
@@ -45,6 +51,41 @@ int main(int argc, char **argv)
   if (!address) return 5;
   auto endpoint = vix::network::Endpoint::create(address.take(), port);
   if (!endpoint) return 6;
+
+  if (role == "client_batch")
+  {
+    vix::tls::TlsClientOptions options;
+    options.ca_file = argv[6];
+    options.use_system_trust = false;
+    options.expected_peer = {vix::tls::PeerIdentityKind::dns_name, "localhost"};
+    options.minimum_version = version(argv[9]);
+    options.maximum_version = version(argv[9]);
+    auto created_config = vix::tls::TlsClientConfig::create(options);
+    if (!created_config) return 28;
+    std::optional<vix::tls::TlsClientConfig> config{created_config.take()};
+    vix::http::Request request;
+    request.target = "/interop";
+    request.headers.push_back({"Host", "localhost"});
+    const auto baseline = mallinfo2().uordblks;
+    std::cout << "LIVE 0 " << baseline << '\n' << std::flush;
+    for (std::size_t i = 1; i <= body_size; ++i)
+    {
+      auto operation = vix::http::https_exchange(provider, endpoint.value(), request,
+                                                 *config);
+      if (!operation) return 29;
+      auto observed = vix::network::run(provider, operation.take());
+      if (!observed || !successful(observed.value())) return 30;
+      auto response = observed.take().take();
+      if (response.status_code != 200 || response.body.size() != 2) return 31;
+      if (i == 1 || i == 10 || i == 100 || i == 1000 || i == 2000)
+        std::cout << "LIVE " << i << ' ' << mallinfo2().uordblks << '\n' << std::flush;
+    }
+    config.reset();
+    std::cout << "LIVE after_config " << mallinfo2().uordblks << '\n' << std::flush;
+    (void)provider.shutdown();
+    std::cout << "LIVE after_provider " << mallinfo2().uordblks << '\n' << std::flush;
+    return 0;
+  }
 
   if (role == "client")
   {
@@ -138,7 +179,16 @@ int main(int argc, char **argv)
     auto send = session.send_response(response);
     if (!send) return 19;
     auto sent = vix::network::run(provider, send.take());
-    if (!sent || !successful(sent.value())) return 20;
+    if (!sent) return 20;
+    if (!successful(sent.value()))
+    {
+      if (sent.value().status() == vix::CompletionStatus::Failure)
+        std::cerr << "SERVER_SEND_ERROR " << sent.value().error().identity().domain()
+                  << ' ' << sent.value().error().identity().code() << '\n';
+      else
+        std::cerr << "SERVER_SEND_CANCELLED\n";
+      return 20;
+    }
   }
   else
   {

@@ -32,6 +32,12 @@ add_test(NAME vix_network_continuations_concurrent_startup
   COMMAND vix_network_continuations_lifecycle_test concurrent-startup)
 add_test(NAME vix_network_continuations_process_exit_drain
   COMMAND vix_network_continuations_lifecycle_test drain-on-process-exit)
+add_test(NAME vix_network_continuations_provider_retirement
+  COMMAND vix_network_continuations_lifecycle_test provider-retirement)
+add_test(NAME vix_network_continuations_worker_retirement
+  COMMAND vix_network_continuations_lifecycle_test worker-retirement)
+add_test(NAME vix_network_continuations_worker_reacquire
+  COMMAND vix_network_continuations_lifecycle_test worker-reacquire)
 add_executable(vix_network_phase2a_test phase2a_test.cpp)
 target_compile_features(vix_network_phase2a_test PRIVATE cxx_std_20)
 target_include_directories(vix_network_phase2a_test PRIVATE ../src)
@@ -80,6 +86,12 @@ add_test(NAME vix_network_android_continuations_lifecycle
   COMMAND vix_network_continuations_lifecycle_test concurrent-startup)
 add_test(NAME vix_network_android_continuations_process_exit_drain
   COMMAND vix_network_continuations_lifecycle_test drain-on-process-exit)
+add_test(NAME vix_network_android_continuations_provider_retirement
+  COMMAND vix_network_continuations_lifecycle_test provider-retirement)
+add_test(NAME vix_network_android_continuations_worker_retirement
+  COMMAND vix_network_continuations_lifecycle_test worker-retirement)
+add_test(NAME vix_network_android_continuations_worker_reacquire
+  COMMAND vix_network_continuations_lifecycle_test worker-reacquire)
 add_executable(vix_network_transport_contract_test windows_transport_test.cpp)
 target_compile_features(vix_network_transport_contract_test PRIVATE cxx_std_20)
 target_link_libraries(vix_network_transport_contract_test PRIVATE vix_network)
@@ -104,6 +116,12 @@ add_test(NAME vix_network_continuations_concurrent_startup
   COMMAND vix_network_continuations_lifecycle_test concurrent-startup)
 add_test(NAME vix_network_continuations_process_exit_drain
   COMMAND vix_network_continuations_lifecycle_test drain-on-process-exit)
+add_test(NAME vix_network_continuations_provider_retirement
+  COMMAND vix_network_continuations_lifecycle_test provider-retirement)
+add_test(NAME vix_network_continuations_worker_retirement
+  COMMAND vix_network_continuations_lifecycle_test worker-retirement)
+add_test(NAME vix_network_continuations_worker_reacquire
+  COMMAND vix_network_continuations_lifecycle_test worker-reacquire)
 add_executable(vix_network_phase2d_test phase2d_test.cpp)
 target_compile_features(vix_network_phase2d_test PRIVATE cxx_std_20)
 target_include_directories(vix_network_phase2d_test PRIVATE ../src)
@@ -132,6 +150,12 @@ add_test(NAME vix_network_continuations_concurrent_startup
   COMMAND vix_network_continuations_lifecycle_test concurrent-startup)
 add_test(NAME vix_network_continuations_process_exit_drain
   COMMAND vix_network_continuations_lifecycle_test drain-on-process-exit)
+add_test(NAME vix_network_continuations_provider_retirement
+  COMMAND vix_network_continuations_lifecycle_test provider-retirement)
+add_test(NAME vix_network_continuations_worker_retirement
+  COMMAND vix_network_continuations_lifecycle_test worker-retirement)
+add_test(NAME vix_network_continuations_worker_reacquire
+  COMMAND vix_network_continuations_lifecycle_test worker-reacquire)
 add_executable(vix_network_transport_contract_test windows_transport_test.cpp)
 target_compile_features(vix_network_transport_contract_test PRIVATE cxx_std_20)
 target_link_libraries(vix_network_transport_contract_test PRIVATE vix_network)

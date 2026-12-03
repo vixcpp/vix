@@ -1,4 +1,5 @@
 #include "Engine.hpp"
+#include <vix/network/Provider.hpp>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -65,6 +66,74 @@ int main(int argc, char **argv)
       caller.join();
     if (successes != count)
       return 5;
+  }
+  else if (std::string_view(argv[1]) == "provider-retirement")
+  {
+    for (unsigned i = 0; i < 32; ++i)
+    {
+      auto created = vix::network::Provider::create();
+      if (!created) return 8;
+      auto provider = created.take();
+      if (!provider.shutdown()) return 9;
+    }
+    constexpr unsigned count = 8;
+    std::atomic<bool> start{};
+    std::atomic<unsigned> completed{};
+    std::vector<std::thread> callers;
+    callers.reserve(count);
+    for (unsigned i = 0; i < count; ++i)
+      callers.emplace_back([&]
+                           {
+                             while (!start.load(std::memory_order_acquire))
+                               std::this_thread::yield();
+                             for (unsigned turn = 0; turn < 16; ++turn)
+                             {
+                               auto created = vix::network::Provider::create();
+                               if (!created) return;
+                               auto provider = created.take();
+                               if (!provider.shutdown()) return;
+                             }
+                             ++completed;
+                           });
+    start.store(true, std::memory_order_release);
+    for (auto &caller : callers)
+      caller.join();
+    return completed == count ? 0 : 10;
+  }
+  else if (std::string_view(argv[1]) == "worker-retirement")
+  {
+    if (!Continuations::ensure()) return 11;
+    std::promise<void> released;
+    auto completion = released.get_future();
+    Continuations::enqueue([&released]
+                           {
+                             Continuations::release();
+                             released.set_value();
+                           });
+    if (completion.wait_for(std::chrono::seconds(2)) != std::future_status::ready)
+      return 12;
+    if (!Continuations::ensure()) return 13;
+    Continuations::release();
+    return 0;
+  }
+  else if (std::string_view(argv[1]) == "worker-reacquire")
+  {
+    if (!Continuations::ensure()) return 14;
+    std::promise<void> finished;
+    auto completion = finished.get_future();
+    Continuations::enqueue([&finished]
+                           {
+                             Continuations::release();
+                             if (!Continuations::ensure())
+                               std::abort();
+                             Continuations::release();
+                             finished.set_value();
+                           });
+    if (completion.wait_for(std::chrono::seconds(2)) != std::future_status::ready)
+      return 15;
+    if (!Continuations::ensure()) return 16;
+    Continuations::release();
+    return 0;
   }
   else
     return 2;

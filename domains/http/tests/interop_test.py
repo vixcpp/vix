@@ -114,6 +114,46 @@ class ExternalServer:
             require(self.error is None, f"external server error: {self.error}")
 
 
+class ExternalBatchServer:
+    def __init__(self, count, cert, key):
+        self.count = count
+        self.listener = socket.socket()
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(8)
+        self.listener.settimeout(30)
+        self.port = self.listener.getsockname()[1]
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(cert, key)
+        self.context.minimum_version = self.context.maximum_version = ssl.TLSVersion.TLSv1_3
+        self.error = None
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        try:
+            for _ in range(self.count):
+                raw, _ = self.listener.accept()
+                with raw:
+                    raw.settimeout(15)
+                    with self.context.wrap_socket(raw, server_side=True) as connection:
+                        request = bytearray()
+                        while b"\r\n\r\n" not in request:
+                            part = connection.recv(8192)
+                            require(part, "batch request truncated")
+                            request.extend(part)
+                        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+        except Exception as error:
+            self.error = error
+        finally:
+            self.listener.close()
+
+    def finish(self):
+        self.thread.join(120)
+        require(not self.thread.is_alive(), "batch server timeout")
+        require(self.error is None, f"batch server error: {self.error}")
+
+
 def vix_client(peer, protocol, method, body_size, cert, identity_kind, identity,
                tls_version, expected):
     server = ExternalServer(protocol, peer, cert, KEY, tls_version)
@@ -129,7 +169,8 @@ def vix_client(peer, protocol, method, body_size, cert, identity_kind, identity,
 
 
 def vix_server(protocol, method, status, response_size, request_size, cert, key,
-               tls_version, identity, python_tls_client=False):
+               tls_version, identity, python_tls_client=False,
+               expected_server_identity=None):
     port = free_port()
     command = [PEER, "server", protocol, str(port), str(status), str(response_size),
                str(cert), str(key), "unused", tls_version]
@@ -180,7 +221,13 @@ def vix_server(protocol, method, status, response_size, request_size, cert, key,
                 require(output.stat().st_size == response_size,
                         f"curl response size {output.stat().st_size} != {response_size}")
         stdout, stderr = process.communicate(timeout=18)
-        require(process.returncode == 0, f"Vix server exit {process.returncode}: {stderr}")
+        if expected_server_identity:
+            require(process.returncode == 20 and
+                    expected_server_identity in stderr,
+                    f"Vix server shutdown probe: exit {process.returncode}, {stderr!r}")
+            print(stderr.strip(), flush=True)
+        else:
+            require(process.returncode == 0, f"Vix server exit {process.returncode}: {stderr}")
         require(f"REQUEST {method} {request_size}" in stdout,
                 f"Vix server request: {stdout!r}")
     finally:
@@ -193,6 +240,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--peer", required=True)
     parser.add_argument("--openssl", required=True)
+    parser.add_argument("--probe-curl-204", action="store_true")
+    parser.add_argument("--memory-probe", type=int, default=0)
     args = parser.parse_args()
     PEER = args.peer
     ENV = os.environ.copy()
@@ -204,6 +253,23 @@ if __name__ == "__main__":
         cert, KEY = credentials(Path(TEMP), args.openssl, ENV)
         # Only the OpenSSL command-line fixture generator needs this file.
         ENV.pop("OPENSSL_CONF")
+        if args.probe_curl_204:
+            vix_server("https", "GET", 204, 0, 0, cert, KEY,
+                       "12", "localhost", expected_server_identity="SERVER_SEND_ERROR")
+            print("PROBE curl received HTTPS 204; Vix server reported shutdown failure")
+            raise SystemExit(0)
+        if args.memory_probe:
+            require(args.memory_probe <= 2000, "memory probe is bounded to 2000 exchanges")
+            server = ExternalBatchServer(args.memory_probe, cert, KEY)
+            command = [PEER, "client_batch", "https", str(server.port), "GET",
+                       str(args.memory_probe), str(cert), "dns", "localhost", "13"]
+            result = subprocess.run(command, env=ENV, text=True, capture_output=True,
+                                    timeout=120)
+            server.finish()
+            print(result.stdout, end="", flush=True)
+            require(result.returncode == 0,
+                    f"batch peer exit {result.returncode}: {result.stderr}")
+            raise SystemExit(0)
         cases = [
             ("http", "fixed64", "GET", 0, "dns", "localhost", "13", "OK 200 65536"),
             ("http", "chunked64", "POST", 65536, "dns", "localhost", "13", "OK 200 65536"),
