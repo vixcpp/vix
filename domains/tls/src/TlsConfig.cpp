@@ -33,8 +33,9 @@ namespace vix::tls
         return false;
       std::size_t label_size{};
       char previous{};
-      for (const unsigned char octet : name)
+      for (const char ch : name)
       {
+        const auto octet = static_cast<unsigned char>(ch);
         if (octet == '.')
         {
           if (label_size == 0 || label_size > 63 || previous == '-')

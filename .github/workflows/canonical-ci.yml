@@ -314,7 +314,7 @@ jobs:
           cmake --build http-only-build --config Debug --parallel 2
           ctest --test-dir http-only-build -C Debug --output-on-failure --timeout 90 \
             -R '^(vix_http_p1_protocol_test|vix_http_public_api_test|vix_http_experimental_package_consumer_test)$'
-          if grep -Eiq 'OpenSSL(_ROOT_DIR)?(:|=)' http-only-build/CMakeCache.txt; then
+          if grep -Eiq '^(OPENSSL_|OpenSSL_)' http-only-build/CMakeCache.txt; then
             echo 'HTTP-only build unexpectedly discovered OpenSSL.' >&2; exit 1
           fi
 

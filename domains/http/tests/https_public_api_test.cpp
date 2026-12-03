@@ -39,8 +39,8 @@ namespace
   std::vector<std::byte> bytes(std::string_view text)
   {
     std::vector<std::byte> result;
-    for (const unsigned char value : text)
-      result.push_back(static_cast<std::byte>(value));
+    for (const char ch : text)
+      result.push_back(static_cast<std::byte>(static_cast<unsigned char>(ch)));
     return result;
   }
 

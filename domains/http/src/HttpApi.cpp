@@ -222,8 +222,8 @@ namespace vix::http::detail
           return vix::Error{message_too_large, "serialized HTTP request exceeds limit"};
         std::vector<std::byte> bytes;
         bytes.reserve(head.size() + request.body.size());
-        for (const unsigned char c : head)
-          bytes.push_back(static_cast<std::byte>(c));
+        for (const char ch : head)
+          bytes.push_back(static_cast<std::byte>(static_cast<unsigned char>(ch)));
         bytes.insert(bytes.end(), request.body.begin(), request.body.end());
         return bytes;
       }
@@ -279,8 +279,8 @@ namespace vix::http::detail
         std::vector<std::byte> bytes;
         const bool transmit_body = !status_forbids_body && !response_to_head;
         bytes.reserve(head.size() + (transmit_body ? response.body.size() : 0));
-        for (const unsigned char c : head)
-          bytes.push_back(static_cast<std::byte>(c));
+        for (const char ch : head)
+          bytes.push_back(static_cast<std::byte>(static_cast<unsigned char>(ch)));
         if (transmit_body)
           bytes.insert(bytes.end(), response.body.begin(), response.body.end());
         return bytes;

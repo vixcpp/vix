@@ -47,8 +47,8 @@ int main(int argc, char **argv)
   response.status_code = 200;
   response.reason = "OK";
   response.headers.push_back({"Content-Type", "text/plain"});
-  for (const unsigned char value : std::string_view{"OK"})
-    response.body.push_back(static_cast<std::byte>(value));
+  for (const char ch : std::string_view{"OK"})
+    response.body.push_back(static_cast<std::byte>(static_cast<unsigned char>(ch)));
   auto send_prepared = session.send_response(response);
   if (!send_prepared) return 11;
   auto sent = vix::network::run(provider, send_prepared.take());
