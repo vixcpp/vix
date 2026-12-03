@@ -19,7 +19,9 @@
 #include <openssl/x509v3.h>
 #include <openssl/pem.h>
 
+#include <fcntl.h>
 #include <sys/socket.h>
+#include <unistd.h>
 
 #include <array>
 #include <algorithm>
@@ -28,6 +30,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <coroutine>
+#include <cstddef>
 #include <cstdio>
 #include <exception>
 #include <memory>
@@ -45,6 +48,21 @@ using namespace vix::network::detail;
 
 namespace
 {
+  void create_nonblocking_socket_pair(int sockets[2])
+  {
+    assert(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+    for (std::size_t index = 0; index < 2; ++index)
+    {
+      const int socket = sockets[index];
+      const int status_flags = ::fcntl(socket, F_GETFL, 0);
+      assert(status_flags >= 0);
+      assert(::fcntl(socket, F_SETFL, status_flags | O_NONBLOCK) == 0);
+      const int descriptor_flags = ::fcntl(socket, F_GETFD, 0);
+      assert(descriptor_flags >= 0);
+      assert(::fcntl(socket, F_SETFD, descriptor_flags | FD_CLOEXEC) == 0);
+    }
+  }
+
   struct CertificateOptions
   {
     std::string common_name{"vix-test.invalid"};
@@ -587,8 +605,7 @@ namespace
     assert(provider_result);
     auto provider = provider_result.take();
     int sockets[2]{-1, -1};
-    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
-                        0, sockets) == 0);
+    create_nonblocking_socket_pair(sockets);
     auto client_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[0]);
     auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
     sockets[0] = sockets[1] = -1;
@@ -670,8 +687,7 @@ namespace
     assert(provider_result);
     auto provider = provider_result.take();
     int sockets[2]{-1, -1};
-    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
-                        0, sockets) == 0);
+    create_nonblocking_socket_pair(sockets);
     auto client_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[0]);
     auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
     sockets[0] = -1;
@@ -775,8 +791,7 @@ namespace
     auto cancel_provider_result = Provider::create_cooperative();
     assert(cancel_provider_result);
     auto cancel_provider = cancel_provider_result.take();
-    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
-                        0, sockets) == 0);
+    create_nonblocking_socket_pair(sockets);
     auto pending_connection = NetworkAccess::adopt_tcp_for_test(cancel_provider, sockets[0]);
     auto pending_claim = NetworkAccess::claim_tcp_for_tls(std::move(pending_connection));
     assert(pending_claim);
@@ -807,8 +822,7 @@ namespace
     auto deadline_provider_result = Provider::create_cooperative();
     assert(deadline_provider_result);
     auto deadline_provider = deadline_provider_result.take();
-    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
-                        0, sockets) == 0);
+    create_nonblocking_socket_pair(sockets);
     auto deadline_connection = NetworkAccess::adopt_tcp_for_test(deadline_provider,
                                                                   sockets[0]);
     auto deadline_claim = NetworkAccess::claim_tcp_for_tls(std::move(deadline_connection));
@@ -854,8 +868,7 @@ namespace
     assert(provider_result);
     auto provider = provider_result.take();
     int sockets[2]{-1, -1};
-    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
-                        0, sockets) == 0);
+    create_nonblocking_socket_pair(sockets);
     auto client_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[0]);
     auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
     auto client_transport_monitor = NetworkAccess::alias_tcp_for_test(client_connection);
@@ -1122,8 +1135,7 @@ namespace
     assert(provider_result);
     auto provider = provider_result.take();
     int sockets[2]{-1, -1};
-    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
-                        0, sockets) == 0);
+    create_nonblocking_socket_pair(sockets);
     auto client_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[0]);
     auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
     auto server_transport_monitor = NetworkAccess::alias_tcp_for_test(server_connection);
@@ -1257,8 +1269,7 @@ namespace
     assert(provider_result);
     auto provider = provider_result.take();
     int sockets[2]{-1, -1};
-    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
-                        0, sockets) == 0);
+    create_nonblocking_socket_pair(sockets);
     auto client_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[0]);
     auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
     sockets[0] = sockets[1] = -1;
@@ -1351,8 +1362,7 @@ namespace
     assert(provider_result);
     auto provider = provider_result.take();
     int sockets[2]{-1, -1};
-    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
-                        0, sockets) == 0);
+    create_nonblocking_socket_pair(sockets);
     auto client_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[0]);
     auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
     sockets[0] = sockets[1] = -1;
@@ -1513,8 +1523,7 @@ namespace
     assert(provider_result);
     auto provider = provider_result.take();
     int sockets[2]{-1, -1};
-    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
-                        0, sockets) == 0);
+    create_nonblocking_socket_pair(sockets);
     auto client_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[0]);
     auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
     sockets[0] = sockets[1] = -1;
