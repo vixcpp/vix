@@ -2,9 +2,15 @@
 
 ## Scope and revision
 
-Admission baseline: `3492e67fda661afb732e055887923fc29bf91e01`, branch `integration/http-tls-release`. This report records work on the existing Phase 6 tree. The resulting source revision and bundle digest are recorded by the final commit and handoff. Prior Phase 2B, 3B, 4, and 5 evidence remains applicable where noted; this phase does not rerun the HTTP fuzz campaign or TLS authentication matrix.
+Admission baseline: `3492e67fda661afb732e055887923fc29bf91e01`, branch `integration/http-tls-release`. This report records work on the existing Phase 6 tree, later consolidated into canonical branch `next` at `/home/softadastra/vixcpp/vix`. Prior Phase 2B, 3B, 4, and 5 evidence remains applicable where noted; this phase does not rerun the HTTP fuzz campaign or TLS authentication matrix.
 
 Linux x86_64 is the only platform runtime-qualified in this continuation. The canonical workflow already declares Linux x86_64/ARM64, macOS x86_64/ARM64, and Windows x86_64 foundation jobs. Those matrix entries are execution plans, not results obtained in this environment. Native Windows and macOS execution, Android device/emulator execution, and WASI host execution remain open.
+
+### Consolidation and portability amendment — 2026-12-03
+
+The experimental HTTP/TLS CMake options now permit Linux, macOS, and Windows configurations. `TlsConfig.cpp` uses `InetPtonA` with Winsock headers on Windows and `inet_pton` on POSIX for IP identity parsing. A private cross-platform temporary-file fixture replaces POSIX-only certificate file setup in the public HTTPS test. The interop harness now locates curl portably, avoids `select()` on Windows subprocess pipes, configures platform library search paths, and creates a temporary OpenSSL configuration file. The POSIX socketpair-based private TLS driver remains limited to Linux/macOS, and the POSIX HTTP public API and private TLS exchange fixtures remain excluded on Windows. These are build-enablement changes; there is still no native Windows, macOS, or Linux ARM64 runtime result.
+
+The workflow push trigger recognizes `integration/http-tls-release`, but no native TLS/HTTP matrix job was executed by hosted CI during consolidation. The existing native foundation matrix is not evidence for TLS or HTTP. Do not interpret CMake availability as platform qualification.
 
 ## Background-provider LeakSanitizer investigation
 
@@ -46,17 +52,17 @@ The Phase 5 curl probe received the complete HTTPS 204 response, after which the
 | Process | POSIX provider verified by canonical Linux suite | Native job declared, execution pending | Windows source exists; spawn/pipe/handle evidence pending | POSIX source exists; native process evidence pending | API-constrained POSIX source; device runtime evidence pending | Unsupported by current provider |
 | Network | Linux epoll provider, background/cooperative lifecycle and HTTP/TLS suites verified | Provider source exists; native execution evidence pending | Winsock/WSAPoll source and foundation job exist; runtime evidence pending | kqueue source and foundation jobs exist; runtime evidence pending | NDK provider source and tests exist; emulator/device evidence pending | Cooperative P2 provider only; host capability execution pending; background mode unsupported |
 | Concurrency | Native worker tests verified on Linux | Native implementation; runtime evidence pending | Native implementation; runtime evidence pending | Native implementation; runtime evidence pending | Native implementation; device evidence pending | Execution-resource provider unsupported |
-| TLS | OpenSSL 3.5.9 authentication, lifecycle, interop, LSan and HTTP composition verified | CMake remains Linux-only; platform runtime/provider qualification absent | OpenSSL integration blocked by current CMake Linux-only restriction; Winsock transport lease/lifecycle work and CI runtime evidence required | OpenSSL integration blocked by current CMake Linux-only restriction; kqueue transport lease/lifecycle work and CI runtime evidence required | TLS not enabled by current release gate; runtime/certificate-store work pending | Unsupported by current release scope |
-| HTTP/HTTPS | HTTP/1.1 and HTTPS subset verified; HTTP-only OpenSSL isolation and package tests pass | CMake/public target restriction remains; runtime evidence pending | Public experimental targets remain restricted; native HTTP and HTTPS runtime/interoperability/package evidence required | Public experimental targets remain restricted; native HTTP and HTTPS runtime/interoperability/package evidence required | Not qualified; capability-specific tests pending | Unsupported HTTP/HTTPS scope |
+| TLS | OpenSSL 3.5.9 authentication, lifecycle, interop, LSan and HTTP composition verified | CMake opt-in enabled; platform runtime/provider qualification absent | CMake opt-in and Windows IP SAN parsing enabled; Winsock TLS runtime/lifecycle evidence absent | CMake opt-in enabled; kqueue TLS runtime/lifecycle evidence absent | TLS not enabled by current release gate; runtime/certificate-store work pending | Unsupported by current release scope |
+| HTTP/HTTPS | HTTP/1.1 and HTTPS subset verified; HTTP-only OpenSSL isolation and package tests pass | CMake opt-in enabled; runtime evidence pending | CMake opt-in enabled; Windows HTTP/HTTPS interop and SDK runtime evidence absent; POSIX-specific test fixtures remain excluded | CMake opt-in enabled; native HTTP/HTTPS runtime and SDK evidence absent | Not qualified; capability-specific tests pending | Unsupported HTTP/HTTPS scope |
 | Toolchain / SDK | GNU 13.3, CMake/Ninja, installed/relocated consumers verified | Runner declared; toolchain and artifact execution pending | MSVC foundation runner declared; CLI/install/SDK package qualification pending | Apple Clang foundation runners declared; CLI/install/SDK package qualification pending | NDK package/consumer tests need device execution | WASI SDK/Wasmtime source configuration exists; host runtime and package evidence pending |
 
-Known source portability issue retained for follow-up: `domains/tls/src/TlsConfig.cpp` uses POSIX `<arpa/inet.h>` and `inet_pton` for IP identity parsing. Replace with a platform-neutral or conditional native implementation only alongside Windows native compile/runtime coverage; CMake currently prevents claiming Windows TLS support. Do not remove that platform restriction until its relevant native tests pass.
+The prior IP identity source blocker is corrected in source, but the Windows branch has not been compiled or run by MSVC. The new portable test fixture is Linux-verified only. Native execution remains necessary before claiming Windows/macOS capability.
 
 Linux musl and Windows ARM64 are additional qualification targets where runners/toolchains permit. Android (`arm64-v8a`, `x86_64`) and WASI must advertise capability-specific support; unsupported Process, Concurrency, background WASI Network, and HTTP/TLS capabilities are not implied by successful compilation.
 
 ## CI and dependency provisioning
 
-The existing experimental Linux job now downloads the pinned upstream OpenSSL 3.5.9 source archive, checks SHA-256 `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a`, builds a static installation, and passes that root to SDK consumers. The version remains constrained to `>=3.5.9,<3.6`; this update does not claim new OpenSSL source provenance or alter the supported policy. The checked-in workflow change has not run on GitHub in this task, so hosted CI execution remains required. Existing foundation jobs cover native Standard/Files/Process/Network matrices, but TLS-enabled macOS and Windows jobs cannot be enabled honestly until the CMake gate, platform identity parsing, tests, and native runtime evidence are addressed.
+The existing experimental Linux job downloads the pinned upstream OpenSSL 3.5.9 source archive, checks SHA-256 `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a`, builds a static installation, and passes that root to SDK consumers. The version remains constrained to `>=3.5.9,<3.6`. The local dependency copy was rebuilt with its canonical prefix at `.vix/dependencies/openssl-3.5.9`; its executable now reports that in-root OpenSSL directory. The supported version policy is unchanged. The portability workflow trigger has not run on GitHub, and no native TLS-enabled Windows/macOS/Linux ARM64 jobs have produced results.
 
 Release qualification still needs native Debug/Release, applicable sanitizers, domain runtime suites, HTTP/HTTPS interop, installed/relocated consumers, HTTP-only dependency isolation, CLI/install checks, and retained logs per mandatory OS and architecture. No publication workflow or stable target was enabled.
 
@@ -67,22 +73,25 @@ Toolchain: GNU C++ 13.3.0, Linux x86_64, OpenSSL 3.5.9 at `/home/softadastra/vix
 - Debug canonical CTest suite: **46/46 passed**, including installed TLS/HTTP SDK package consumers, TLS lifecycle, HTTP parser/exchange and HTTPS exchange tests.
 - Release canonical CTest suite: **46/46 passed**.
 - ASan/UBSan canonical CTest suite with `ASAN_OPTIONS=detect_leaks=1`: **46/46 passed**, including installed TLS/HTTP SDK package consumers, TLS private driver, memory qualification, HTTP parser/exchange and HTTPS exchange tests.
-- Release canonical CTest suite: **45/45 passed**.
 - Background standalone HTTP/HTTPS interop under ASan/LSan: **21/21 passed**.
 - Background memory probe under ASan/LSan: **1/1 and 2,000/2,000 exchanges passed**, with no leak report after TLS configuration and provider teardown.
 - ASan/LSan continuation retirement subset, ten repetitions of each: partial startup, concurrent startup, exit drain, provider retirement, worker retirement, and worker reacquire passed (60 executable runs total).
 - Focused TSan subset, five repetitions of each: six continuation startup/retirement cases, transport lease and cooperative progress passed (40 executable runs total; no TSan findings).
-- ASan/LSan lifecycle subset: transport lease, cooperative progress, TLS private driver and HTTPS private exchange passed (8/8 distinct CTest cases before the worker-originated branch was added; canonical ASan suite rerun after the branch passed all 45).
+- ASan/LSan lifecycle subset: transport lease, cooperative progress, TLS private driver and HTTPS private exchange passed (8/8 distinct CTest cases before the worker-originated branch was added; the earlier report's 45-case statement is stale).
 - Repeated 32-provider sequential and 128-provider concurrent create/shutdown cases passed inside each provider-retirement run.
 - The new CMake workflow YAML was reviewed but not executed by hosted GitHub Actions. Native Windows/macOS and non-x86_64 Linux remain unexecuted in this environment.
+
+The historical report contains 45/45 Release and ASan/UBSan counts, but the archived Release and ASan CTest logs contain 46 executed test names each. Their generated inventories and the current Linux CTest inventory contain the same 46 names, with no added or missing case. The 45 counts were stale report entries, not an inventory delta; the final 46/46 results supersede them.
+
+After consolidation and rebuilding the in-root OpenSSL copy, canonical Debug and Release were each rebuilt with strict Vix warnings enabled and passed 46/46. A TLS-disabled HTTP-only configure/build and installed consumer passed; its CMake cache contains no OpenSSL discovery entries. These are Linux x86_64 results only.
 
 No compiler warnings appeared in the completed Debug, Release, or ASan/UBSan builds. Exact CTest counts refer to registered CTest executables/cases, not to every individual assertion in their source.
 
 ## Remaining release gates
 
-1. Run the native Windows x86_64/MSVC and macOS ARM64/x86_64 foundation matrices; run Windows ARM64 and Linux musl where practical. Add native TLS/HTTP jobs only after platform integration and CMake restrictions are justified by tests.
+1. Run native Windows x86_64/MSVC, macOS ARM64/x86_64, and Linux ARM64 foundation and TLS/HTTP jobs. Windows ARM64 and Linux musl remain additional targets where runners permit.
 2. Resolve the curl HTTPS 204 application-completion contract through explicit API review; retain strict TLS closure identities until that decision.
 3. Run the changed workflow on hosted CI and retain its OpenSSL provenance/build logs and SDK relocation results.
 4. Obtain formal human security review and platform approval. Stable SDK promotion remains a separate later release gate.
 
-No cross-platform qualification is claimed from the Linux results. The original `/home/softadastra/vixcpp/vix` repository is outside this worktree and must remain unchanged; verify its HEAD and status in the final handoff. No pushes, tag changes, stable promotion, or publication are part of this phase.
+No cross-platform qualification is claimed from the Linux results. Canonical development now continues from `/home/softadastra/vixcpp/vix` on branch `next`; see `vix3-workspace-consolidation.md` for preserved copies, in-root backups, and the remaining cleanup approval gate. No pushes, tag changes, stable promotion, or publication were part of consolidation.
