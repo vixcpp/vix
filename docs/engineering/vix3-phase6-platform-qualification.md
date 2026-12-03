@@ -21,7 +21,8 @@ Network continuation workers now have provider leases. Background provider creat
 | Evidence | Result |
 | --- | --- |
 | Original background standalone HTTPS LSan diagnostic | Reproduced before the retirement correction: 10,832 bytes / 50 allocations. |
-| 2,000 sequential background TLS exchanges with memory snapshots | Live allocator use rose and plateaued; after TLS configuration/provider teardown, the ASan probe showed the same 1,808-byte / two-allocation OpenSSL process-level residual for one and 2,000 exchanges. The original 10,832-byte report did not scale with exchange count. This is not evidence of a per-request leak. |
+| 2,000 sequential background TLS exchanges with memory snapshots | In the Release `mallinfo2` probe, live bytes were 687,376 at startup, 776,000 after 1 exchange, 833,456 after 10, 887,856 after 100, 936,192 after 1,000, and 952,448 after 2,000; after destroying TLS config/provider the reading was 935,216/914,144 bytes. The increase plateaus and largely remains as allocator/OpenSSL process state, rather than scaling by a fixed amount per exchange. `mallinfo2` is allocator accounting, not an object-level leak detector. |
+| LeakSanitizer batch at 1 and 2,000 background exchanges | Both final-source runs pass with no leak report. During staged diagnosis, an intermediate worker-originated final-release path left the same 1,808 bytes / two OpenSSL allocations at either count; adding retire-when-idle and callback reacquire coverage removed that residual. ASan's `mallinfo2` values are zero due allocator interception, so LSan result is the relevant sanitizer evidence. |
 | ASan/LSan interop process matrix, background provider | **21/21 pass**, no leak report, `ASAN_OPTIONS=detect_leaks=1`; includes DNS/IP identity failure cases and TLS 1.2/1.3 exchanges. |
 | Continuation startup failure, concurrent startup, process-exit drain, provider retirement | All pass with leak detection. |
 | Provider restart/retirement stress | 32 sequential create/shutdown cycles and 8 concurrent callers × 16 cycles pass. |
@@ -68,6 +69,7 @@ Toolchain: GNU C++ 13.3.0, Linux x86_64, OpenSSL 3.5.9 at `/home/softadastra/vix
 - ASan/UBSan canonical CTest suite with `ASAN_OPTIONS=detect_leaks=1`: **46/46 passed**, including installed TLS/HTTP SDK package consumers, TLS private driver, memory qualification, HTTP parser/exchange and HTTPS exchange tests.
 - Release canonical CTest suite: **45/45 passed**.
 - Background standalone HTTP/HTTPS interop under ASan/LSan: **21/21 passed**.
+- Background memory probe under ASan/LSan: **1/1 and 2,000/2,000 exchanges passed**, with no leak report after TLS configuration and provider teardown.
 - ASan/LSan continuation retirement subset, ten repetitions of each: partial startup, concurrent startup, exit drain, provider retirement, worker retirement, and worker reacquire passed (60 executable runs total).
 - Focused TSan subset, five repetitions of each: six continuation startup/retirement cases, transport lease and cooperative progress passed (40 executable runs total; no TSan findings).
 - ASan/LSan lifecycle subset: transport lease, cooperative progress, TLS private driver and HTTPS private exchange passed (8/8 distinct CTest cases before the worker-originated branch was added; canonical ASan suite rerun after the branch passed all 45).
