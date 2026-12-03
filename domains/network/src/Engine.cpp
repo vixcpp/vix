@@ -286,6 +286,11 @@ namespace vix::network::detail
       std::function<void()> action;
     };
     std::unique_ptr<Reactor> reactor;
+    // Background continuation workers may publish a final operation command
+    // while shutdown retires the native reactor. Serialize wake() with reactor
+    // destruction so a late notifier observes a null reactor instead of
+    // dereferencing freed storage.
+    std::mutex reactor_m;
 #if !defined(__wasi__)
     std::thread thread;
 #endif
@@ -422,6 +427,7 @@ namespace vix::network::detail
   // consumer thread and drains this queue on the caller's next poll().
   bool ProviderCore::wake() noexcept
   {
+    std::lock_guard lock(impl_->reactor_m);
     if (!impl_->reactor)
       return false;
     // Commands may contain stack-bound completion rendezvous. Publishing one
@@ -435,12 +441,14 @@ namespace vix::network::detail
   {
     if (!f)
       return false;
-    {
-      std::lock_guard l(impl_->queue_m);
-      if (!impl_->accepting.load())
-        return false;
-      impl_->commands.push_back({kind, impl_->next_sequence++, std::move(f)});
-    }
+    std::lock_guard l(impl_->queue_m);
+    if (!impl_->accepting.load())
+      return false;
+    impl_->commands.push_back({kind, impl_->next_sequence++, std::move(f)});
+    // Keep publication and notification atomic with respect to shutdown's
+    // accepting=false transition. Otherwise shutdown can drain this command,
+    // destroy the reactor, and let this delayed wake report failure to a
+    // caller whose command has already run.
     return wake();
   }
   bool ProviderCore::post(std::function<void()> f) { return enqueue(CommandKind::generic, std::move(f)); }
@@ -955,7 +963,10 @@ namespace vix::network::detail
         impl_->running = false;
         break;
       }
-      impl_->reactor.reset();
+      {
+        std::lock_guard lock(impl_->reactor_m);
+        impl_->reactor.reset();
+      }
       return vix::Result<void>::success();
     }
 #if defined(__wasi__)
@@ -971,7 +982,10 @@ namespace vix::network::detail
       return vix::Error{resource_exhausted, "cannot wake reactor shutdown"};
     if (impl_->thread.joinable())
       impl_->thread.join();
-    impl_->reactor.reset();
+    {
+      std::lock_guard lock(impl_->reactor_m);
+      impl_->reactor.reset();
+    }
     if (impl_->continuation_lease.exchange(false))
       Continuations::release();
     return vix::Result<void>::success();
@@ -982,7 +996,10 @@ namespace vix::network::detail
 #if defined(__wasi__)
     impl_->accepting = false;
     impl_->running = false;
-    impl_->reactor.reset();
+    {
+      std::lock_guard lock(impl_->reactor_m);
+      impl_->reactor.reset();
+    }
 #else
     impl_->accepting = false;
     impl_->running = false;

@@ -248,6 +248,12 @@ namespace vix::tls::detail
              !state->provider->on_owner_thread();
     }
 
+    bool unauthenticated_transport_close(const vix::Error &error) noexcept
+    {
+      return error.identity() == vix::network::peer_closed ||
+             error.identity() == vix::network::connection_reset;
+    }
+
     struct ParentFrame
     {
       struct promise_type
@@ -598,6 +604,9 @@ namespace vix::tls::detail
             (void)finish_handshake(state, true);
             if (received.status() == vix::CompletionStatus::Cancelled)
               parent->complete(vix::Completion<void>::cancelled());
+            else if (unauthenticated_transport_close(received.error()))
+              parent->complete(failure_completion(
+                  peer_truncated, "transport closed during TLS handshake"));
             else
               parent->complete(vix::Completion<void>{received.error()});
             co_return;
@@ -810,6 +819,11 @@ namespace vix::tls::detail
           {
             if (received.status() == vix::CompletionStatus::Cancelled)
               finish(vix::Completion<std::size_t>::cancelled());
+            else if (unauthenticated_transport_close(received.error()))
+              finish(failure_completion<std::size_t>(
+                         peer_truncated,
+                         "transport closed before peer TLS close_notify"),
+                     true);
             else
               finish(vix::Completion<std::size_t>{received.error()},
                      received.error().identity() != vix::network::timed_out);
@@ -1054,7 +1068,7 @@ namespace vix::tls::detail
           // already authenticated the bidirectional TLS shutdown; a native
           // write-half shutdown that races that TCP close is only transport
           // cleanup and must not turn the completed TLS shutdown into failure.
-          if (transport_result.error().identity() != vix::network::peer_closed)
+          if (!unauthenticated_transport_close(transport_result.error()))
           {
             parent->complete(vix::Completion<void>{transport_result.error()});
             return;
@@ -1198,9 +1212,14 @@ namespace vix::tls::detail
           auto received = co_await state->lease->receive(state->inbound, child);
           if (received.status() != vix::CompletionStatus::Success)
           {
-            finish(received.status() == vix::CompletionStatus::Cancelled
-                       ? vix::Completion<void>::cancelled()
-                       : vix::Completion<void>{received.error()});
+            if (received.status() == vix::CompletionStatus::Cancelled)
+              finish(vix::Completion<void>::cancelled());
+            else if (unauthenticated_transport_close(received.error()))
+              finish(failure_completion<void>(
+                  peer_truncated,
+                  "transport closed before peer TLS close_notify"));
+            else
+              finish(vix::Completion<void>{received.error()});
             co_return;
           }
           const auto count = received.take();

@@ -559,7 +559,12 @@ namespace vix::network::detail
       auto cleanup = std::move(terminal_cleanup_);
       cleanup();
     }
-    cancellation_.reset();
+    std::optional<vix::CancellationRegistration> cancellation;
+    {
+      std::lock_guard l(mutex_);
+      cancellation.swap(cancellation_);
+    }
+    cancellation.reset();
     record_event(TerminalEvent::cancellation_released);
     borrow_allowed_ = false;
     record_event(TerminalEvent::borrow_revoked);
@@ -660,14 +665,24 @@ namespace vix::network::detail
   {
     auto weak = this->weak_from_this();
     auto provider = provider_;
-    cancellation_.emplace(token.on_cancel([weak, provider = std::move(provider)]
-                                          {
+    auto registration = token.on_cancel([weak, provider = std::move(provider)]
+                                        {
       if (auto record=weak.lock())
       {
         // Callback only posts; reactor owns terminalization and never resumes here.
         if (provider) (void)provider->post([weak]
         { if (auto pending=weak.lock()) { pending->cancellation_fact_=true; pending->evaluate_pending_on_reactor(); } });
-      } }));
+      } });
+    {
+      std::lock_guard l(mutex_);
+      // An already-cancelled token may post its callback immediately. The
+      // reactor can win terminal completion before on_cancel() returns, so
+      // publish the registration only while the operation is still live.
+      const auto phase = phase_.load(std::memory_order_acquire);
+      if (phase == Phase::created || phase == Phase::suspending ||
+          phase == Phase::suspended)
+        cancellation_.emplace(std::move(registration));
+    }
   }
   template <class T>
   void OperationRecord<T>::observe_deadline(vix::Deadline deadline)
