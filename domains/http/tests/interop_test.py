@@ -196,15 +196,25 @@ def vix_server(protocol, method, status, response_size, request_size, cert, key,
             with socket.create_connection(("127.0.0.1", port), timeout=15) as raw:
                 with context.wrap_socket(raw, server_hostname=identity) as client:
                     client.settimeout(15)
-                    client.sendall((f"{method} /interop HTTP/1.1\r\nHost: {identity}\r\n"
-                                    "Connection: close\r\n\r\n").encode())
+                    request = (f"{method} /interop HTTP/1.1\r\nHost: {identity}\r\n"
+                               f"Content-Length: {request_size}\r\n"
+                               "Connection: close\r\n\r\n").encode()
+                    client.sendall(request + b"v" * request_size)
                     received = bytearray()
                     while b"\r\n\r\n" not in received:
                         part = client.recv(8192)
                         require(part, "Python TLS client received truncated headers")
                         received.extend(part)
-                    require(bytes(received).startswith(f"HTTP/1.1 {status} ".encode()),
+                    headers, body = bytes(received).split(b"\r\n\r\n", 1)
+                    require(headers.startswith(f"HTTP/1.1 {status} ".encode()),
                             "Python TLS client status mismatch")
+                    expected_body_size = 0 if method == "HEAD" else response_size
+                    while len(body) < expected_body_size:
+                        part = client.recv(min(8192, expected_body_size - len(body)))
+                        require(part, "Python TLS client received truncated body")
+                        body += part
+                    require(len(body) == expected_body_size,
+                            f"Python TLS client response size {len(body)} != {expected_body_size}")
                     client.unwrap()  # explicit peer close_notify for the server contract
         else:
             url = f"{protocol}://{identity}:{port}/interop"
@@ -337,8 +347,8 @@ if __name__ == "__main__":
             ("http", "HEAD", 200, 65536, 0, "13", "localhost"),
             ("http", "GET", 204, 0, 0, "13", "localhost"),
             ("https", "GET", 200, 65536, 0, "12", "localhost"),
-            ("https", "POST", 200, 2, 65536, "13", "127.0.0.1"),
-            ("https", "HEAD", 200, 65536, 0, "13", "localhost"),
+            ("https", "POST", 200, 2, 65536, "13", "127.0.0.1", True),
+            ("https", "HEAD", 200, 65536, 0, "13", "localhost", True),
             ("https", "GET", 204, 0, 0, "12", "localhost", True),
         ]:
             vix_server(*case[:5], cert, KEY, *case[5:])
