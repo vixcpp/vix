@@ -351,8 +351,13 @@ if __name__ == "__main__":
             ("https", "HEAD", 200, 65536, 0, "13", "localhost", True),
             ("https", "GET", 204, 0, 0, "12", "localhost", True),
         ]:
-            vix_server(*case[:5], cert, KEY, *case[5:])
+            # Windows curl can report a complete HTTP response while aborting
+            # the TCP transport instead of reciprocating TLS close_notify.
+            # The Vix server correctly treats that as failed TLS shutdown.
+            python_client = (len(case) > 7 and case[7]) or (
+                os.name == "nt" and case[0] == "https")
+            vix_server(*case[:5], cert, KEY, case[5], case[6], python_client)
             passed += 1
-            peer_name = "python-client" if len(case) > 7 and case[7] else "curl-client"
+            peer_name = "python-client" if python_client else "curl-client"
             print(f"PASS {peer_name}/{case[0]}/{case[1]}/{case[5]}", flush=True)
         print(f"PASS {passed}/{passed} external interoperability cases", flush=True)
