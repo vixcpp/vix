@@ -28,16 +28,17 @@ namespace
   };
 
   DetachedTask probe_reentrant_run(vix::network::Provider &provider,
+                                   vix::network::TcpListener &listener,
                                    vix::network::Endpoint endpoint,
                                    std::promise<bool> &observed)
   {
-    auto connected = co_await provider.connect(endpoint);
-    if (connected.status() != vix::CompletionStatus::Success)
+    auto accepted = co_await listener.accept();
+    if (accepted.status() != vix::CompletionStatus::Success)
     {
       observed.set_value(false);
       co_return;
     }
-    auto connection = connected.take();
+    auto connection = accepted.take();
     (void)connection.close();
     auto nested = vix::network::run(provider, provider.connect(endpoint));
     observed.set_value(!nested &&
@@ -87,12 +88,16 @@ namespace
 
     std::promise<bool> reentrant_observed;
     auto reentrant_future = reentrant_observed.get_future();
-    (void)probe_reentrant_run(provider, endpoint.value(), reentrant_observed);
-    auto second_accept = vix::network::run(provider, listener.accept());
-    assert(second_accept);
-    auto second_accept_completion = second_accept.take();
-    assert(second_accept_completion.status() == vix::CompletionStatus::Success);
-    auto second_peer = second_accept_completion.take();
+    // No connection is pending when the coroutine starts. Its accept must
+    // commit suspension before this call returns, so the later completion
+    // resumes on a provider continuation or cooperative progress turn.
+    (void)probe_reentrant_run(provider, listener, endpoint.value(),
+                              reentrant_observed);
+    auto second_connect = vix::network::run(provider, provider.connect(endpoint.value()));
+    assert(second_connect);
+    auto second_connect_completion = second_connect.take();
+    assert(second_connect_completion.status() == vix::CompletionStatus::Success);
+    auto second_connection = second_connect_completion.take();
     if (cooperative)
     {
       for (unsigned turn = 0;
@@ -104,7 +109,7 @@ namespace
     assert(reentrant_future.wait_for(std::chrono::seconds(2)) ==
            std::future_status::ready);
     assert(reentrant_future.get());
-    assert(second_peer.close());
+    assert(second_connection.close());
 
     assert(connection.close());
     assert(peer.close());
