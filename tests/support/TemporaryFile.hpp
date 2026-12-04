@@ -31,7 +31,9 @@ public:
         ::GetTempFileNameA(directory, "vix", 0, file) == 0)
       return;
     path_ = file;
-    file_ = std::fopen(path_.c_str(), "wb");
+    FILE *opened = nullptr;
+    if (::fopen_s(&opened, path_.c_str(), "wb") == 0)
+      file_ = opened;
 #else
     auto pattern = (std::filesystem::temp_directory_path() /
                     (std::string{prefix} + "-XXXXXX")).string();
