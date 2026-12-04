@@ -15,6 +15,17 @@
 
 namespace
 {
+  bool has_environment_variable(const char *name) noexcept
+  {
+#if defined(_WIN32)
+    std::size_t required_size = 0;
+    return ::getenv_s(&required_size, nullptr, 0, name) == 0 &&
+           required_size != 0;
+#else
+    return std::getenv(name) != nullptr;
+#endif
+  }
+
   std::size_t live_allocator_bytes() noexcept
   {
 #if defined(__GLIBC__)
@@ -51,9 +62,9 @@ int main(int argc, char **argv)
   const auto body_size = static_cast<std::size_t>(std::strtoul(argv[5], nullptr, 10));
   if (port == 0 || body_size > 65536)
     return 3;
-  if (https && std::getenv("VIX_INTEROP_TLS_EARLY_INIT"))
+  if (https && has_environment_variable("VIX_INTEROP_TLS_EARLY_INIT"))
     if (OPENSSL_init_ssl(0, nullptr) != 1) return 27;
-  const bool cooperative = std::getenv("VIX_INTEROP_COOPERATIVE") != nullptr;
+  const bool cooperative = has_environment_variable("VIX_INTEROP_COOPERATIVE");
   auto created = cooperative ? vix::network::Provider::create_cooperative() :
                                vix::network::Provider::create();
   if (!created) return 4;
