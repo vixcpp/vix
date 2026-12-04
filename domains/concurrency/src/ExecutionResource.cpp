@@ -456,8 +456,16 @@ namespace vix::concurrency::detail
     }
     if (!owner)
       std::terminate();
-    const auto previous = owner->outstanding_notifications.fetch_sub(
-        1, std::memory_order_acq_rel);
+    // Worker retirement waits on outstanding_notifications while holding
+    // ResourceState::mutex. Publish the transition to zero under that same
+    // mutex so the condition-variable predicate cannot change between its
+    // check and the worker entering wait().
+    std::size_t previous = 0;
+    {
+      std::lock_guard lock(owner->mutex);
+      previous = owner->outstanding_notifications.fetch_sub(
+          1, std::memory_order_acq_rel);
+    }
     if (previous == 0)
       std::terminate();
     owner->work_available.notify_all();

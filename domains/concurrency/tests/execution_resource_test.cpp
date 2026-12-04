@@ -566,6 +566,7 @@ namespace
 
   void notification_completion_race_and_shutdown_subscription()
   {
+    set_phase("create resource");
     auto created = ExecutionResource::create({2, 0});
     require(static_cast<bool>(created));
     auto resource = created.take();
@@ -583,6 +584,7 @@ namespace
     });
     require(static_cast<bool>(work));
     {
+      set_phase("wait for race work start");
       std::unique_lock lock(mutex);
       changed.wait(lock, [&] { return started; });
     }
@@ -593,6 +595,7 @@ namespace
     std::atomic<bool> ready_observed{false};
     std::thread registrar([&]
     {
+      active_worker_phase.store("race registrar at barrier", std::memory_order_relaxed);
       gate.arrive_and_wait();
       auto outcome = work.value().on_ready([&calls]() noexcept
       {
@@ -611,6 +614,7 @@ namespace
     });
     std::thread completer([&]
     {
+      active_worker_phase.store("race completer at barrier", std::memory_order_relaxed);
       gate.arrive_and_wait();
       {
         std::lock_guard lock(mutex);
@@ -618,10 +622,14 @@ namespace
       }
       changed.notify_all();
     });
+    set_phase("race barrier");
     gate.arrive_and_wait();
+    set_phase("join race registrar");
     registrar.join();
+    set_phase("join race completer");
     completer.join();
     {
+      set_phase("wait for raced notification");
       std::lock_guard lock(registration_mutex);
       if (registration)
         require(static_cast<bool>(registration->wait()));
@@ -639,32 +647,42 @@ namespace
     bool release_cancellation_callback = false;
     std::atomic<bool> running_started{false};
     std::atomic<unsigned int> shutdown_calls{0};
+    std::optional<vix::CancellationRegistration> retained_cancellation_registration;
     auto running = resource.submit([&](WorkContext &context)
     {
       auto cancellation_registration = context.cancellation_token().on_cancel([&]
       {
+        active_worker_phase.store("shutdown cancellation callback running", std::memory_order_relaxed);
         std::unique_lock lock(shutdown_mutex);
         cancellation_callback_entered = true;
         shutdown_changed.notify_all();
         shutdown_changed.wait(lock, [&] { return release_cancellation_callback; });
+        active_worker_phase.store("shutdown cancellation callback released", std::memory_order_relaxed);
       });
-      (void)cancellation_registration;
+      retained_cancellation_registration.emplace(std::move(cancellation_registration));
       running_started.store(true, std::memory_order_release);
-      while (!context.stop_requested())
-        std::this_thread::yield();
+      // The main thread owns the callback registration through shutdown so
+      // work completion cannot retire it while cancellation is being
+      // published or while its callback is still running.
+      std::unique_lock lock(shutdown_mutex);
+      shutdown_changed.wait(lock, [&] { return release_cancellation_callback; });
     });
     require(static_cast<bool>(running));
+    set_phase("wait for running shutdown work start");
     while (!running_started.load(std::memory_order_acquire))
       std::this_thread::yield();
     std::thread shutdown_thread([&]
     {
+      active_worker_phase.store("shutdown thread entered", std::memory_order_relaxed);
       require(static_cast<bool>(resource.shutdown()));
     });
     {
+      set_phase("wait for shutdown cancellation callback");
       std::unique_lock lock(shutdown_mutex);
       shutdown_changed.wait(lock, [&] { return cancellation_callback_entered; });
     }
     require(resource.is_shutdown());
+    set_phase("subscribe after closure");
     auto after_closure = running.value().on_ready([&shutdown_calls]() noexcept
     {
       shutdown_calls.fetch_add(1, std::memory_order_relaxed);
@@ -678,9 +696,13 @@ namespace
       release_cancellation_callback = true;
     }
     shutdown_changed.notify_all();
+    set_phase("join shutdown thread after release");
     shutdown_thread.join();
+    set_phase("wait for after-closure notification");
     require(static_cast<bool>(shutdown_registration.wait()));
     require(shutdown_calls.load(std::memory_order_relaxed) == 1);
+    retained_cancellation_registration.reset();
+    set_phase("scenario complete");
   }
 
   void notification_cancellation_failures_and_exceptions()
@@ -852,6 +874,7 @@ namespace
 
   void notification_reset_self_deactivation_and_shutdown_wait()
   {
+    set_phase("create resource");
     auto created = ExecutionResource::create({2, 1});
     require(static_cast<bool>(created));
     auto resource = created.take();
@@ -868,10 +891,12 @@ namespace
     require(static_cast<bool>(work));
     auto subscription = work.value().on_ready([&]
     {
+      active_worker_phase.store("reset callback running", std::memory_order_relaxed);
       std::unique_lock lock(mutex);
       callback_entered = true;
       changed.notify_all();
       changed.wait(lock, [&] { return release_callback; });
+      active_worker_phase.store("reset callback released", std::memory_order_relaxed);
     });
     require(static_cast<bool>(subscription));
     auto registration_result = subscription.value().take_registration();
@@ -883,6 +908,7 @@ namespace
     }
     changed.notify_all();
     {
+      set_phase("wait for reset callback entry");
       std::unique_lock lock(mutex);
       changed.wait(lock, [&] { return callback_entered; });
     }
@@ -900,6 +926,7 @@ namespace
       release_callback = true;
     }
     changed.notify_all();
+    set_phase("join notification resetter");
     resetter.join();
     require(reset_result && static_cast<bool>(*reset_result));
     require(!registration.valid());
@@ -915,17 +942,21 @@ namespace
     bool destruction_callback_entered = false;
     auto destruction_subscription = destruction_work.value().on_ready([&]
     {
+      active_worker_phase.store("destruction callback running", std::memory_order_relaxed);
       std::unique_lock lock(destruction_mutex);
       destruction_callback_entered = true;
       destruction_changed.notify_all();
       destruction_changed.wait(lock, [&] { return release_destruction_callback; });
+      active_worker_phase.store("destruction callback released", std::memory_order_relaxed);
     });
     require(static_cast<bool>(destruction_subscription));
     auto destruction_registration_result = destruction_subscription.value().take_registration();
     require(static_cast<bool>(destruction_registration_result));
     auto destruction_registration = destruction_registration_result.take();
+    set_phase("wait for destruction work start");
     destruction_gate.release();
     {
+      set_phase("wait for destruction callback entry");
       std::unique_lock lock(destruction_mutex);
       destruction_changed.wait(lock, [&] { return destruction_callback_entered; });
     }
@@ -943,6 +974,7 @@ namespace
       release_destruction_callback = true;
     }
     destruction_changed.notify_all();
+    set_phase("join notification registration destroyer");
     destroyer.join();
     require(registration_destroyed.load(std::memory_order_acquire));
 
@@ -955,17 +987,20 @@ namespace
     std::atomic<bool> self_reset_rejected{false};
     auto self_subscription = self_work.value().on_ready([&]
     {
+      active_worker_phase.store("self-deactivation callback running", std::memory_order_relaxed);
       auto self_reset = self_registration->reset();
       self_reset_rejected.store(
           !self_reset && self_reset.error().identity() == vix::concurrency::errors::would_deadlock,
           std::memory_order_release);
       self_registration->deactivate();
+      active_worker_phase.store("self-deactivation complete", std::memory_order_relaxed);
       self_deactivated.store(true, std::memory_order_release);
     });
     require(static_cast<bool>(self_subscription));
     auto self_registration_result = self_subscription.value().take_registration();
     require(static_cast<bool>(self_registration_result));
     self_registration.emplace(self_registration_result.take());
+    set_phase("wait for self-deactivation callback");
     self_gate.release();
     require(static_cast<bool>(self_registration->wait()));
     require(self_deactivated.load(std::memory_order_acquire));
@@ -983,15 +1018,18 @@ namespace
     shutdown_gate.wait_until_started();
     auto shutdown_subscription = shutdown_work.value().on_ready([&]
     {
+      active_worker_phase.store("shutdown callback running", std::memory_order_relaxed);
       std::unique_lock lock(shutdown_mutex);
       callback_observed_shutdown = true;
       shutdown_changed.notify_all();
       shutdown_changed.wait(lock, [&] { return release_shutdown_callback; });
+      active_worker_phase.store("shutdown callback released", std::memory_order_relaxed);
     });
     require(static_cast<bool>(shutdown_subscription));
     auto shutdown_registration_result = shutdown_subscription.value().take_registration();
     require(static_cast<bool>(shutdown_registration_result));
     auto shutdown_registration = shutdown_registration_result.take();
+    set_phase("release shutdown work");
     shutdown_gate.release();
     std::atomic<bool> shutdown_returned{false};
     std::thread shutdown_thread([&]
@@ -1000,6 +1038,7 @@ namespace
       shutdown_returned.store(true, std::memory_order_release);
     });
     {
+      set_phase("wait for shutdown callback entry");
       std::unique_lock lock(shutdown_mutex);
       shutdown_changed.wait(lock, [&] { return callback_observed_shutdown; });
     }
@@ -1009,9 +1048,12 @@ namespace
       release_shutdown_callback = true;
     }
     shutdown_changed.notify_all();
+    set_phase("join shutdown thread");
     shutdown_thread.join();
     require(shutdown_returned.load(std::memory_order_acquire));
+    set_phase("wait for shutdown registration");
     require(static_cast<bool>(shutdown_registration.wait()));
+    set_phase("scenario complete");
   }
 
   void notification_capacity_and_queued_deactivation()
