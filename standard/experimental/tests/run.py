@@ -1,3 +1,4 @@
+import os
 import pathlib
 import signal
 import subprocess
@@ -7,9 +8,11 @@ binary = pathlib.Path(sys.argv[1])
 portable = "--portable" in sys.argv[2:]
 multi = next((pathlib.Path(arg) for arg in sys.argv[2:] if arg != "--portable"), None)
 base = subprocess.run([binary, "basic"], capture_output=True, check=True)
-assert base.stdout == b"Hello, world!\n%d literal\nAge: 25\ntrue false 3.14\n[1, 2, 3]\n\n"
+newline = os.linesep.encode()
+expected = b"Hello, world!\n%d literal\nAge: 25\ntrue false 3.14\n[1, 2, 3]\n\n".replace(b"\n", newline)
+assert base.stdout == expected, (base.stdout, expected)
 large = subprocess.run([binary, "large"], capture_output=True, check=True)
-assert large.stdout == b"L" * (2 * 1024 * 1024 + 17) + b"\n"
+assert large.stdout == b"L" * (2 * 1024 * 1024 + 17) + newline
 for _ in range(10):
     concurrent = subprocess.run([binary, "concurrent"], capture_output=True, check=True)
     lines = concurrent.stdout.splitlines()
