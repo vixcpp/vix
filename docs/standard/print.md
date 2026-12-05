@@ -1,6 +1,6 @@
 # Print
 
-`#include <vix/Print.hpp>` provides one C++20 function, `vix::print`, on qualified native Linux x86_64/ARM64 with glibc, Windows x86_64 with MSVC, and macOS x86_64/ARM64. It is also included by `<vix/standard.hpp>` on those targets. Print is currently unavailable on Android and WASI; direct inclusion produces a compile-time diagnostic. Linux musl and other targets have not been qualified for Print.
+`#include <vix/Print.hpp>` provides one C++20 function, `vix::print`, on qualified native Linux x86_64/ARM64 with glibc or musl, Windows x86_64 with MSVC, and macOS x86_64/ARM64. It is also included by `<vix/standard.hpp>` on those targets. Print is currently unavailable on Android and WASI; direct inclusion produces a compile-time diagnostic. Other targets have not been qualified for Print.
 
 ```cpp
 #include <vix/Print.hpp>
