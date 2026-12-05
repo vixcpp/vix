@@ -4,7 +4,7 @@
 
 Admission baseline: `3492e67fda661afb732e055887923fc29bf91e01`, branch `integration/http-tls-release`. This report records work on the existing Phase 6 tree, later consolidated into canonical branch `next` at `/home/softadastra/vixcpp/vix`. Prior Phase 2B, 3B, 4, and 5 evidence remains applicable where noted; this phase does not rerun the HTTP fuzz campaign or TLS authentication matrix.
 
-Current status is determined by the hosted run evidence near the end of this report. Linux x86_64/ARM64 and macOS ARM64/x86_64 have passed native Foundation and experimental Network/TLS/HTTP jobs. Windows x86_64/MSVC Foundation and Debug Network/TLS/HTTP tests have passed, while external interoperability, Release, and HTTP-only isolation remain open after a private test-fixture compile failure. Android device/emulator runtime evidence remains open; Android cross-build results and the WASI capability job are reported separately. Historical pre-CI statements below are retained as findings from their dates, not current status.
+Current native engineering status is determined by hosted run 61 near the end of this report: all 18 jobs passed on the corrected source revision. Linux x86_64/ARM64, Windows x86_64/MSVC, and macOS ARM64/x86_64 passed their applicable Foundation and experimental Network/TLS/HTTP jobs, including Debug/Release, interoperability, installed SDK consumers, and HTTP-only isolation. This is platform-specific engineering evidence, not formal security approval or stable SDK promotion. Android device/emulator runtime evidence remains open; Android cross-build and WASI capability results are reported separately. Historical pre-CI statements below are retained as dated findings, not current status.
 
 ### Consolidation and portability amendment — 2026-12-03
 
@@ -89,12 +89,12 @@ No compiler warnings appeared in the completed Debug, Release, or ASan/UBSan bui
 
 ## Remaining release gates
 
-1. Run native Windows x86_64/MSVC, macOS ARM64/x86_64, and Linux ARM64 foundation and TLS/HTTP jobs. Windows ARM64 and Linux musl remain additional targets where runners permit.
+1. Native Linux x86_64/ARM64, Windows x86_64/MSVC, and macOS ARM64/x86_64 engineering jobs passed in run 61. Windows ARM64 remains unverified; Linux musl is covered by its capability-specific hosted jobs. Android device/emulator runtime remains unverified, while Android cross-build and WASI capability jobs passed in their limited scopes.
 2. Resolve the curl HTTPS 204 application-completion contract through explicit API review; retain strict TLS closure identities until that decision.
-3. Run the changed workflow on hosted CI and retain its OpenSSL provenance/build logs and SDK relocation results.
+3. Maintain the hosted native matrix and pinned OpenSSL provenance/build logs as dependencies and toolchains evolve. Run 61 provides SDK relocation results for the mandatory native targets.
 4. Obtain formal human security review and platform approval. Stable SDK promotion remains a separate later release gate.
 
-No cross-platform qualification is claimed from the Linux results. Canonical development now continues from `/home/softadastra/vixcpp/vix` on branch `next`; see `vix3-workspace-consolidation.md` for preserved copies and in-root backups.
+The Linux-only results in this historical section did not establish cross-platform qualification; the later hosted results below supersede that evidence gap. Canonical development continues from `/home/softadastra/vixcpp/vix` on branch `next`; see `vix3-workspace-consolidation.md` for preserved copies and in-root backups.
 
 ## Current continuation — physical cleanup and native CI preparation
 
@@ -225,3 +225,19 @@ The `Result` test's `ThrowingMoveValue` fixture had a move constructor that unco
 [Hosted run 60](https://github.com/vixcpp/vix/actions/runs/47487484727) on `07a2bd76a911ff225bfb4762f2a3369040011509` confirmed the isolated Release consumer now compiles and runs with assertions on macOS ARM64 Debug, but its Release invocation failed the server shutdown success assertion. The other 40/41 macOS ARM64 Release tests passed; its Debug suite passed 41/41. The consumer's two coroutines each closed their TLS channel immediately after their own successful shutdown, before the peer had necessarily completed its shutdown. The fixture now retains both channels in their coroutine frames until both completion observations are collected; `wait_and_destroy()` then retires the frames. This avoids an avoidable native-close race without weakening either authenticated shutdown assertion. Failure diagnostics now print the TLS error identity. The corrected focused relocated TLS consumer passed 10/10 consecutive local Release executions. The correction is test-only and needs native rerun; no production TLS shutdown behavior changed.
 
 Run 60's Windows MSVC experimental job passed end to end: **39/39 Debug**, **21/21 external interoperability**, **39/39 Release**, and **3/3 HTTP-only isolation** tests, including installed and relocated SDK consumers. The MSVC C4702 and isolated Release assertion-configuration defects are resolved on that revision. The complete run retained one macOS ARM64 failure above; therefore it is not presented as a fully passing native matrix. The other hosted jobs passed in their declared scopes. The macOS fixture correction requires a new native run.
+
+### Final native engineering result — hosted run 61
+
+[Hosted run 61](https://github.com/vixcpp/vix/actions/runs/47489301591), source `81317d5dd85ad3634c959e8d024ad40ba5f1976e`, completed **18/18 successful jobs** with no timeout or unexpected test failure. This is the first same-revision hosted matrix to include both the Windows Release assertion correction and the macOS SDK consumer shutdown-lifetime correction. Its platform evidence is:
+
+| Native target | Foundation and experimental Network/TLS/HTTP evidence |
+| --- | --- |
+| Linux x86_64 | Foundation, Linux Foundation ASan/UBSan, and experimental job passed. Local canonical Debug, Release, and ASan/UBSan/LSan each passed 46/46; the hosted experimental job passed its declared subset. |
+| Linux ARM64 glibc | Foundation passed; experimental job logged 46/46 Debug, 21/21 interoperability, 46/46 Release, and 3/3 HTTP-only isolation. |
+| Windows x86_64 MSVC | Foundation passed; experimental job logged 39/39 Debug, 21/21 interoperability, 39/39 Release, and 3/3 HTTP-only isolation. Installed and relocated TLS/HTTP consumers passed. |
+| macOS ARM64 | Foundation passed; experimental job logged 41/41 Debug, 21/21 interoperability, 41/41 Release, and 3/3 HTTP-only isolation. The previously failing relocated TLS consumer passed. |
+| macOS x86_64 | Foundation passed; experimental job logged 41/41 Debug, 21/21 interoperability, 41/41 Release, and 3/3 HTTP-only isolation. |
+
+The full pinned CLI contracts job and clang-tidy passed. Alpine musl x86_64/ARM64 Foundation jobs, Android NDK cross-builds for arm64-v8a/x86_64, and the WASI Preview 2 capability job passed in their stated scopes; these do not establish Android or WASI device/runtime support beyond the tested capabilities. The affected relocated TLS consumer also passed 10/10 local Release repetitions and one focused ASan/UBSan/LSan run with leak detection. No Vix compiler warning or sanitizer finding was reported in the qualified configurations. Upstream OpenSSL's MSVC build emitted its own C4267 warnings, which are not Vix source warnings.
+
+Linux, Windows, and macOS native engineering qualification is complete within the experimental supported subset tested here. The strict TLS shutdown contract and the curl HTTPS 204 behavior remain documented limitations requiring separate public API review; no completion identity was changed. Windows ARM64 and Android runtime are unverified, and WASI remains capability-specific. Formal human security/platform approval and stable SDK promotion remain separate release gates. No release was published, no stable target was promoted, and `next` was not pushed.
