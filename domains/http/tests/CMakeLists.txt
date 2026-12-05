@@ -1,3 +1,11 @@
+# Assertions remain active in test targets, including Release. This scoped
+# flag adjustment avoids MSVC D9025 while production targets retain NDEBUG.
+if(MSVC)
+  string(REPLACE "/DNDEBUG" "" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+  string(REPLACE "-DNDEBUG" "" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
+endif()
+
 add_executable(vix_http_p1_protocol_test
   http1_protocol_test.cpp
   ../src/Http1.cpp
@@ -7,11 +15,6 @@ target_include_directories(vix_http_p1_protocol_test PRIVATE ../src)
 add_test(NAME vix_http_p1_protocol_test COMMAND vix_http_p1_protocol_test)
 set_tests_properties(vix_http_p1_protocol_test PROPERTIES TIMEOUT 15)
 
-if (MSVC)
-  target_compile_options(vix_http_p1_protocol_test PRIVATE /UNDEBUG)
-elseif (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-  target_compile_options(vix_http_p1_protocol_test PRIVATE -UNDEBUG)
-endif()
 
 if (VIX_BUILD_HTTP_EXPERIMENTAL)
   add_executable(vix_http_public_api_test public_api_test.cpp)
@@ -19,11 +22,6 @@ if (VIX_BUILD_HTTP_EXPERIMENTAL)
   target_link_libraries(vix_http_public_api_test PRIVATE vix::http_experimental)
   add_test(NAME vix_http_public_api_test COMMAND vix_http_public_api_test)
   set_tests_properties(vix_http_public_api_test PROPERTIES TIMEOUT 30)
-  if (MSVC)
-    target_compile_options(vix_http_public_api_test PRIVATE /UNDEBUG)
-  else()
-    target_compile_options(vix_http_public_api_test PRIVATE -UNDEBUG)
-  endif()
 endif()
 
 if (VIX_BUILD_HTTP_TLS_EXPERIMENTAL)
@@ -39,11 +37,6 @@ if (VIX_BUILD_HTTP_TLS_EXPERIMENTAL)
   add_test(NAME vix_http_https_public_api_test
     COMMAND vix_http_https_public_api_test)
   set_tests_properties(vix_http_https_public_api_test PROPERTIES TIMEOUT 45)
-  if (MSVC)
-    target_compile_options(vix_http_https_public_api_test PRIVATE /UNDEBUG)
-  else()
-    target_compile_options(vix_http_https_public_api_test PRIVATE -UNDEBUG)
-  endif()
 endif()
 
 # Private H0-P2 composition proof. It is still gated by the opt-in HTTP test
@@ -65,11 +58,6 @@ if (VIX_HAS_NETWORK AND NOT CMAKE_SYSTEM_NAME STREQUAL "WASI")
     vix_network vix::standard Threads::Threads)
   add_test(NAME vix_http_private_exchange_test COMMAND vix_http_private_exchange_test)
   set_tests_properties(vix_http_private_exchange_test PROPERTIES TIMEOUT 30)
-  if (MSVC)
-    target_compile_options(vix_http_private_exchange_test PRIVATE /UNDEBUG)
-  elseif (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-    target_compile_options(vix_http_private_exchange_test PRIVATE -UNDEBUG)
-  endif()
 endif()
 
 # Private HTTPS composition proof. It is opt-in with both the private HTTP
@@ -95,9 +83,4 @@ if (VIX_HAS_NETWORK AND TARGET vix_tls_experimental AND NOT WIN32 AND
   add_test(NAME vix_http_private_tls_exchange_test
     COMMAND vix_http_private_tls_exchange_test)
   set_tests_properties(vix_http_private_tls_exchange_test PROPERTIES TIMEOUT 60)
-  if (MSVC)
-    target_compile_options(vix_http_private_tls_exchange_test PRIVATE /UNDEBUG)
-  elseif (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-    target_compile_options(vix_http_private_tls_exchange_test PRIVATE -UNDEBUG)
-  endif()
 endif()

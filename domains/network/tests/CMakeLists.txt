@@ -1,9 +1,10 @@
-# Assertions must remain active in test binaries, including Release.
-# Production libraries retain their normal NDEBUG configuration.
+# Assertions remain active in tests, including Release. Remove the Release
+# definition in this test directory instead of passing a conflicting /U or -U
+# option, which MSVC reports as D9025. Production targets retain NDEBUG.
 if(MSVC)
-  add_compile_options(/UNDEBUG)
-elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  add_compile_options(-UNDEBUG)
+  string(REPLACE "/DNDEBUG" "" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+  string(REPLACE "-DNDEBUG" "" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
 endif()
 
 if (VIX_NETWORK_PLATFORM_BACKEND STREQUAL "linux")

@@ -1,6 +1,7 @@
 #include <vix/Result.hpp>
 
 #include <cassert>
+#include <atomic>
 #include <array>
 #include <memory>
 #include <stdexcept>
@@ -91,11 +92,15 @@ namespace
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
   struct ThrowingMoveValue
   {
+    static inline std::atomic<bool> throw_on_move{true};
     ThrowingMoveValue() = default;
     ThrowingMoveValue(const ThrowingMoveValue &) = delete;
     ThrowingMoveValue(ThrowingMoveValue &&)
     {
-      throw std::runtime_error("move construction failed");
+      if (throw_on_move.load())
+      {
+        throw std::runtime_error("move construction failed");
+      }
     }
   };
 #endif
