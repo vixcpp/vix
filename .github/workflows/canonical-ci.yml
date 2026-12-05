@@ -25,6 +25,16 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Qualify private Print candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          for config in Debug Release; do
+            cmake -S standard/experimental -B "print-candidate-$config" -DCMAKE_BUILD_TYPE="$config"
+            cmake --build "print-candidate-$config" --config "$config" --parallel 2
+            ctest --test-dir "print-candidate-$config" -C "$config" --output-on-failure
+          done
+          python3 standard/experimental/tests/run.py print-candidate-Debug/vix_print_candidate_public print-candidate-Debug/vix_print_candidate_multi_tu
       - name: Verify pinned CLI commit is reachable from its remote
         shell: bash
         run: |
@@ -141,6 +151,18 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Qualify private Print candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          for config in Debug Release; do
+            cmake -S standard/experimental -B "print-candidate-$config" -DCMAKE_BUILD_TYPE="$config"
+            cmake --build "print-candidate-$config" --config "$config" --parallel 2
+            ctest --test-dir "print-candidate-$config" -C "$config" --output-on-failure
+          done
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            python3 standard/experimental/tests/run.py print-candidate-Debug/vix_print_candidate_public print-candidate-Debug/vix_print_candidate_multi_tu
+          fi
       - name: Verify pinned CLI commit is reachable from its remote
         shell: bash
         run: |
@@ -627,6 +649,15 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug -DVIX_BUILD_TESTS=ON \
             -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_NETWORK=ON
           cmake --build "android-${{ matrix.abi }}-build" --parallel 2
+      - name: Cross-compile private Print candidate (runtime unverified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S standard/experimental -B "android-print-${{ matrix.abi }}" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI='${{ matrix.abi }}' -DANDROID_PLATFORM=android-21
+          cmake --build "android-print-${{ matrix.abi }}" \
+            --target vix_print_candidate_standalone --parallel 2
       - name: Report runtime execution as not provided by cross-build
         run: echo "Cross-compilation only; Android emulator/device and Termux runtime qualification remain separate required evidence."
 
@@ -653,6 +684,22 @@ jobs:
           echo "VIX_WASI_SDK_ROOT=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
       - name: Install pinned Wasmtime CLI from its locked release crate
         run: cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
+      - name: Probe private Print candidate with exception-free WASI toolchain
+        id: print_candidate_wasi
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$VIX_WASI_SDK_ROOT/bin/clang++" -std=c++20 -fno-exceptions \
+            -Wall -Wextra -Werror -pedantic \
+            -Istandard/experimental/include \
+            -c standard/experimental/tests/standalone.cpp \
+            -o "$RUNNER_TEMP/print-candidate-wasi.o"
+      - name: Record private Print WASI compile result
+        if: always()
+        shell: bash
+        run: |
+          echo "Private Print WASI compile probe: ${{ steps.print_candidate_wasi.outcome }}; runtime and threadless behavior remain unverified."
       - name: Build combined WASI SDK and validate relocated public consumer
         shell: bash
         run: |

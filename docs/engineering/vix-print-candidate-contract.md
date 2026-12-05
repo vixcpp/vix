@@ -1,5 +1,7 @@
 # Vix Print private candidate: contract and verification
 
+**Historical snapshot at commit `e0d2866`.** The corrected resource contract and current qualification status are in [vix-print-final-qualification.md](vix-print-final-qualification.md).
+
 Status: **experimental, not installed or exported**. The accepted performance research is in [vix-print-research.md](vix-print-research.md), committed as `f334bd1`. Candidate code and tests are under ignored `.vix/print-candidate/`; no Standard umbrella or SDK target changes were made.
 
 ## Candidate contract
