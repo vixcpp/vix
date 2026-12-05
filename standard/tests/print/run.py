@@ -34,7 +34,9 @@ if multi is not None:
 if not portable:
     with open("/dev/full", "wb", buffering=0) as output:
         deferred = subprocess.run([binary, "deferred"], stdout=output, stderr=subprocess.PIPE)
-        assert deferred.returncode == 0 and deferred.stderr == b"1 0\n", deferred.stderr
+        # stdio may discover /dev/full during the call (musl) or on flush
+        # (glibc). Both must report failure; neither may claim both succeeded.
+        assert deferred.returncode == 0 and deferred.stderr in (b"0 1\n", b"1 0\n", b"0 0\n"), deferred.stderr
     with open("/dev/full", "wb", buffering=0) as output:
         immediate = subprocess.run([binary, "large"], stdout=output, stderr=subprocess.PIPE)
         assert immediate.returncode == 2
