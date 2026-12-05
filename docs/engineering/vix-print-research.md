@@ -60,3 +60,50 @@ The combined benchmark executables measured 31,904 bytes (C++20 base), 60,064 by
 ## Recommendation for design review
 
 A single convenience `print` could be useful, but the benchmark does not by itself justify a new fundamental Standard API. The unresolved contract is more consequential: whether success means buffered acceptance or completed output, how to report a delayed or partial write, how to serialize complete lines without platform assumptions, and which representations/custom types are guaranteed. If approved, start with a small header-only formatting layer using C++20 `to_chars`, bounded stack staging with chunked large-output handling, a portable stdout adapter, and an explicit `Result<void>` error policy. Keep the formatting grammar absent and the supported type set small until container and extensibility rules are reviewed. Validate native Windows/macOS and exception-free WASI before installing any header or adding it to `standard.hpp`. Until then, keep Print experimental and outside the public SDK.
+
+## Outstanding experiment execution — default buffering and synchronization costs
+
+These experiments were added after the initial report. They use the existing private area and do not change tracked source except this report. Host: Linux x86_64, Intel i7-8650U, GCC 13.3.0 (`-std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror -pthread`), fmt 9.1.0, GCC 14.3.0 `std::println` (`-std=c++23`). Crucially, this matrix does not call `setvbuf`; each implementation uses its ordinary library stdout configuration. Each invocation emits 20,000 identical `Age: <i%10000>\n` lines. All nine implementations produced byte-identical 790-byte output at 100 lines. Seven repetitions are retained as individual ns arrays in `.vix/print-research/modes_results.json`; values below are medians from each implementation's own timed interval. The output reader/drainer is outside the mode interval but remains part of total process lifetime.
+
+| Variant | `/dev/null` ms (M lines/s) | regular file ms (M lines/s) | pipe ms (M lines/s) | PTY ms (M lines/s) |
+| --- | ---: | ---: | ---: | ---: |
+| A buffered, no Vix mutex | 1.159 (17.25) | 1.116 (17.92) | 0.913 (21.90) | 46.115 (0.434) |
+| B buffered, complete-call mutex | 0.889 (22.51) | 1.101 (18.17) | 1.395 (14.34) | 51.914 (0.385) |
+| C per-call `fflush`, no Vix mutex | 16.731 (1.20) | 28.203 (0.709) | 16.089 (1.24) | 42.066 (0.475) |
+| D per-call `fflush`, complete-call mutex | 13.369 (1.50) | 28.249 (0.708) | 21.042 (0.950) | 48.406 (0.413) |
+| `printf` then final `fflush` | 7.621 (2.62) | 6.459 (3.10) | 7.839 (2.55) | 61.782 (0.324) |
+| `cout << ... << '\\n'`, final flush | 4.597 (4.35) | 8.277 (2.42) | 8.432 (2.37) | 51.538 (0.388) |
+| `cout` + `endl` each call | 16.187 (1.24) | 32.210 (0.621) | 19.565 (1.02) | 54.741 (0.365) |
+| fmt `print` then process exit | 4.629 (4.32) | 5.013 (3.99) | 4.081 (4.90) | 50.758 (0.394) |
+| `std::println` then process exit | 5.663 (3.53) | 5.701 (3.51) | 5.736 (3.49) | 49.380 (0.405) |
+
+The PTY is a pseudo-terminal with a reader thread, not an interactive human terminal; line discipline and reader scheduling dominate and these figures should not be treated as rendering latency. The C++ stream `cout` modes have different internal buffering than stdio. fmt and `std::println` references rely on their own library buffering and process-exit behavior, so they are not synchronous-flush equivalents of C/D. The exact comparison with identical explicit flush is C versus D; observed mutex overhead changes sign across destinations and is within scheduling/runtime noise. No synchronized multi-thread timing matrix was collected for A/C; B/D's mutex establishes only Vix-call exclusion. A separate correctness test below exercised concurrent output.
+
+`strace -c -e trace=write,writev,fsync,fdatasync` at 20,000 lines reported syscall counts: A 50 writes, B 50, C 20,001 writes, D 20,001 writes, printf 49, default cout 49, endl 20,000, fmt 49, and `std::println` 49. None issued `fsync`/`fdatasync`. Thus `fflush` drains the C library buffer to the OS interface, but it does not ensure durable storage or that a pipe reader/application consumed the bytes. Raw strace files are `syscalls-*.txt`; this strace run needed the host ptrace permission because the sandbox denies ptrace.
+
+The four variants use a fixed 1 KiB per-call stack buffer and stream larger lines in chunks. A separate run with eight threads emitted 40,000 short records plus eight 256 KiB records; parsing verified all short records and each large record remained complete and contiguous among Vix calls. This establishes mutex serialization for D's entire formatting/write/flush interval and B's formatting/write interval in this fixture. It does not establish ordering with `printf`, C++ streams, direct descriptors, other processes, or writes performed outside Vix. Buffered A can interleave large calls because chunks are separate writes. Per-call flush in C does not itself serialize multiple writes of a large line. D is the only tested mode combining whole-call exclusion and a per-call stdio flush.
+
+### Minimal-consumer costs
+
+Standalone consumers were separately compiled with `g++ -std=c++20 -O2 -DNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections`; each prints one literal line through the variant. `consumer_min.cpp` is the common private source and `MODE=0..3` selects A-D. Executable sizes are ELF file byte counts; “stripped” is `strip` of the same executable. Allocation counts come from Valgrind Memcheck and include C++ runtime startup; stack numbers come from GCC `-fstack-usage` at `-O2`.
+
+| Variant | unstripped / stripped bytes | text / data / bss bytes | static candidate stack bytes | allocations on one-call run | compile median (7 runs) |
+| --- | ---: | ---: | ---: | --- | ---: |
+| A | 16,048 / 14,464 | 1,723 / 600 / 16 | 288 | 1 allocation, 4,096 bytes | 0.33 s |
+| B | 16,600 / 14,560 | 2,580 / 672 / 72 | 304 | 2 allocations, 77,824 bytes | 0.43 s |
+| C | 16,096 / 14,464 | 1,835 / 608 / 16 | 288 | 1 allocation, 4,096 bytes | 0.36 s |
+| D | 16,640 / 14,560 | 2,689 / 680 / 72 | 304 | 2 allocations, 77,824 bytes | 0.51 s |
+
+For this minimal consumer, the mutex-associated marginal unstripped file size is 552 bytes for B−A and 544 bytes for D−C; stripped delta is 96 bytes for each pair. The flush-associated delta is 48 bytes unstripped for C−A and 40 bytes for D−B; both strip to equal file size. These are linked executable deltas for this compiler/build and tiny program, not universal ABI or header-cost guarantees. Mutex runtime allocates in the runtime during first use, hence Valgrind's extra 73,728 bytes; this allocation is not per-call retained growth. Candidate has no per-call dynamic buffer allocation in this one-line workload. The 1 KiB `std::array` is present in the static stack frame, while GCC reports 288/304 bytes as maximum stack usage after optimization; the compiler can elide unused buffer capacity in this tiny literal-only consumer. It does not bound stack for recursive containers or arbitrary formatting.
+
+Isolated build commands: compile `consumer_min.cpp` four times with `-DMODE=0`, `1`, `2`, and `3` and the flags above. Seven sequential compile wall-time samples per mode are in `compile_times.json`. Paired include-only TUs used the same compiler/options: empty TU median 0.02 s, `<cstdio>` median 0.03 s, `<vix/standard.hpp>` median 1.64 s, and candidate TU median 0.28 s. The last is the standard library header load plus candidate implementation; this synthetic private prototype does not include Standard's public umbrella. Timings are rounded to 10 ms by `/usr/bin/time`, highly sensitive to filesystem/compiler cache and not a marginal compiler-front-end cost model. No C++23/fmt dependency is present in candidate consumers.
+
+### Failure-path and signal evidence
+
+The prior `/dev/full` test showed a buffered write can appear successful until the explicit final `fflush`, which then returns an error. The new modes propagate `fwrite` and `fflush` failure as process status in the harness; because the OS may accept a prefix before a failure, already-written bytes cannot be retracted. A successful `fflush` means the C stream handed buffered bytes to its underlying write operation, not that storage is durable or a pipe/terminal consumer received them.
+
+Broken-pipe behavior was not separately rerun in this matrix. On POSIX, writing a closed pipe can raise `SIGPIPE` and terminate the process before a stdio error return unless the application changes signal handling. A library should not silently install process-wide signal policy. Any future contract must state that application signal disposition governs this case; `Result<void>` cannot report an error if the process is terminated by the default signal action. Windows console behavior and WASI libc pipe/flush behavior were not measured. No claim is made about native portability from these Linux experiments.
+
+### Experimental recommendation from the measured costs
+
+For calls that return success only after an explicit flush, the benchmark's flush cost is substantial: on `/dev/null`, C is roughly 14.5× slower than A and D roughly 15× slower than B; file output shows about 25× versus A/B. The mutex-only difference is small and inconsistent across destinations, while it provides an actual whole-call guarantee among Vix callers. So if contiguous Vix calls are a required guarantee, the measured evidence favors the mutex; if buffered acceptance is the documented completion point, avoid an unnecessary flush. A flush does not equal durable or downstream delivery. These measurements do not decide the public error-return ergonomics or the operation's suitability for Standard; they provide the requested implementation costs. All artifacts remain private and ignored.
