@@ -121,6 +121,18 @@ namespace
       assert(completion);
       return completion->status();
     }
+
+    void print_failure(const char *side)
+    {
+      std::lock_guard lock(mutex);
+      if (completion && completion->status() == vix::CompletionStatus::Failure)
+      {
+        const auto &identity = completion->error().identity();
+        std::cerr << side << " TLS completion failed: "
+                  << identity.domain() << ':' << identity.code() << ' '
+                  << completion->error().message() << '\n';
+      }
+    }
   };
 
   struct Detached
@@ -210,7 +222,6 @@ namespace
       co_return;
     }
     auto shutdown = co_await channel.shutdown();
-    channel.close();
     observation->publish(std::move(shutdown));
   }
 
@@ -243,7 +254,6 @@ namespace
       co_return;
     }
     auto shutdown = co_await channel.shutdown();
-    channel.close();
     observation->publish(std::move(shutdown));
   }
 }
@@ -287,6 +297,8 @@ int main()
       &provider, local_endpoint.take(), client_config.take(), client_observation);
   assert(client_observation->wait());
   assert(server_observation->wait());
+  client_observation->print_failure("client");
+  server_observation->print_failure("server");
   assert(client_observation->status() == vix::CompletionStatus::Success);
   assert(server_observation->status() == vix::CompletionStatus::Success);
   client_task.wait_and_destroy();
