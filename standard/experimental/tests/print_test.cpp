@@ -1,9 +1,9 @@
 #include <vix/Print.hpp>
 #include <array>
 #include <cassert>
-#include <charconv>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <list>
 #include <limits>
@@ -22,7 +22,13 @@ template <> struct Nested<0> { using type = int; };
 template <typename F>
 std::pair<bool, std::string> capture(F callback)
 {
-  std::FILE *file = std::tmpfile();
+  std::FILE *file = nullptr;
+#ifdef _MSC_VER
+  const auto opened = ::tmpfile_s(&file);
+  assert(opened == 0);
+#else
+  file = std::tmpfile();
+#endif
   assert(file);
   vix::print_detail::Writer writer(file);
   const bool ok = callback(writer) && writer.finish();
@@ -67,11 +73,10 @@ int main()
     const auto encoded = capture([&](auto &w) {
       return vix::print_detail::write_value(w, number);
     });
-    double decoded = 0;
-    const auto parsed = std::from_chars(encoded.second.data(),
-                                        encoded.second.data() + encoded.second.size(), decoded);
-    assert(encoded.first && parsed.ec == std::errc{} &&
-           parsed.ptr == encoded.second.data() + encoded.second.size() && decoded == number);
+    char *end = nullptr;
+    const double decoded = std::strtod(encoded.second.c_str(), &end);
+    assert(encoded.first && end == encoded.second.c_str() + encoded.second.size() &&
+           decoded == number);
   }
   const std::string oversized(2 * 1024 * 1024 + 17, 'x');
   const auto large = capture([&](auto &w) { return w.append(oversized); });

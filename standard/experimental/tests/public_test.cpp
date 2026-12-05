@@ -27,7 +27,7 @@ int main(int argc, char **argv)
     for (int t = 0; t < 4; ++t)
       threads.emplace_back([&, t] {
         for (int n = 0; n < 40; ++n)
-          if (!vix::print(t, std::string(n % 2 ? 30000 : 4, 'a' + t)))
+          if (!vix::print(t, std::string(n % 2 ? 30000 : 4, static_cast<char>('a' + t))))
             ok = false;
       });
     for (auto &thread : threads) thread.join();
