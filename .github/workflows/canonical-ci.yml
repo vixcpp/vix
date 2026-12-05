@@ -597,7 +597,7 @@ jobs:
           set -euo pipefail
           docker run --rm --platform '${{ matrix.docker_platform }}' \
             -v "$GITHUB_WORKSPACE:/src" -w /src alpine:3.21.3 sh -euxc '
-              apk add --no-cache build-base cmake ninja linux-headers git
+              apk add --no-cache build-base cmake ninja linux-headers git python3
               cmake -S . -B musl-build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
                 -DVIX_BUILD_TESTS=ON -DVIX_BUILD_EXAMPLES=OFF \
                 -DVIX_BUILD_NETWORK=ON -DVIX_ENABLE_WARNINGS=ON

@@ -1,4 +1,4 @@
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
+find_package(Python3 COMPONENTS Interpreter QUIET)
 
 function(vix_standard_print_target name)
   add_executable(${name} ${ARGN})
@@ -24,15 +24,17 @@ add_custom_target(vix_standard_print_check DEPENDS
 add_test(NAME vix_standard_print_internal COMMAND vix_standard_print_internal)
 add_test(NAME vix_standard_print_standalone COMMAND vix_standard_print_standalone)
 add_test(NAME vix_standard_print_umbrella COMMAND vix_standard_print_umbrella)
-add_test(NAME vix_standard_print_public
-  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/run.py"
-          "$<TARGET_FILE:vix_standard_print_public>"
-          "$<TARGET_FILE:vix_standard_print_multi_tu>" --portable)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  add_test(NAME vix_standard_print_failures
+if(Python3_Interpreter_FOUND)
+  add_test(NAME vix_standard_print_public
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/run.py"
             "$<TARGET_FILE:vix_standard_print_public>"
-            "$<TARGET_FILE:vix_standard_print_multi_tu>")
+            "$<TARGET_FILE:vix_standard_print_multi_tu>" --portable)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME vix_standard_print_failures
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/run.py"
+              "$<TARGET_FILE:vix_standard_print_public>"
+              "$<TARGET_FILE:vix_standard_print_multi_tu>")
+  endif()
 endif()
 
 foreach(source unsupported.cpp unsupported_range.cpp)

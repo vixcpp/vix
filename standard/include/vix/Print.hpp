@@ -129,8 +129,9 @@ namespace vix::print_detail
   inline bool write_escaped_string(Writer &writer, std::string_view value) noexcept
   {
     if (!writer.append("\"")) return false;
-    for (const unsigned char ch : value)
+    for (const char raw : value)
     {
+      const auto ch = static_cast<unsigned char>(raw);
       switch (ch)
       {
       case '"': if (!writer.append("\\\"")) return false; break;
