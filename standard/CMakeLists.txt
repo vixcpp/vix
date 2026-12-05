@@ -1,5 +1,4 @@
 cmake_minimum_required(VERSION 3.23)
-include(GNUInstallDirs)
 
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   project(vix_standard LANGUAGES CXX)
@@ -9,6 +8,8 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 
   option(VIX_BUILD_TESTS "Build focused Vix Standard tests" OFF)
 endif()
+
+include(GNUInstallDirs)
 
 # The Vix Standard is deliberately independent of modules/*.  Its approved
 # primitives are header-defined; a verification target is intentionally kept

@@ -1,9 +1,17 @@
 /**
- * Private Vix Print design candidate. This header is intentionally outside
- * Standard's installed include tree and is not part of the public SDK.
+ * @file Print.hpp
+ * @brief Synchronous, buffered-acceptance convenience output.
+ *
+ * Vix Print is available on qualified native Linux, Windows, and macOS
+ * targets. Android and WASI remain unavailable pending runtime and thread
+ * qualification; direct inclusion reports this contract explicitly.
  */
-#ifndef VIX_PRIVATE_PRINT_HPP
-#define VIX_PRIVATE_PRINT_HPP
+#ifndef VIX_PRINT_HPP
+#define VIX_PRINT_HPP
+
+#if defined(__wasi__) || defined(__ANDROID__)
+#error "vix::print is unavailable on Android and WASI until stdout and synchronization receive runtime qualification"
+#endif
 
 #include <array>
 #include <charconv>
@@ -276,4 +284,4 @@ namespace vix
   }
 } // namespace vix
 
-#endif // VIX_PRIVATE_PRINT_HPP
+#endif // VIX_PRINT_HPP

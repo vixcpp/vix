@@ -172,7 +172,43 @@ foreach(_private_header
   endif()
 endforeach()
 
+function(_vix_verify_print_consumer prefix label)
+  set(_print_build "${VIX_BINARY_DIR}/sdk-print-${label}-build")
+  file(REMOVE_RECURSE "${_print_build}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${VIX_SOURCE_DIR}/tests/sdk_print_consumer"
+      -B "${_print_build}" "-DCMAKE_PREFIX_PATH=${prefix}"
+      ${_consumer_generator_args} ${_consumer_cmake_args}
+    RESULT_VARIABLE _print_configure_result)
+  if(NOT _print_configure_result EQUAL 0)
+    message(FATAL_ERROR "Print ${label} SDK consumer configuration failed")
+  endif()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" --build "${_print_build}" --parallel 2
+      ${_configuration_args}
+    RESULT_VARIABLE _print_build_result)
+  if(NOT _print_build_result EQUAL 0)
+    message(FATAL_ERROR "Print ${label} SDK consumer build failed")
+  endif()
+  vix_test_executable(_print_executable "${_print_build}" vix_sdk_print_consumer)
+  execute_process(COMMAND "${_print_executable}"
+    RESULT_VARIABLE _print_runtime_result)
+  if(NOT _print_runtime_result EQUAL 0)
+    message(FATAL_ERROR "Print ${label} SDK consumer runtime failed")
+  endif()
+endfunction()
+
+if(VIX_TARGET_SYSTEM MATCHES "^(Linux|Windows|Darwin)$")
+  if(NOT EXISTS "${_prefix}/include/vix/Print.hpp")
+    message(FATAL_ERROR "Installed Vix SDK is missing Print.hpp")
+  endif()
+  _vix_verify_print_consumer("${_prefix}" installed)
+endif()
+
 file(RENAME "${_prefix}" "${_relocated_prefix}")
+if(VIX_TARGET_SYSTEM MATCHES "^(Linux|Windows|Darwin)$")
+  _vix_verify_print_consumer("${_relocated_prefix}" relocated)
+endif()
 if (VIX_EXPECT_NETWORK)
   set(_consumer_source "${VIX_SOURCE_DIR}/tests/sdk_consumer")
 else()

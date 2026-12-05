@@ -1,6 +1,10 @@
 #include <vix/concurrency/ExecutionResource.hpp>
 #include <vix/files/Files.hpp>
 #include <vix/process/ProcessDomain.hpp>
+#if !defined(__wasi__) && !defined(__ANDROID__)
+#include <vix/Print.hpp>
+#include <vix/standard.hpp>
+#endif
 
 int main()
 {
@@ -26,5 +30,11 @@ int main()
   if (!executable)
     return 7;
   vix::process::ProcessSpec specification(executable.take());
-  return specification.add_argument("consumer") ? 0 : 8;
+  if (!specification.add_argument("consumer"))
+    return 8;
+#if !defined(__wasi__) && !defined(__ANDROID__)
+  return vix::print("installed SDK Print", 42) ? 0 : 9;
+#else
+  return 0;
+#endif
 }

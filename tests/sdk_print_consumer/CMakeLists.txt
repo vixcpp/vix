@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.23)
+project(vix_sdk_print_consumer LANGUAGES CXX)
+
+find_package(Vix CONFIG REQUIRED COMPONENTS Standard)
+add_executable(vix_sdk_print_consumer main.cpp)
+target_compile_features(vix_sdk_print_consumer PRIVATE cxx_std_20)
+target_link_libraries(vix_sdk_print_consumer PRIVATE vix::vix_standard)
+if(MSVC)
+  target_compile_options(vix_sdk_print_consumer PRIVATE /W4 /WX /permissive-)
+else()
+  target_compile_options(vix_sdk_print_consumer PRIVATE -Wall -Wextra -Werror -pedantic)
+endif()

@@ -51,4 +51,12 @@ if ("HTTPSTLSExperimental" IN_LIST Vix_FIND_COMPONENTS)
   endif()
 endif()
 
+foreach(_vix_requested_component IN LISTS Vix_FIND_COMPONENTS)
+  if(Vix_FIND_REQUIRED_${_vix_requested_component} AND
+     NOT Vix_${_vix_requested_component}_FOUND)
+    set(Vix_NOT_FOUND_MESSAGE
+      "Required Vix component ${_vix_requested_component} is unavailable in this SDK package")
+    break()
+  endif()
+endforeach()
 check_required_components(Vix)

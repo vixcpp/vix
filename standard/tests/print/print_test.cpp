@@ -52,6 +52,22 @@ int main()
   });
   assert(scalar.first && scalar.second ==
     "true -9223372036854775808 18446744073709551615 -0 inf nan");
+  const auto floating_types = capture([](auto &w) {
+    return vix::print_detail::write_value(w, 1.25f) && w.append(" ") &&
+      vix::print_detail::write_value(w, 1.25L);
+  });
+  assert(floating_types.first && floating_types.second == "1.25 1.25");
+  const auto integer_types = capture([](auto &w) {
+    return vix::print_detail::write_value(w, static_cast<signed char>(-3)) && w.append(" ") &&
+      vix::print_detail::write_value(w, static_cast<unsigned char>(3)) && w.append(" ") &&
+      vix::print_detail::write_value(w, static_cast<short>(-2)) && w.append(" ") &&
+      vix::print_detail::write_value(w, static_cast<unsigned short>(2)) && w.append(" ") &&
+      vix::print_detail::write_value(w, -4L) && w.append(" ") &&
+      vix::print_detail::write_value(w, 4UL) && w.append(" ") &&
+      vix::print_detail::write_value(w, -5LL) && w.append(" ") &&
+      vix::print_detail::write_value(w, 5ULL);
+  });
+  assert(integer_types.first && integer_types.second == "-3 3 -2 2 -4 4 -5 5");
   const auto nested = capture([](auto &w) {
     return vix::print_detail::write_value(w, std::vector<std::vector<std::string>>{{"a\n", "x\"y"}, {"\\"}});
   });
@@ -66,6 +82,12 @@ int main()
       vix::print_detail::write_value(w, std::vector<char>{'x', '\n'});
   });
   assert(chars.first && chars.second == "x [\"x\", \"\\n\"]");
+  const auto null_strings = capture([](auto &w) {
+    return vix::print_detail::write_value(w, static_cast<const char *>(nullptr)) &&
+      w.append(" ") && vix::print_detail::write_value(w,
+        std::vector<const char *>{nullptr, "x"});
+  });
+  assert(null_strings.first && null_strings.second == "<null> [\"<null>\", \"x\"]");
   for (const double number : {std::numeric_limits<double>::denorm_min(),
                               std::numeric_limits<double>::min(),
                               std::numeric_limits<double>::max()})

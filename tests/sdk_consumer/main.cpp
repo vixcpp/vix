@@ -3,6 +3,10 @@
 #include <vix/files/Files.hpp>
 #include <vix/network/Provider.hpp>
 #include <vix/process/ProcessDomain.hpp>
+#if !defined(__wasi__) && !defined(__ANDROID__)
+#include <vix/Print.hpp>
+#include <vix/standard.hpp>
+#endif
 
 #if !defined(__wasi__)
 #include <filesystem>
@@ -91,6 +95,12 @@ int main()
   auto provider = vix::network::Provider::create();
   if (!provider)
     return 9;
-  return provider.value().shutdown() && duration.nanosecond_count() == 1000000000 ? 0 : 10;
+  if (!provider.value().shutdown() || duration.nanosecond_count() != 1000000000)
+    return 10;
+#if !defined(__ANDROID__)
+  return vix::print("installed SDK Print", 42) ? 0 : 16;
+#else
+  return 0;
+#endif
 #endif
 }

@@ -361,3 +361,11 @@ vix_standard_expect_exception_disabled_compile(
   vix_standard_cancellation_exceptions_disabled
   cancellation_exceptions_disabled.cpp
 )
+
+# Print requires native stdout and complete-call mutex behavior. Android and
+# WASI preserve the approved Standard surface without Print until runtime
+# qualification establishes those guarantees.
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "WASI" AND NOT ANDROID)
+  add_subdirectory(print)
+  add_dependencies(vix_standard_check vix_standard_print_check)
+endif()

@@ -25,16 +25,15 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Qualify private Print candidate
+      - name: Qualify integrated Standard Print
         shell: bash
         run: |
           set -euo pipefail
           for config in Debug Release; do
-            cmake -S standard/experimental -B "print-candidate-$config" -DCMAKE_BUILD_TYPE="$config"
-            cmake --build "print-candidate-$config" --config "$config" --parallel 2
-            ctest --test-dir "print-candidate-$config" -C "$config" --output-on-failure
+            cmake -S standard -B "print-standard-$config" -DCMAKE_BUILD_TYPE="$config" -DVIX_BUILD_TESTS=ON
+            cmake --build "print-standard-$config" --config "$config" --target vix_standard_print_check --parallel 2
+            ctest --test-dir "print-standard-$config" -C "$config" --output-on-failure -R '^vix_standard_print_'
           done
-          python3 standard/experimental/tests/run.py print-candidate-Debug/vix_print_candidate_public print-candidate-Debug/vix_print_candidate_multi_tu
       - name: Verify pinned CLI commit is reachable from its remote
         shell: bash
         run: |
@@ -151,18 +150,15 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Qualify private Print candidate
+      - name: Qualify integrated Standard Print
         shell: bash
         run: |
           set -euo pipefail
           for config in Debug Release; do
-            cmake -S standard/experimental -B "print-candidate-$config" -DCMAKE_BUILD_TYPE="$config"
-            cmake --build "print-candidate-$config" --config "$config" --parallel 2
-            ctest --test-dir "print-candidate-$config" -C "$config" --output-on-failure
+            cmake -S standard -B "print-standard-$config" -DCMAKE_BUILD_TYPE="$config" -DVIX_BUILD_TESTS=ON
+            cmake --build "print-standard-$config" --config "$config" --target vix_standard_print_check --parallel 2
+            ctest --test-dir "print-standard-$config" -C "$config" --output-on-failure -R '^vix_standard_print_'
           done
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            python3 standard/experimental/tests/run.py print-candidate-Debug/vix_print_candidate_public print-candidate-Debug/vix_print_candidate_multi_tu
-          fi
       - name: Verify pinned CLI commit is reachable from its remote
         shell: bash
         run: |
@@ -649,15 +645,22 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug -DVIX_BUILD_TESTS=ON \
             -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_NETWORK=ON
           cmake --build "android-${{ matrix.abi }}-build" --parallel 2
-      - name: Cross-compile private Print candidate (runtime unverified)
+      - name: Verify Android Print availability contract
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S standard/experimental -B "android-print-${{ matrix.abi }}" -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI='${{ matrix.abi }}' -DANDROID_PLATFORM=android-21
-          cmake --build "android-print-${{ matrix.abi }}" \
-            --target vix_print_candidate_standalone --parallel 2
+          case '${{ matrix.abi }}' in
+            arm64-v8a) triple=aarch64-linux-android21 ;;
+            x86_64) triple=x86_64-linux-android21 ;;
+          esac
+          compiler="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/$triple-clang++"
+          if "$compiler" -std=c++20 -Istandard/include -c \
+              standard/tests/print/unavailable.cpp -o "$RUNNER_TEMP/print-unavailable.o" \
+              2>"$RUNNER_TEMP/print-unavailable.log"; then
+            echo "Print unexpectedly compiled on unqualified Android" >&2
+            exit 1
+          fi
+          grep -Fq 'vix::print is unavailable on Android and WASI' "$RUNNER_TEMP/print-unavailable.log"
       - name: Report runtime execution as not provided by cross-build
         run: echo "Cross-compilation only; Android emulator/device and Termux runtime qualification remain separate required evidence."
 
@@ -682,24 +685,20 @@ jobs:
           mkdir -p "$RUNNER_TEMP/wasi-sdk"
           tar -xzf "$archive" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
           echo "VIX_WASI_SDK_ROOT=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
-      - name: Install pinned Wasmtime CLI from its locked release crate
-        run: cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
-      - name: Probe private Print candidate with exception-free WASI toolchain
-        id: print_candidate_wasi
-        continue-on-error: true
+      - name: Verify exception-free WASI Print availability contract
         shell: bash
         run: |
           set -euo pipefail
-          "$VIX_WASI_SDK_ROOT/bin/clang++" -std=c++20 -fno-exceptions \
-            -Wall -Wextra -Werror -pedantic \
-            -Istandard/experimental/include \
-            -c standard/experimental/tests/standalone.cpp \
-            -o "$RUNNER_TEMP/print-candidate-wasi.o"
-      - name: Record private Print WASI compile result
-        if: always()
-        shell: bash
-        run: |
-          echo "Private Print WASI compile probe: ${{ steps.print_candidate_wasi.outcome }}; runtime and threadless behavior remain unverified."
+          if "$VIX_WASI_SDK_ROOT/bin/clang++" -std=c++20 -fno-exceptions \
+              -Istandard/include -c standard/tests/print/unavailable.cpp \
+              -o "$RUNNER_TEMP/print-unavailable.o" \
+              2>"$RUNNER_TEMP/print-unavailable.log"; then
+            echo "Print unexpectedly compiled on unqualified WASI" >&2
+            exit 1
+          fi
+          grep -Fq 'vix::print is unavailable on Android and WASI' "$RUNNER_TEMP/print-unavailable.log"
+      - name: Install pinned Wasmtime CLI from its locked release crate
+        run: cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
       - name: Build combined WASI SDK and validate relocated public consumer
         shell: bash
         run: |
