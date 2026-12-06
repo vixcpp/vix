@@ -1,9 +1,13 @@
 #include <vix/Print.hpp>
+#include <vix/Input.hpp>
 #include <vix/standard.hpp>
 #include <array>
+#include <type_traits>
 
 int main()
 {
+  static_assert(std::is_same_v<decltype(vix::input()), vix::Result<std::string>>);
+  static_assert(std::is_same_v<decltype(vix::input<int>()), vix::Result<int>>);
   vix::print("ordinary call");
   return vix::print("installed SDK", std::array<int, 2>{1, 2}) ? 0 : 1;
 }

@@ -1,4 +1,4 @@
-name: Experimental Input qualification
+name: Standard Input qualification
 "on":
   push:
     branches: [integration/input-qualification]
@@ -25,17 +25,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - name: Compile and run private Input contract
+      - name: Build and run public Input Debug and Release
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            export PATH="/c/Program Files/CMake/bin:$PATH"
-            cmake -S standard/experimental/input -B input-build -A x64
-            cmake --build input-build --config Release
-            ctest --test-dir input-build -C Release --output-on-failure
-          else
-            cmake -S standard/experimental/input -B input-build -DCMAKE_BUILD_TYPE=Release
-            cmake --build input-build --parallel 2
-            ctest --test-dir input-build --output-on-failure
-          fi
+          for config in Debug Release; do
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cmake -S standard -B "input-$config" -A x64 -DVIX_BUILD_TESTS=ON
+            else
+              cmake -S standard -B "input-$config" -DCMAKE_BUILD_TYPE="$config" -DVIX_BUILD_TESTS=ON
+            fi
+            cmake --build "input-$config" --config "$config" --target vix_standard_input_check --parallel 2
+            ctest --test-dir "input-$config" -C "$config" --output-on-failure -R '^vix_standard_input_'
+          done

@@ -88,6 +88,7 @@
 // Windows, and macOS. Android and WASI retain their existing Standard API.
 #if !defined(__wasi__) && !defined(__ANDROID__)
 #include <vix/Print.hpp>
+#include <vix/Input.hpp>
 #endif
 
 #endif // VIX_STANDARD_HPP
