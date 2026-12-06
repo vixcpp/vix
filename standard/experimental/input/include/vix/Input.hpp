@@ -54,9 +54,14 @@ public:
     auto pushed=put(c);if(!pushed)return pushed.error();if(c==EOF&&std::ferror(in_))return make_error(input_error::read_failure);if(limited)return make_error(input_error::resource_limit);return T(std::move(value));
   }
   template<class T> Result<T> floating(std::string_view p={}){
+#if defined(__APPLE__) && defined(_LIBCPP_VERSION)
+    static_assert(!std::is_same_v<T,T>, "floating-point vix::input is unavailable with this macOS libc++: floating std::from_chars is absent");
+    return make_error(input_error::invalid_syntax);
+#else
     std::lock_guard lock(input_mutex());auto pr=prompt(p);if(!pr)return pr.error();auto start=first();if(!start)return start.error();int c=start.value();char value[max_float_token_bytes];std::size_t used=0;bool limited=false;
     while(c!=EOF&&!space(c)){if(used<max_float_token_bytes)value[used++]=static_cast<char>(c);else limited=true;c=get();}
     auto pushed=put(c);if(!pushed)return pushed.error();if(c==EOF&&std::ferror(in_))return make_error(input_error::read_failure);if(limited)return make_error(input_error::resource_limit);T result{};auto [end,ec]=std::from_chars(value,value+used,result);if(ec==std::errc::result_out_of_range)return make_error(input_error::numeric_range);if(ec!=std::errc{}||end!=value+used)return make_error(input_error::invalid_syntax);return result;
+#endif
   }
 };
 }
