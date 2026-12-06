@@ -1,0 +1,41 @@
+name: Experimental Input qualification
+"on":
+  push:
+    branches: [integration/input-qualification]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            label: linux-x86_64
+          - os: ubuntu-24.04-arm
+            label: linux-arm64
+          - os: windows-2025
+            label: windows-x86_64-msvc
+          - os: macos-15
+            label: macos-arm64
+          - os: macos-15-intel
+            label: macos-x86_64
+    name: Input ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile and run private Input contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export PATH="/c/Program Files/CMake/bin:$PATH"
+            cmake -S standard/experimental/input -B input-build -A x64
+            cmake --build input-build --config Release
+            ctest --test-dir input-build -C Release --output-on-failure
+          else
+            cmake -S standard/experimental/input -B input-build -DCMAKE_BUILD_TYPE=Release
+            cmake --build input-build --parallel 2
+            ctest --test-dir input-build --output-on-failure
+          fi

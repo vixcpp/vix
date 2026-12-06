@@ -1,0 +1,32 @@
+#include <vix/Input.hpp>
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <cassert>
+#include <cstdio>
+#include <string>
+#include <limits>
+#include <utility>
+using namespace vix;
+template<class F> auto with_file(const std::string& s,F fn){FILE*f=nullptr;
+#ifdef _WIN32
+assert(tmpfile_s(&f)==0);
+#else
+f=std::tmpfile();
+#endif
+assert(f);assert(std::fwrite(s.data(),1,s.size(),f)==s.size());std::rewind(f);input_detail::Reader r(f);auto x=fn(r);std::fclose(f);return x;}
+int main(){
+ auto a=with_file("",[](input_detail::Reader&r){return r.line();});assert(!a&&a.error().identity()==input_error::end_of_input);
+ auto b=with_file("\n",[](input_detail::Reader&r){return r.line();});assert(b&&b.value().empty());
+ auto c=with_file("abc",[](input_detail::Reader&r){return r.line();});assert(c&&c.value()=="abc");
+ auto d=with_file("12x 7",[](input_detail::Reader&r){auto x=r.integer<int>();assert(!x&&x.error().identity()==input_error::invalid_syntax);return r.integer<int>();});assert(d&&d.value()==7);
+ auto e=with_file("2147483648",[](input_detail::Reader&r){return r.integer<int>();});assert(!e&&e.error().identity()==input_error::numeric_range);
+ auto f=with_file("-1",[](input_detail::Reader&r){return r.integer<unsigned>();});assert(!f&&f.error().identity()==input_error::invalid_syntax);
+ auto g=with_file("1e999",[](input_detail::Reader&r){return r.floating<double>();});assert(!g&&g.error().identity()==input_error::numeric_range);
+ auto h=with_file(std::string(257,'1'),[](input_detail::Reader&r){return r.floating<double>();});assert(!h&&h.error().identity()==input_error::resource_limit);
+ auto i=with_file(std::string(1024*1024+1,'x')+"\nnext\n",[](input_detail::Reader&r){auto x=r.line();assert(!x&&x.error().identity()==input_error::resource_limit);return r.line();});assert(i&&i.value()=="next");
+ auto j=with_file("9\n",[](input_detail::Reader&r){auto x=r.integer<int>();assert(x&&x.value()==9);return r.line();});assert(j&&j.value().empty());
+ auto k=with_file("a\r\n",[](input_detail::Reader&r){return r.line();});assert(k&&k.value()=="a");
+ auto l=with_file("+1",[](input_detail::Reader&r){return r.integer<int>();});assert(!l&&l.error().identity()==input_error::invalid_syntax);
+ auto m=with_file("hello world",[](input_detail::Reader&r){return r.token<std::string>();});assert(m&&m.value()=="hello");
+}
