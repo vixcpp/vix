@@ -288,3 +288,5 @@ error[R0003]: data race
   = related (thread creation): thread creation
   --> $FIXTURE/race/main.cpp:4
 ```
+
+Latest hosted readback: macOS x86_64 also completed successfully in **both 47677947380 and 47678786667**. Their four POSIX diagnostic jobs are therefore successful; Windows remained running. Canonical **ee25280ad7902a7fb70cb650f75733e89068eec7** pins CLI **0cfdde8f8c887b3457cd316647f8f81ff7ab6827** and was pushed only to the authorized qualification branch for the new focused matrix. Those new jobs remain pending evidence. The optional local YAML-parser check was unavailable because PyYAML is not installed; no YAML-validation pass is claimed from that command.
