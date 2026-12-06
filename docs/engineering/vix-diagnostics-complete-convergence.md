@@ -4,6 +4,90 @@ Status: **partial convergence; final diagnostic qualification is blocked.** This
 
 The [Phase 5B report](vix-diagnostics-production-convergence.md) remains the historical baseline. The semantic model, catalog, `present_diagnostic()` renderer, bounded GCC/Clang parser, domain issue adapters, private sanitizer destination and Engine observer remain the internal foundations. Standard `Error` and `Result` did not change. No new command, public flag, universal parser or renderer was introduced.
 
+## Current continuation: runtime-rule and operational convergence
+
+This section supersedes older statements below that the 39 runtime rules still render independently. Historical failures remain below as revision-specific evidence. This continuation starts at canonical `f567824` / CLI `a0b5a55`; fixture revisions are canonical `39c900e1446c06d80f3d812b7a91c0269f649c85`, CLI `9286e41`, Engine `c0609a7`, followed by CLI fixture correction `d507fec`. Implementation completion and hosted qualification remain separate gates.
+
+### Runtime rules and source fidelity
+
+All **39** factories in `errors/runtime` now implement `IRuntimeErrorRule::interpret`, returning the existing `Diagnostic`. Their matching predicates, explanations and suggestions remain specialized. `RawLogDetectors` owns the compatibility presentation call and still requires corroborated runtime evidence before invoking these interpreters. Ordinary sanitizer-shaped output is not sufficient. No additional catalog, representation or renderer was introduced.
+
+The runtime test exercises every factory's positive predicate, negative ordinary-output predicate, nonempty data result, rule identity and absence of stderr writes. Existing compiler/template coverage remains. `DiagnosticPresentationBoundary.cmake` covers all runtime rules and `RuntimeRuleUtils`, rejecting terminal output and presentation calls inside interpreters. Quoted source-search strings are excluded from the code-token scan (e.g. searching for `sprintf(` is not a call). The check also rejects production callers of the retired `printCodeFrame` entry point, whose historical isolated test remains.
+
+The migration exposed another source-fidelity defect: `find_best_runtime_location` previously accepted stack-frame lines but skipped source-style UBSan prefixes. It now accepts reported `: runtime error:` locations, preserves a known column, and leaves unknown columns absent. Reported absolute source paths no longer have to exist to remain valid evidence. Source-pattern searches are explicitly inferred and cannot produce a claimed line, column or caret. Their file scan is bounded to 1 MiB and 16,384 lines. `RawLogDetectors` caps compatibility interpretation input at 1 MiB before matching, retains only a bounded debug excerpt, and marks incompleteness.
+
+### Presentation migration inventory
+
+| Source / route | Current responsibility and status |
+|---|---|
+| `errors/runtime/*Rule.cpp` (39), `RuntimeRuleUtils.cpp` | Semantic construction only; local header, code-frame, hint and raw-log rendering bodies retired. |
+| `RawLogDetectors.cpp` | Provenance gate plus existing specialized selection; linker/runtime compatibility presentation delegates to `present_diagnostic`. Heuristic symbol searches cannot manufacture precise source positions. |
+| `ErrorHandler.cpp` | Bounded compiler/linker interpretation remains; redundant unbounded parse and legacy fallback formatter removed. Unknown backend excerpt is bounded and presented once; successful handling returns true to prevent fallback duplication. |
+| `Style.hpp::error`, `Ui.hpp::err_line` | String-only compatibility calls delegate to the common presenter; no independent error styling. Generic fallback does not invent a precise identity. |
+| `BuildStyle.cpp` | Build errors, warnings, legacy `BuildDiagnostic` and warning history adapt to semantic data. Task timing, success, steps and progress remain ordinary output. |
+| `PackageCommandRuntime.cpp` | Argument, mutation and manifest adapters preserve issue codes, subjects and available source metadata. Up to 64 mutation findings are presented, with explicit incompleteness. |
+| `PackagePublication.cpp` | Existing publication error paths preserve `PackagePublicationErrorCode`; no publication was executed. Success text remains stdout. |
+| `UpgradeCommand.cpp`, `tools/vix-installer/main.cpp` | Distribution errors preserve `DistributionErrorCode`; string-only capability/usage failures use toolchain/argument fallbacks. No installation or release was performed. |
+| `main.cpp`, `NewCommand.cpp`, `DevCommand.cpp`, `InitCommand.cpp` | Errors delegate to the presenter (Init through `Ui`); help/progress unchanged. |
+| `RunCommand.cpp`, `TestsCommand.cpp`, `BuildCommand.cpp` | Native failure adapter retains orchestration code and optional project identity. Raw build logs are not repeated as a semantic title. Native-run build failure uses the existing compiler interpreter. |
+| `RunFlow.cpp` | Existing argument-validation errors receive category A; process status remains distinct. |
+| `RunScript.cpp`, `DirectScriptRunner.cpp` | Cache persistence warnings and script build error/tip presentation converge. Performance traces and child evidence remain outside semantic presentation. |
+| Watch/history | Build diagnostic and warning summaries converge; task redraw/timing is progress. Legacy standalone `Style::hint` call sites still require association/classification review: some are diagnostic help, others ordinary navigation/help. This is an explicit remaining implementation gate. |
+| POSIX pre-exec failure writes in `RunScript.cpp` | Child-side chdir/setenv/exec/gate evidence remains raw. It must be transported to parent-owned semantic presentation rather than invoking allocating iostream/diagnostic logic after fork. This legacy path needs further ownership review. |
+| Windows `CMakeBuild.cpp` captured backend replay | Existing merged build-tool evidence is not ordinary runtime stream capture. Its full-file read/replay and memory bound remain an explicit capture gate. |
+
+The raw source-level emission inventory is `.vix/diagnostics-research/phase5c-emission-inventory.json`. Entries include ordinary stdout/help/progress and therefore are **not** a count of migration defects. No active production `printCodeFrame` caller remains. Generic `error` delegation does not by itself prove complete domain metadata propagation or correctly associated help at every call site.
+
+The retained internal warning-history route (the frozen format-1 public grammar rejects `--warnings`) now retains at most 1 MiB before parsing, at most 64 findings, and refuses a warning line above 4 KiB. Incomplete input does not manufacture a partial warning; it reports incomplete inspection and points to the retained backend file. Pagination arithmetic is checked before multiplication/addition. Totals refer only to retained findings when incomplete. The summary no longer suggests the rejected public option. This does not bound backend disk growth. Resource handling changed without adding a public flag or enlarging a budget.
+
+### Hosted failure diagnosis
+
+Run **47690107688**, canonical `39c900e` / CLI `9286e41` / Engine `c0609a7`, reproduced the macOS failure with observable evidence:
+
+```text
+scenario=native-ownership line=264 status=1
+assertion=run_isolated --cwd "$ROOT/runtime" -- 'argument $HOME ; with spaces'
+main.cpp:9:21: error: no member named 'filesystem' in namespace 'std'
+```
+
+Both macOS ARM64 (job 146210450488) and x86_64 (146210450544) fail this same fixture. Its native manifest omitted a language standard while its source required `std::filesystem`. The emitted Apple Clang command had no `-std` selection. CLI `d507fec` declares `cxx-standard = "c++20"` using the existing manifest contract, retaining all assertions. It also makes the Windows cwd check explicit with the same language requirement. This is a demonstrated fixture prerequisite defect, not a waived sanitizer failure. Native rerun is required to qualify the correction.
+
+Before that failure, genuine direct-source, CMake-backed and native ASan reports, two recovering UBSan findings and fake-report negatives succeeded. The logs show exactly two native recovering R0002 blocks at lines 5:30 and 6:31. Both macOS jobs passed 9 CLI foundation tests and 2 Engine process/observation tests; 3 of 4 real-command tests passed. Both Linux jobs passed the full focused workflow at that revision. Windows is recorded separately when its final result is available.
+
+The preceding observability attempt at CLI `e226ba4` failed immediately on macOS Bash 3.2 because `BASHPID` is unavailable; `9286e41` uses `BASH_SUBSHELL` for trap ownership. That introduced fixture defect is not the original native-ownership failure. Failed fixture artifacts now retain actual child statuses and stdout/stderr, the scenario and failing assertion. Full files stay local; the failure log prints bounded tails rather than uploading child reports.
+
+Engine `c0609a7` corrects the legacy process fixture's Windows newline assumption: native text expects CRLF on Windows and LF on POSIX; a separate binary child mode expects exact LF bytes everywhere. Neither Engine capture nor assertions normalize output. Failures print actual bytes and status. The earlier Windows run passed CLI foundations and observation but failed the native-text expectation; qualification of the corrected fixture still requires native execution.
+
+### Executed continuation validation
+
+Implementation CLI commit: **`7f8ad13`**, following fixture correction `d507fec`; Engine remains **`c0609a71ac790eee451466f66d9043c3652bc278`**. The canonical report/gitlink commit containing this section identifies the exact full revisions. Only authorized integration qualification branches are pushed.
+
+- Strict GCC Debug builds of the CLI, installer and affected regression executables completed without warnings (`phase5c-final-adapter-build.log`, `phase5c-final-incremental-build.log`, `phase5c-final-validation-build.log`).
+- Final focused selection: **13/13, 3.16 seconds**. This includes all 39 runtime data-producer cases, existing compiler/template rules, CMake classifiers, renderer/catalog tests, manifest/package/native issue adapters, argument validation, distribution tests, mutation contracts, run/build/global contracts and architectural boundaries. These are executable counts, not 13 individual diagnostic cases. Argument coverage adds five real-command cases to the existing eight.
+- Real-command selection after runtime/operational migration: **4/4, 20.17 seconds**: native CTest nonduplication, genuine/fake/recovering sanitizer reports across direct/native/CMake-backed routes, native/external compiler parity, and execution paths. A subsequent argument-only presentation correction was verified by the final 13-test selection. No unrelated domain campaign was repeated.
+- The focused Clang C++20 runtime-location harness passed **ASan, UBSan and LeakSanitizer**, with `detect_leaks=1` and `halt_on_error=1`, outside ptrace. It tests reported column 59 and 10/100/1,000-digit coordinate overflow. This is not whole-CLI sanitizer qualification. The real-command sanitizer fixtures also ran outside ptrace without disabling leak detection.
+- A first sandboxed native CTest fixture failed to find its instrumented child marker; the explicitly permitted rerun passed **2/2 in 15.35 seconds**, including the corrected C++20 ownership fixture. The exact sandbox failure cause was not isolated; that failed execution is retained in `phase5c-final-migration-tests.log`, not counted as passing. Development link/build failures (missing presentation objects in the standalone publication test, a temporary malformed namespace during editing) were corrected before final validation.
+- Raw captures, logs and the emission inventory remain under `.vix/diagnostics-research/`. `phase5c-final-operational-captures.json` records argv, status and separate streams. All five captured validation commands exit 2 with empty stdout and plain semantic stderr under `NO_COLOR=1`.
+
+Actual final redirected output:
+
+```text
+# vix run --unknown-fixture-option; exit 2; stdout empty
+error[A0000]: Unknown run option: --unknown-fixture-option
+  = help: Use: vix run --help
+# vix test --unknown-fixture-option; exit 2; stdout empty
+error[A0000]: Unknown test option: --unknown-fixture-option
+  = help: Use: vix test --help
+# vix new; exit 2; stdout empty
+error[A0000]: Usage: vix new <path>
+```
+
+Before the correction, unknown `run`/`build` options used generic R0000 headings and emitted ANSI-styled help on stdout even with `NO_COLOR`. The new real-command assertions require A0000, one heading, empty stdout, plain output, preserved exit status and associated semantic help. No color policy for ordinary application output was changed.
+
+### Resource and qualification limits
+
+Sanitizer inspection limits are not disk quotas. Full native backend logs and sanitizer report files can grow beyond retained in-memory evidence; abnormal parent termination can leave invocation artifacts. Synchronous sinks can block. Interactive PTY output has terminal transformations and is not the binary-pipe contract. Windows sanitizer artifact inspection remains unsupported and preserves raw backend evidence without disabling requested instrumentation. Windows real-command console interruption and CLI timeout/cancellation still require explicit native evidence beyond Engine-level tests. These limitations are not presented as Linux/macOS runtime equivalence.
+
 ## Corrected behavior and exact captures
 
 Native CMake builds now use Engine's separate-stream observer, retain at most 1 MiB of diagnostic evidence in their command result, and write full observed streams to `vix-build-stdout.log` and `vix-build-stderr.log` in the backend build directory. CMake/Ninja can itself merge a compiler's stderr into its stdout, so semantic interpretation examines both observed streams. Recognized compiler lines are removed from displayed progress once; full backend logs remain on disk. Capture truncation is reported instead of silently claiming a complete interpretation. This is an evidence retention limit, not a hard bound on the raw log files or child output.
