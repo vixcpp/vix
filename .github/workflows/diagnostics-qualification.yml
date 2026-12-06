@@ -221,7 +221,7 @@ jobs:
             vix_cli_native_development_runtime_tests \
             vix_cli_cmake_build_errors_tests
           ctest --test-dir cli-build -C Release --output-on-failure \
-            -R '^vix_cli_(diagnostic_foundations|sanitizer_evidence|clang_gcc_parser|native_package_command_runtime|native_development_runtime|cmake_build_errors|runtime_diagnostics)_tests$|^vix_cli_diagnostic_presentation_boundary$'
+            -R '^vix_cli_(diagnostic_foundations|sanitizer_evidence|clang_gcc_parser|native_package_command_runtime|native_development_runtime|cmake_build_errors|runtime_diagnostics)_tests$|^vix_cli_(diagnostic_presentation_boundary|argument_diagnostics)$'
           cmake -S modules/engine -B diagnostics-engine \
             -DCMAKE_BUILD_TYPE=Release -DVIX_ENGINE_BUILD_TESTS=ON \
             -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_FALLBACK="$PWD/cli-build/_deps/nlohmann_json_fallback-src"

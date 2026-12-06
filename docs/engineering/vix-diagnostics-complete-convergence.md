@@ -300,3 +300,42 @@ Windows forwarding uses native `WriteFile`, preserving pipe bytes without CRT ne
 Local evidence: Engine process/observation **2/2 in 1.04 seconds**, including both cancellation forms; ASan/UBSan/LeakSanitizer observation **1/1 in 1.58 seconds**, outside the ptrace sandbox without suppression; affected CLI regressions **5/5 in 19.68 seconds**; extended architectural boundary **1/1 in 0.04 seconds**. Strict Linux builds emitted no warnings. This does not compile or execute the Windows-specific branch. `WindowsRuntimeObservation.py` is a prepared hosted real-command fixture covering native/script stdin progress before input, literal argv, environment, separate binary streams and exit 7. It explicitly requests instrumentation off to isolate transport semantics, not to conceal sanitizer failures. Console-event behavior, Windows timeout execution and sanitizer-toolchain capability require separate native evidence; they are not asserted by that fixture.
 
 The focused workflow includes the Windows fixture and existing Engine observation tests. No unrelated Network, HTTP/TLS or Standard API campaign was repeated. Earlier Windows blocker descriptions above are historical source findings; the independent capture implementation has now been removed, but Windows qualification is still pending. Runtime-rule renderers and the remaining operational/watch/history inventory remain open implementation gates.
+
+### Hosted failures and continued convergence after `1345691`
+
+Run **47680898922** completed with Linux x86_64 and ARM64 successful. Both macOS jobs failed the always-on native orchestration path assertion; Windows failed that assertion and the runtime diagnostic source-location assertion. These are failures, not qualification passes. Source tracing establishes two different causes:
+
+- `NativeBuildState.cpp` deliberately weakly-canonicalizes the project root before constructing its build path. `NativeDevelopmentRuntimeTests.cpp` compared that result with the original temporary path spelling. The regression now compares with the canonical existing build directory, retaining the exact parent, source/backend names and artifact assertions. This accommodates macOS temporary-directory aliases and Windows alternate path spellings without accepting a different directory.
+- `RuntimeRuleUtils.cpp::find_location_from_absolute_source` started candidates only at `/`. It could not discover a Windows drive-letter/backslash source path without a caller-supplied source. Discovery now retains drive prefixes and considers UNC starts, while retaining native absolute-path, source-extension and readable-file validation. Tests require the same file, line 2 and column 59 for native and generic path spellings. Numeric coordinate accumulation now rejects integer overflow; a regression supplies oversized numeric coordinates. This is a product parser correction, not a relaxed Windows expectation.
+
+The hook-less `run_native_project` path now uses existing Engine observation with separate, bounded stream evidence and actual child PID/signal/status. It is a capture-only API: the interactive CLI still supplies the launch callback that owns live forwarding and corroborated report handling. No third process provider or sanitizer attribution path was introduced. A real self-child fixture emits separate stream markers and exits 7; the test requires stream identity, complete capture, nonzero child identity, and no Vix operational failure for that application exit.
+
+Top-level `CLI.cpp` validation now constructs the existing semantic model and calls `present_diagnostic`: conflicting verbosity, implicit source invocation, unknown subcommands (including `--help`), unknown help topics, and invalid `VIX_LOG_LEVEL`. Closest-command suggestions are help data in the same finding. Escaped exception context at the dispatcher boundary uses the runtime fallback rather than an independent error log renderer. Codes remain provisional category fallbacks A0000/R0000; no precise new identities were invented. Invalid environment log-level handling retains its existing nonfatal behavior. Normal help/version output remains ordinary stdout.
+
+`ArgumentDiagnosticsTest.cmake` adds portable real-command checks for exact statuses, stderr ownership, one heading, suggestions, control-character escaping, and NO_COLOR. The presentation-boundary check rejects direct stderr insertion and legacy `err_line`/`tip_line` calls in the top-level CLI file. This does not claim that every individual command implementation has migrated.
+
+The focused location parser built with Clang C++20 `-Wall -Wextra -Werror -O1 -fsanitize=address,undefined` and passed outside the ptrace sandbox with `ASAN_OPTIONS=detect_leaks=1` and `UBSAN_OPTIONS=halt_on_error=1`. The executable checks exact location preservation and oversized numeric coordinates at 10, 100 and 1,000 digits. This is focused parser instrumentation, not an all-CLI sanitizer campaign. Raw build/test evidence is in `.vix/diagnostics-research/phase5c-location-asan-*.log` and the private `runtime-location-sanitized.cpp` harness.
+
+Remaining gates are unchanged in substance: native Windows runtime qualification (including console/cancellation cases beyond the prepared byte-stream fixture), 39 runtime-rule compatibility renderers, operational command routes outside the documented adapters/top-level validation, and watch/history presentation. Native build logs and sanitizer files still lack hard disk quotas; synchronous sinks can block; abnormal termination can leave private evidence artifacts; PTY output is not a binary-stream guarantee. Windows sanitizer artifact inspection remains unsupported. Phase 5C is not complete.
+
+Local runtime correction validation: Debug **2/2 in 0.27 seconds**, Release **2/2 in 0.23 seconds**, no compiler warnings in the captured builds. CLI commit `6ce35f8` contains those source/test corrections. The top-level validation migration is a subsequent change and is reported separately.
+
+Run **47684870853**, at canonical `1345691` / CLI `c86cc44`, reproduced the original path-spelling assertion on macOS ARM64 (job **146194060013**): **7/8** focused tests passed and native orchestration aborted at the unchanged line 879. It does not contain `6ce35f8`, and must not be cited as testing the correction. At this observation, Windows had reached the native CLI build; other jobs remained in progress. These pending results are not qualification evidence.
+
+Top-level validation migration commit: CLI **`a0b5a55`**, following runtime correction **`6ce35f8`**. Engine remains **`d3d3dd2`**. The canonical commit containing this report pins these submodule revisions. The completed Debug rebuild emitted no warnings; focused CLI tests passed **5/5 in 0.44 seconds** (native runtime, runtime diagnostic rules, new argument diagnostics, existing global CLI contracts, architectural presentation boundary). The eight new real-command cases cover statuses 0/1/2, both unknown-command paths, the suggestion, stream ownership, and escaping. No dispatcher-exception injection or native Windows execution is claimed from these local tests.
+
+Actual redirected stderr (`NO_COLOR=1`, stdout empty):
+
+```text
+# vix --verbose --quiet; exit 2
+error[A0000]: --verbose and --quiet cannot be used together
+# vix buid; exit 1
+error[A0000]: unrecognized subcommand "buid"
+  = help: A similar command exists: "build"
+# vix help unknown-topic; exit 1
+error[A0000]: unknown help topic "unknown-topic"
+```
+
+An argument containing an ESC byte renders its literal escaped spelling `\x1b`, with no raw ANSI escape in output. Exact argv/status/stdout/stderr captures and the reproducible runner are retained at `.vix/diagnostics-research/phase5c-cli-validation-captures.json` and `capture_cli_validation.py`. Build and CTest logs use the `phase5c-cli-validation-*` prefix.
+
+Latest readback of **47684870853**: both Linux x86_64 and ARM64 completed successfully. macOS ARM64 failed the pre-correction assertion described above; Windows and macOS x86_64 were still running. The workflow now includes the portable argument diagnostic test in the focused native selection. New commits require a new revision-specific hosted result; these earlier results do not qualify them.
