@@ -371,3 +371,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "WASI" AND NOT ANDROID)
   add_dependencies(vix_standard_check vix_standard_print_check)
   add_dependencies(vix_standard_check vix_standard_input_check)
 endif()
+
+# Args depends only on C++20 Standard facilities and argv's borrowed lifetime.
+add_subdirectory(args)
+add_dependencies(vix_standard_check vix_standard_args_check)

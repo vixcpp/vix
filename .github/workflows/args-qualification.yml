@@ -1,0 +1,69 @@
+name: Standard Args qualification
+"on":
+  push:
+    branches: [integration/args-qualification]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            label: linux-x86_64
+          - os: ubuntu-24.04-arm
+            label: linux-arm64
+          - os: windows-2025
+            label: windows-x86_64-msvc
+          - os: macos-15
+            label: macos-arm64
+          - os: macos-15-intel
+            label: macos-x86_64
+    name: Args ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and run focused Args Debug and Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for config in Debug Release; do
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cmake -S standard -B "args-$config" -A x64 -DVIX_BUILD_TESTS=ON
+            else
+              cmake -S standard -B "args-$config" -DCMAKE_BUILD_TYPE="$config" -DVIX_BUILD_TESTS=ON
+            fi
+            cmake --build "args-$config" --config "$config" --target vix_standard_args_check --parallel 2
+            ctest --test-dir "args-$config" -C "$config" --output-on-failure -R '^vix_standard_args_'
+          done
+  musl:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            platform: linux/amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    name: Args musl ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and run native musl Args tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --platform '${{ matrix.platform }}' \
+            -v "$GITHUB_WORKSPACE:/src" -w /src alpine:3.21.3 sh -euxc '
+              apk add --no-cache build-base cmake ninja python3
+              for config in Debug Release; do
+                cmake -S standard -B "args-musl-$config" -G Ninja \
+                  -DVIX_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE="$config"
+                cmake --build "args-musl-$config" --target vix_standard_args_check --parallel 2
+                ctest --test-dir "args-musl-$config" --output-on-failure -R "^vix_standard_args_"
+              done
+            '
