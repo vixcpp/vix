@@ -38,3 +38,32 @@ jobs:
             cmake --build "input-$config" --config "$config" --target vix_standard_input_check --parallel 2
             ctest --test-dir "input-$config" -C "$config" --output-on-failure -R '^vix_standard_input_'
           done
+  musl:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            platform: linux/amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    name: Input musl ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and run native musl Standard suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --platform '${{ matrix.platform }}' \
+            -v "$GITHUB_WORKSPACE:/src" -w /src alpine:3.21.3 sh -euxc '
+              apk add --no-cache build-base cmake ninja python3
+              for config in Debug Release; do
+                cmake -S standard -B "input-musl-$config" -G Ninja \
+                  -DVIX_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE="$config"
+                cmake --build "input-musl-$config" --parallel 2
+                ctest --test-dir "input-musl-$config" --output-on-failure
+              done
+            '
