@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          flags=()
+          flags=(-DCMAKE_BUILD_TYPE=Debug)
           if [[ '${{ matrix.sanitize }}' == true ]]; then
             flags+=("-DCMAKE_CXX_FLAGS=-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined" "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined")
           fi
@@ -42,7 +42,26 @@ jobs:
           name: network-${{ matrix.name }}
           path: network-investigation/Testing/Temporary/
 
+  diagnostic-scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.scope.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        shell: bash
+        run: |
+          if git diff --quiet HEAD^ HEAD -- modules/cli modules/engine; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
   diagnostics-native:
+    needs: diagnostic-scope
+    if: github.event_name == 'workflow_dispatch' || needs.diagnostic-scope.outputs.changed == 'true'
     name: Diagnostics and process observation (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
