@@ -38,6 +38,16 @@ jobs:
             cmake --build "input-$config" --config "$config" --target vix_standard_input_check --parallel 2
             ctest --test-dir "input-$config" -C "$config" --output-on-failure -R '^vix_standard_input_'
           done
+      - name: Verify installed and relocated SDK consumers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B input-sdk -DVIX_BUILD_TESTS=ON \
+            -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_NETWORK=OFF \
+            -DVIX_ENABLE_INSTALL=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build input-sdk --config Release --parallel 2
+          ctest --test-dir input-sdk -C Release --output-on-failure \
+            -R '^vix_sdk_package_consumer_test$'
   musl:
     strategy:
       fail-fast: false
