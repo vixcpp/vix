@@ -291,7 +291,8 @@ jobs:
           ctest --test-dir cli-build -C Release --output-on-failure \
             -R '^vix_cli_(diagnostic_foundations|sanitizer_evidence|clang_gcc_parser|native_package_command_runtime)_tests$'
           cmake -S modules/engine -B diagnostics-engine \
-            -DCMAKE_BUILD_TYPE=Release -DVIX_ENGINE_BUILD_TESTS=ON
+            -DCMAKE_BUILD_TYPE=Release -DVIX_ENGINE_BUILD_TESTS=ON \
+            -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_FALLBACK="$PWD/cli-build/_deps/nlohmann_json_fallback-src"
           cmake --build diagnostics-engine --config Release --parallel 2 --target \
             vix_engine_process_tests vix_engine_process_observation_tests
           ctest --test-dir diagnostics-engine -C Release --output-on-failure \
