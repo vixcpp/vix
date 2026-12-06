@@ -103,6 +103,12 @@ jobs:
           fi
           git -C modules/cli fetch --no-tags origin refs/heads/integration/phase6-native-qualification
           git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
+      - name: Qualify POSIX pre-exec transport before dependency provisioning
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Werror -I modules/cli/include modules/cli/tests/ChildSetupTests.cpp -o child-setup-test
+          ./child-setup-test
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
         with:
