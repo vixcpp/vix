@@ -7,7 +7,8 @@
 #ifndef VIX_INPUT_HPP
 #define VIX_INPUT_HPP
 #if defined(__wasi__) || defined(__ANDROID__)
-#error "vix::input is unavailable on Android and WASI until Print synchronization and stdin runtime qualification"
+#error                                                                                             \
+    "vix::input is unavailable on Android and WASI until Print synchronization and stdin runtime qualification"
 #endif
 #include <charconv>
 #include <cstdio>
@@ -72,9 +73,9 @@ class Reader
     return Result<void>::success ();
   }
   Result<void>
-  prompt (std::string_view p)
+  prompt (std::string_view p, bool explicit_prompt)
   {
-    if (p.empty ())
+    if (!explicit_prompt)
       return Result<void>::success ();
     std::lock_guard output_lock (print_detail::stdout_mutex ());
     if (std::fwrite (p.data (), 1, p.size (), out_) != p.size () || std::fflush (out_) != 0
@@ -100,10 +101,10 @@ class Reader
 public:
   explicit Reader (FILE *in = stdin, FILE *out = stdout) : in_ (in), out_ (out) {}
   Result<std::string>
-  line (std::string_view p = {})
+  line (std::string_view p = {}, bool explicit_prompt = false)
   {
     std::lock_guard lock (input_mutex ());
-    auto pr = prompt (p);
+    auto pr = prompt (p, explicit_prompt);
     if (!pr)
       return pr.error ();
     std::string value;
@@ -139,11 +140,11 @@ public:
   }
   template <class T>
   Result<T>
-  integer (std::string_view p = {})
+  integer (std::string_view p = {}, bool explicit_prompt = false)
   {
     static_assert (std::is_integral_v<T> && !std::is_same_v<T, bool>);
     std::lock_guard lock (input_mutex ());
-    auto pr = prompt (p);
+    auto pr = prompt (p, explicit_prompt);
     if (!pr)
       return pr.error ();
     auto start = first ();
@@ -200,10 +201,10 @@ public:
   }
   template <class T>
   Result<T>
-  token (std::string_view p = {})
+  token (std::string_view p = {}, bool explicit_prompt = false)
   {
     std::lock_guard lock (input_mutex ());
-    auto pr = prompt (p);
+    auto pr = prompt (p, explicit_prompt);
     if (!pr)
       return pr.error ();
     auto start = first ();
@@ -231,7 +232,7 @@ public:
   }
   template <class T>
   Result<T>
-  floating (std::string_view p = {})
+  floating (std::string_view p = {}, bool explicit_prompt = false)
   {
     if constexpr (!floating_from_chars_available<T>)
       {
@@ -243,7 +244,7 @@ public:
     else
       {
         std::lock_guard lock (input_mutex ());
-        auto pr = prompt (p);
+        auto pr = prompt (p, explicit_prompt);
         if (!pr)
           return pr.error ();
         auto start = first ();
@@ -282,28 +283,49 @@ public:
 namespace vix
 {
 inline Result<std::string>
-input (std::string_view prompt = {})
+input ()
 {
   input_detail::Reader reader;
-  return reader.line (prompt);
+  return reader.line ();
 }
+inline Result<std::string>
+input (std::string_view prompt)
+{
+  input_detail::Reader reader;
+  return reader.line (prompt, true);
+}
+namespace input_detail
+{
 template <class T>
 Result<T>
-input (std::string_view prompt = {})
+read (std::string_view prompt, bool explicit_prompt)
 {
-  input_detail::Reader reader;
+  Reader reader;
   if constexpr (std::is_same_v<T, std::string>)
-    return reader.token<T> (prompt);
+    return reader.token<T> (prompt, explicit_prompt);
   else if constexpr ((std::is_same_v<T, short> || std::is_same_v<T, unsigned short>
                       || std::is_same_v<T, int> || std::is_same_v<T, unsigned int>
                       || std::is_same_v<T, long> || std::is_same_v<T, unsigned long>
                       || std::is_same_v<T, long long> || std::is_same_v<T, unsigned long long>))
-    return reader.integer<T> (prompt);
+    return reader.integer<T> (prompt, explicit_prompt);
   else if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>)
-    return reader.floating<T> (prompt);
+    return reader.floating<T> (prompt, explicit_prompt);
   else
     static_assert (sizeof (T) == 0, "vix::input candidate supports string, short/int/long/long "
                                     "long and unsigned counterparts, float, and double");
+}
+}
+template <class T>
+Result<T>
+input ()
+{
+  return input_detail::read<T> ({}, false);
+}
+template <class T>
+Result<T>
+input (std::string_view prompt)
+{
+  return input_detail::read<T> (prompt, true);
 }
 }
 #endif

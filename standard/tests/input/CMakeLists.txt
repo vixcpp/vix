@@ -1,5 +1,20 @@
 include(CheckCXXSourceCompiles)
 check_cxx_source_compiles("#include <charconv>\nint main(){double x{}; const char text[] = \"1.0\"; auto r=std::from_chars(text,text+3,x); return r.ec==std::errc{} ? 0 : 1;}" VIX_INPUT_FLOAT_FROM_CHARS_LINKS)
+if(NOT VIX_INPUT_FLOAT_FROM_CHARS_LINKS)
+  set(_input_float_probe "${CMAKE_CURRENT_BINARY_DIR}/unsupported_float.cpp")
+  file(WRITE "${_input_float_probe}"
+    "#include <vix/Input.hpp>\nint main(){ auto result = vix::input<double>(); return result ? 0 : 1; }\n")
+  try_compile(_input_float_compiled
+    "${CMAKE_CURRENT_BINARY_DIR}/unsupported_float_build"
+    SOURCES "${_input_float_probe}"
+    CMAKE_FLAGS "-DCMAKE_CXX_STANDARD=20"
+      "-DINCLUDE_DIRECTORIES=${CMAKE_CURRENT_LIST_DIR}/../../include"
+    OUTPUT_VARIABLE _input_float_diagnostic)
+  if(_input_float_compiled OR NOT _input_float_diagnostic MATCHES
+      "floating-point vix::input requires a C\\+\\+20 standard library")
+    message(FATAL_ERROR "Floating Input capability diagnostic failed: ${_input_float_diagnostic}")
+  endif()
+endif()
 function(vix_standard_input_target name)
   add_executable(${name} ${ARGN})
   target_compile_features(${name} PRIVATE cxx_std_20)
