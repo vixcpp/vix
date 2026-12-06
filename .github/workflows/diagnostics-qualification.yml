@@ -173,7 +173,7 @@ jobs:
           if (-not (Test-Path $toolchain)) { throw "vcpkg toolchain not found: $toolchain" }
           $cmakeToolchain = $toolchain -replace '\\', '/'
           Add-Content $env:GITHUB_ENV "VIX_VCPKG_TOOLCHAIN=$cmakeToolchain"
-      - name: Build native Vix CLI, installer, and release utility
+      - name: Build native Vix CLI
         shell: bash
         run: |
           set -euo pipefail
@@ -206,11 +206,12 @@ jobs:
           cmake -S modules/cli -B cli-build -DVIX_CLI_BUILD_TESTS=ON
           cmake --build cli-build --config Release --parallel 2 --target \
             vix_cli_diagnostic_foundations_tests \
+            vix_cli_runtime_diagnostics_tests \
             vix_cli_sanitizer_evidence_tests \
             vix_cli_clang_gcc_parser_tests \
             vix_cli_native_package_command_runtime_tests
           ctest --test-dir cli-build -C Release --output-on-failure \
-            -R '^vix_cli_(diagnostic_foundations|sanitizer_evidence|clang_gcc_parser|native_package_command_runtime)_tests$'
+            -R '^vix_cli_(diagnostic_foundations|sanitizer_evidence|clang_gcc_parser|native_package_command_runtime|runtime_diagnostics)_tests$|^vix_cli_diagnostic_presentation_boundary$'
           cmake -S modules/engine -B diagnostics-engine \
             -DCMAKE_BUILD_TYPE=Release -DVIX_ENGINE_BUILD_TESTS=ON \
             -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_FALLBACK="$PWD/cli-build/_deps/nlohmann_json_fallback-src"
@@ -222,4 +223,4 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          ctest --test-dir cli-build -C Release --output-on-failure -R '^vix_cli_(run_sanitized_output|run_execution_paths_contract)$'
+          ctest --test-dir cli-build -C Release --output-on-failure -R '^vix_cli_(run_sanitized_output|run_execution_paths_contract|build_diagnostic_parity_contract|tests_command_contract)$'

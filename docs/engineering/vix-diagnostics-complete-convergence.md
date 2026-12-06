@@ -1,6 +1,6 @@
 # Vix diagnostics Phase 5C: production convergence status
 
-Status: **partial convergence; final diagnostic qualification is blocked.** This is the authoritative Phase 5C execution record, not a claim that one presentation boundary has been reached for every CLI command. Baseline: canonical `de5e734841323fc583a7699e6e690d6a1ea3e786`, CLI `de919c95845e7d284a8b558a120361a1f7e358f7`, Engine `bdc12ba2186c26f5abf95707014a35bd307935dd`. Validated implementation commits: CLI `448719979e1b85ddf3e135878a4b30503e2b6eb1`, `64db0568124cb5d1b7110c0b35b80b8fc204c4c2` and `aed2cf99cb84d8ff13c8eaeee4e9127b99ab4470`; Engine `1da9d3cce2decf0f6b445ba8265af97958d56d4f` and `bf2f87ae8039ded72c68495fbb4e5a26a2b73881`. The canonical report commit is the commit containing this file.
+Status: **partial convergence; final diagnostic qualification is blocked.** This is the authoritative Phase 5C execution record, not a claim that one presentation boundary has been reached for every CLI command. Baseline: canonical `de5e734841323fc583a7699e6e690d6a1ea3e786`, CLI `de919c95845e7d284a8b558a120361a1f7e358f7`, Engine `bdc12ba2186c26f5abf95707014a35bd307935dd`. Validated implementation commits: CLI `448719979e1b85ddf3e135878a4b30503e2b6eb1`, `64db0568124cb5d1b7110c0b35b80b8fc204c4c2` and `aed2cf99cb84d8ff13c8eaeee4e9127b99ab4470`; Engine `1da9d3cce2decf0f6b445ba8265af97958d56d4f` and `bf2f87ae8039ded72c68495fbb4e5a26a2b73881`. Current continuation commits and exact hosted revisions are recorded below. The canonical report commit is the commit containing this file.
 
 The [Phase 5B report](vix-diagnostics-production-convergence.md) remains the historical baseline. The semantic model, catalog, `present_diagnostic()` renderer, bounded GCC/Clang parser, domain issue adapters, private sanitizer destination and Engine observer remain the internal foundations. Standard `Error` and `Result` did not change. No new command, public flag, universal parser or renderer was introduced.
 
@@ -28,7 +28,7 @@ stderr: ERROR: AddressSanitizer: heap-use-after-free
 stderr: program exited with status 7
 ```
 
-The first two lines are ordinary child output. No `R0001`, `R0002` or definitive sanitizer finding is issued. Real ASan output remains visible as raw evidence; it is **not yet semantically classified** without a correlated report destination. A nonzero application exit is presented neutrally on the corrected direct-source and `RunCommand` paths. This intentionally gives up speculative legacy explanations until corroborated report ownership can be wired into those routes.
+The first two lines are ordinary child output. No `R0001`, `R0002` or definitive sanitizer finding is issued. At that historical revision real ASan output remained raw evidence. The owned-child continuation below now classifies correlated reports on the POSIX direct-executable routes. A nonzero application exit is presented neutrally on the corrected direct-source and `RunCommand` paths. This intentionally gives up speculative legacy explanations until corroborated report ownership can be wired into those routes.
 
 POSIX passthrough runtime now drains a separate stderr pipe while preserving interactive PTY stdout. It forwards all observed bytes and retains at most 16 MiB combined evidence in the ordinary live path. The 1, 20 and 40 MiB per-stream controlled runs exited 0 and forwarded the exact expected A bytes to stdout and B bytes to stderr, with no cross-stream bytes. Maximum RSS was respectively 27,504, 49,560 and 49,432 KiB. This plateau supports bounded retained evidence on that path; it does not establish a process-wide memory bound. PTY line discipline can still transform terminal control and newline bytes, so byte-for-byte stdout fidelity is not established for arbitrary binary data on this runtime route. Engine observation separately tests binary stream preservation.
 
@@ -50,7 +50,7 @@ The 27 unique entries in `modules/cli/include/vix/cli/diagnostics/Catalog.hpp` r
 | --- | --- | --- |
 | C0001–C0006 | Compiler-reported missing header, syntax, type mismatch, overload failure, unused declaration, undeclared name. Examples: the direct-source missing header and native/external Phase 5B fixtures. | Migrated in bounded compiler adapter. |
 | L0001–L0002 | Linker-reported unresolved or duplicate symbol. Examples: native GNU and external mold fixtures. | Migrated in bounded linker adapter. |
-| R0001–R0003 | Corroborated ASan use-after-free, UBSan signed overflow or TSan race. A report-shaped child stream is insufficient. | Proposed meanings only; production report correlation is not wired. |
+| R0001–R0003 | Corroborated ASan use-after-free, UBSan signed overflow or TSan race. A report-shaped child stream is insufficient. | Active on owned POSIX direct-executable routes; assignments remain provisional. |
 | B0001, T0001 | Verified missing `CMakeLists.txt` or compiler. | Existing interpretation; semantic migration open. |
 | M0001–M0002 | TOML syntax or missing manifest, with domain source metadata where available. | Representative install route migrated. |
 | P0001–P0002, G0001 | Missing lock, offline content, invalid Registry directory with domain issue identity and subject. | Representative install route migrated. |
@@ -61,26 +61,27 @@ These numbers are not published or frozen. The precise rule predicates, descript
 
 | Route or owner | Current presentation | Remaining requirement |
 | --- | --- | --- |
-| Native and external CMake compiler errors and warnings, linker errors | Shared bounded `ErrorHandler` semantic adapter and `present_diagnostic`; native raw logs retained. | Adapt remaining `ErrorPipeline` explanations and related notes to data; test broader compiler/linker dialects and pathological end-to-end logs. |
+| Native and external CMake compiler errors and warnings, linker errors | Shared bounded `ErrorHandler` semantic adapter and `present_diagnostic`; native raw logs retained. | All 51 compiler/template suggestions now feed the semantic adapter; compatibility renderers delegate to `present_diagnostic`. Broader dialect qualification, remaining raw detectors and watch/history routes remain. |
 | Direct-source compilation | Shared adapter reached; one missing-header case executed. | Qualify all equivalent semantic cases and its capture bounds. |
 | Native build graph, warning history, watch | Graph warnings call shared adapter; other history/watch presentation remains local. | Migrate remaining watch/history routes without losing progress. Public `vix build --warnings` is rejected by option normalization and was not added. |
 | Native install manifest/package/Registry/argument issues | Representative structured adapters from Phase 5B. | Cover all issue variants and other command handlers; preserve domain codes. |
 | Toolchain discovery, generic CMake configure, installer, SDK, filesystem/process errors | Existing `Style`/`Ui`/command-local errors. | Migrate Vix-owned semantic failures, retaining technical evidence and legitimate progress. |
-| Direct-source and ordinary POSIX runtime | Fake text no longer causes sanitizer diagnosis; stderr separated on passthrough path; observed exit status retained. | Integrate per-invocation report ownership, exact stream/status semantics on all runtime paths, semantic ASan/UBSan/TSan findings and bounded evidence. |
+| Direct-source and `RunCommand::run_executable_direct` POSIX runtime | Owned direct `execv`, PID-bound private reports, semantic ASan/UBSan/TSan, negative fake-text coverage. | `RunScript` fallback, native `run_native_project`, Windows and watch variants still need equivalent integration. PTY stdout remains terminal semantics. |
 | Native test CTest process failure | One CTest output plus one `R0000` semantic summary. | Migrate structured test issues and verify all native test modes. |
-| External CTest, Windows runtime and non-passthrough `RunScript` | Legacy and/or merged/unbounded capture paths. | Separate streams, bound retention, migrate Vix-owned semantic errors. |
+| External CTest (`run_normalized_cmake_tests`, both branches) | Engine `observe`, separate incremental stream forwarding, 64 KiB combined retained prefix; one semantic process summary. | Sink callbacks can block; cancellation plumbing is not added by this adapter. |
+| Windows runtime and non-passthrough `RunScript` | Legacy and/or merged/unbounded capture paths. | Separate streams, bound retention, migrate Vix-owned semantic errors. |
 
-`RawLogDetectors` retains interpretation rules but can only make a definitive finding when its caller supplies corroborated report evidence. Those rules can still render through their legacy path; therefore **one presentation boundary is not yet enforced**. `ErrorPipeline`, `CompilerDiagnosticPresentation`, `CodeFrame`, `Style` and `Ui` still have legitimate or legacy callers. They must be retired only after equivalent semantic construction is tested. Normal child output, progress and technical logs remain outside `present_diagnostic()`.
+`RawLogDetectors` retains interpretation rules but can only make a definitive finding when its caller supplies corroborated report evidence. Those rules can still render through their legacy path; therefore **one presentation boundary is not yet enforced**. `ErrorPipeline` now provides data-only suggestions and semantic compatibility presentation. `CompilerDiagnosticPresentation`, runtime `CodeFrame`, `Style` and `Ui` still have legitimate or legacy callers. They must be retired only after equivalent semantic construction is tested. Normal child output, progress and technical logs remain outside `present_diagnostic()`.
 
 ## Resource and sanitizer guarantees
 
-Engine `observe` has separate stream identity, bounded retained evidence, incremental sink forwarding, cancellation and inherited-descriptor grace tests from Phase 5B. Native build sink files are private backend artifacts and are removed with that build tree, but their on-disk growth is not bounded by the 1 MiB retained evidence limit. POSIX passthrough runtime retains at most 16 MiB while forwarding complete output; other runtime paths are not yet bounded. The `SanitizerReportDestination` foundation rejects stale, mismatched, symlinked, malformed, oversized and changed artifacts and cleans its private directory. Its 16 MiB **inspection cap is not a runtime disk quota**. A hard sanitizer report-size guarantee has not been established. Direct child PID correlation is not available through the current shell/PTY runtime wrapper; automatically accepting a report file without that binding would risk false attribution. Windows report permissions and sanitizer mechanisms remain unqualified. A report destination provides operational correlation, not authentication against arbitrary same-privilege child code.
+Engine `observe` has separate stream identity, bounded retained evidence, incremental sink forwarding, cancellation and inherited-descriptor grace tests from Phase 5B. Native build sink files are private backend artifacts and are removed with that build tree, but their on-disk growth is not bounded by the 1 MiB retained evidence limit. POSIX passthrough runtime retains at most 16 MiB while forwarding complete output; other runtime paths are not yet bounded. The `SanitizerReportDestination` foundation rejects stale, mismatched, symlinked, malformed, oversized and changed artifacts and cleans its private directory. Its 16 MiB **inspection cap is not a runtime disk quota**. A hard sanitizer report-size guarantee has not been established. Direct child PID correlation is now available only when the caller supplies structured executable arguments to the POSIX runner. Shell-only callers remain ineligible for report attribution. Windows report permissions and sanitizer mechanisms remain unqualified. A report destination provides operational correlation, not authentication against arbitrary same-privilege child code.
 
 ## Executed validation and platform evidence
 
 GCC 13.3.0 Debug C++20 CLI build completed with zero compiler warnings. After the final native-stream inspection change, build parity, build execution and aggregate contract cases passed **3/3** in 34.12 seconds. After the Engine cancellation portability correction, the CLI aggregate, build parity and diagnostic-foundation cases passed **3/3** in 40.50 seconds; Engine observation passed **1/1** in ordinary and ASan/UBSan/LeakSanitizer builds. An earlier selected Linux CLI run passed **11/11 CTest executables** in 39.70 seconds outside the managed ptrace sandbox, including aggregate contracts, native development lifecycle, native CTest contract, build parity, runtime diagnostics, sanitized output and run execution paths. The CLI sanitizer-artifact test passed 1/1. A real sanitized use-after-free fixture and the negative fake-output fixture both passed in `RunSanitizedOutputCliTest.sh`. The managed sandbox cannot run LeakSanitizer child processes (`LeakSanitizer does not work under ptrace`); the selected CLI suite ran in the approved unrestricted process environment without suppressing leaks. This is focused Linux evidence, not a complete sanitizer or native-platform matrix.
 
-The private native/external fixture runner produced 16 compiler/linker/warning cases in Phase 5B and two additional duplicate-symbol cases here. Actual redirected and PTY captures are retained locally. `NO_COLOR=1` and redirected semantic diagnostics are plain. The current fake runtime capture confirms stream separation and actual exit 7. The local `gh` credential reports an invalid token, but authorized Git transport worked. CLI commit `aed2cf9` and Engine commit `bf2f87a` are on their dedicated `integration/diagnostics-qualification` branches. Canonical CI push run **47644935332** initially failed checkout because Engine commit `bdc12ba` was not remotely reachable. Run **47645245259** passed checkout, then HTTP/TLS jobs stopped at a stale check hardcoded to the older CLI Phase 6 branch. Run **47645748929** passed that check and exposed the macOS ARM64 `std::stop_token` compile failure. Run **47646689039** passed the corrected macOS CLI build but found the MSVC macro collision and Release-only test defect described above. Run **47667512985** passed the complete pinned-CLI contract job and the Linux x86_64, Linux ARM64 and macOS ARM64 jobs, including the focused diagnostic step on the latter two. Its macOS x86_64 diagnostic step passed CLI tests but failed standalone Engine configuration when a second `nlohmann_json` clone could not resolve GitHub. Its Windows build reached the renderer and failed the MSVC C4996 warning described above. The workflow now reuses the previously fetched CLI source, and the renderer uses the Windows environment API. **Run 47669974053** is executing those final corrections; Windows and macOS x86_64 diagnostic steps were still pending at the last observation. A queued or running step is not a pass.
+The private native/external fixture runner produced 16 compiler/linker/warning cases in Phase 5B and two additional duplicate-symbol cases here. Actual redirected and PTY captures are retained locally. `NO_COLOR=1` and redirected semantic diagnostics are plain. The current fake runtime capture confirms stream separation and actual exit 7. The local `gh` credential reports an invalid token, but authorized Git transport worked. CLI commit `aed2cf9` and Engine commit `bf2f87a` are on their dedicated `integration/diagnostics-qualification` branches. Canonical CI push run **47644935332** initially failed checkout because Engine commit `bdc12ba` was not remotely reachable. Run **47645245259** passed checkout, then HTTP/TLS jobs stopped at a stale check hardcoded to the older CLI Phase 6 branch. Run **47645748929** passed that check and exposed the macOS ARM64 `std::stop_token` compile failure. Run **47646689039** passed the corrected macOS CLI build but found the MSVC macro collision and Release-only test defect described above. Run **47667512985** passed the complete pinned-CLI contract job and the Linux x86_64, Linux ARM64 and macOS ARM64 jobs, including the focused diagnostic step on the latter two. Its macOS x86_64 diagnostic step passed CLI tests but failed standalone Engine configuration when a second `nlohmann_json` clone could not resolve GitHub. Its Windows build reached the renderer and failed the MSVC C4996 warning described above. The workflow now reuses the previously fetched CLI source, and the renderer uses the Windows environment API. **Run 47669974053** completed: macOS x86_64 passed the focused CLI and Engine step and its entire job. Windows built the CLI successfully but failed the foundation test compilation: `DiagnosticFoundationsTests.cpp` still used `getenv`, rejected by MSVC C4996 under `/WX`. The test now uses `_dupenv_s` on Windows, with no warning suppression. Its corrected hosted result is recorded below when available.
 
 ## Exact blockers before final qualification
 
@@ -90,9 +91,121 @@ Run 47669974053 independently timed out `vix_network_phase2d_test` after 180 sec
 
 The current local sanitizer target was rebuilt and executed outside the ptrace sandbox with leak detection enabled: 20/20 repetitions passed in 2.54 seconds, followed by 500/500 in 62.93 seconds, using the unchanged 180-second limit. Raw stress output is retained at `.vix/diagnostics-research/phase5c-network-repeat.log`. This does not reproduce or resolve the two hosted stalls. The next targeted hosted reproduction must retain phase output and, if stalled, capture thread stacks before termination. macOS runtime reproduction remains outstanding.
 
-1. Corroborated sanitizer destinations must be connected to actual runtime child ownership, including multiple recovering findings, UBSan exact columns, ASan allocation/free and TSan conflicting locations. The current shell/PTY wrapper does not expose a verified direct instrumented child PID for report correlation. A report inspection cap does not limit disk growth.
+1. Owned POSIX direct execution is integrated and locally exercised below. Native `run_native_project()` still calls its merged `execute()` helper and returns only `output`/`diagnostic` without observed process identity or termination metadata. `RunScript::run_script_binary_posix()` still constructs a shell command. Neither route is claimed to have report attribution. Windows report-directory ACL qualification remains unsupported in `SanitizerReportDestination`. A report inspection cap does not limit disk growth.
 2. Remaining operational, watch, history, test and runtime routes still use legacy rendering or merged/unbounded capture. Completing them requires per-route migration and end-to-end checks; no claim of one authoritative production renderer is warranted.
-3. Windows MSVC and macOS x86_64 diagnostic results on the final workflow revision remain pending. Linux ARM64 and macOS ARM64 focused steps passed in run 47667512985. Hosted runs exposed and corrected an inaccessible Engine gitlink, a stale CLI branch check, missing Apple `std::stop_token`, an MSVC macro collision, Release-disabled contract assertions, MSVC C4996 in the renderer and duplicate dependency fetching. No result is inferred from prepared jobs or POSIX behavior.
+3. macOS x86_64 diagnostic results passed in run 47669974053. Windows exposed a further test-only C4996 failure; corrected native qualification is pending. Linux ARM64 and macOS ARM64 focused steps passed in run 47667512985. Hosted runs exposed and corrected an inaccessible Engine gitlink, a stale CLI branch check, missing Apple `std::stop_token`, an MSVC macro collision, Release-disabled contract assertions, MSVC C4996 in the renderer and duplicate dependency fetching. No result is inferred from prepared jobs or POSIX behavior.
 4. Engine's sink callback can still block observation if it never returns. PTY stdout can transform bytes; arbitrary binary runtime fidelity is not established on that route.
 
 No release, tag, default branch or public Standard contract was changed. The canonical workspace and existing private artifacts were preserved. Phase 6 final diagnostic qualification must not start from a claim that these gates passed.
+
+## Owned-child and external CTest continuation (`55fb567` → `01bdcdf`)
+
+Implementation: CLI **`a3169f25d52a844d0693fcb394105cd87e4efd15`**, followed by path-fidelity correction **`14a57388d39cd99879c43fdb372f3465abe63192`**; Engine unchanged at **`bf2f87ae8039ded72c68495fbb4e5a26a2b73881`**. Canonical **`01bdcdfc44f4d4d325e2404eb1bb6441839d15e9`** pins that CLI; subsequent workflow-only correction `31fd328` fixes macOS Bash's empty-array/nounset behavior. Both repositories were pushed exclusively to `integration/diagnostics-qualification`, CLI first. The existing untracked CLI `.vix/` remains preserved.
+
+### Ownership, attribution and interpretation
+
+`RunDetail.hpp::RuntimeLaunch` borrows a structured argv and cwd for the synchronous runner. `DirectScriptRunner::run_single_cpp_direct` and POSIX `RunCommand::run_executable_direct` provide the actual absolute executable, literal arguments and normalized cwd. `RunProcess.cpp::child_exec_shell` now takes an explicit direct-exec branch: `chdir` then `execv` in the forked child. The parent waits for that same PID. Direct-launch setup failures do **not** fall back to `system()`, and shell-only invocations do not receive a report destination or an attributed PID. Windows continues its existing execution path without claiming this POSIX ownership evidence.
+
+For instrumented direct execution, the parent creates an owner-private per-invocation destination before fork. The child sets `log_path` for ASan/UBSan/TSan to that destination and preserves configured runtime options. The existing `SanitizerReportDestination::inspect` checks the exact owned PID filename, owner, permissions, file kind, timestamp, size and stability. No arbitrary directory report is adopted. This is operational correlation, **not authentication against malicious same-privilege child code**.
+
+`SanitizerDiagnostic.cpp::sanitizer_diagnostics` constructs the existing `DiagnosticBatch`; it never writes output. Only corroborated `ReportInspection` input is accepted. The adapter preserves exact reported coordinates, leaves absent columns absent, and retains the first reported location in each access/allocation/deallocation/conflicting-access/thread-creation section. This prevents deep library stacks from crowding out later semantic sections. It does not reopen source files, infer a symbol position, or draw a caret without a source snapshot. The accepted UAF ownership guidance and signed-overflow bounds guidance are retained; the remaining specialized runtime interpreters are **not claimed migrated**.
+
+`RunProcess` forwards the inspected raw report once and calls `present_diagnostic()` for each bounded finding. Successful recovering processes keep status 0 even when reports contain semantic errors. An owned report containing only runtime initialization failure is forwarded raw and does not become a data-race or memory-access diagnosis. Missing reports do not cause speculative notes. Ownership/read/size failures are explicitly incomplete collection, not a sanitizer finding. Report files are cleaned after inspection; ordinary stdout/stderr keep their existing forwarding paths.
+
+The runtime defaults still use nonrecovering sanitizer compiler flags. The recovering regression uses the supported `CXX` toolchain selection with a private wrapper adding `-fsanitize-recover=undefined`, plus `UBSAN_OPTIONS=halt_on_error=0`; this is an explicit test configuration, not a changed default or new public flag.
+
+### Actual terminal evidence
+
+Captures, fixture sources and the reproduction script are retained under `.vix/diagnostics-research/phase5c-owned-runtime/` and `owned-runtime-capture.sh`. Only the fixture-root prefix is abbreviated below; source coordinates are the actual report coordinates. Raw reports precede the semantic excerpt and are not reproduced in full here.
+
+**uaf**
+
+```text
+error[R0001]: ERROR: AddressSanitizer: heap-use-after-free on address 0x748a473e0010 at pc 0x5a79b9dbc33a bp 0x7ffc23c338f0 sp 0x7ffc23c338e0
+  --> $FIXTURE/use_after_free.cpp:4
+  = related (deallocation): deallocation
+  --> ../../../../src/libsanitizer/asan/asan_new_delete.cpp:190
+  = related (allocation): allocation
+  --> ../../../../src/libsanitizer/asan/asan_new_delete.cpp:109
+  = help: check dangling pointers and ownership
+  = help: prefer smart pointers and avoid storing raw pointers/views into freed storage
+```
+
+**recovering**
+
+```text
+error[R0002]: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+  --> $FIXTURE/recovering.cpp:5:30
+  = note: signed overflow is undefined behavior
+  = help: use wider integer types or check bounds before arithmetic
+error[R0002]: runtime error: signed integer overflow: 2147483647 + 2 cannot be represented in type 'int'
+  --> $FIXTURE/recovering.cpp:6:31
+  = note: signed overflow is undefined behavior
+  = help: use wider integer types or check bounds before arithmetic
+error[R0002]: runtime error: signed integer overflow: 2147483647 + 2 cannot be represented in type 'int'
+  --> $FIXTURE/recovering.cpp:6:31
+  = note: signed overflow is undefined behavior
+  = help: use wider integer types or check bounds before arithmetic
+```
+
+**tsan**
+
+```text
+error[R0003]: WARNING: ThreadSanitizer: data race (pid=43245)
+  --> $FIXTURE/race.cpp:4
+  = related (conflicting access): conflicting access
+  --> $FIXTURE/race.cpp:3
+  = related (thread creation): thread creation
+  --> ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1078
+```
+
+The real TSan process exited **66**, emitted `R0003`, and preserved the access at `race.cpp:4` and conflicting access at `race.cpp:3` with unknown columns. The recovering UBSan process exited **0** and emitted two `R0002` findings at `recovering.cpp:5:30` and `:6:31`. The negative fixture still exits **7**, keeps fake sanitizer stdout/stderr on their original streams, and produces no semantic sanitizer code. A foundation regression independently verifies the original UBSan **column 59** and absence of an invented column for line-only evidence.
+
+### External CTest convergence and resource limits
+
+Both normal selected-test and `--ctest` forwarding branches of `TestsCommand::run_normalized_cmake_tests` now use Engine `observe` with separated streams. `execute_ctest_observed` forwards observed bytes once and retains at most **64 KiB combined evidence**. It emits one `runtime.unrecognized` diagnostic through `present_diagnostic`, retaining `ctest.process` as domain code and the actual CTest exit status. Both failing fixture paths returned **8**, printed their failure marker once on stdout, and emitted exactly one `error[R0000]: external tests exited with status 8` on stderr. Successful test listings remain ordinary output.
+
+The callback uses synchronous stdio writes. It reports detected sink failure and continues to rely on Engine pipe draining, but it cannot guarantee progress against an indefinitely blocking output sink. No cancellation system was introduced. The adapter does not inspect or reinterpret failed test program text as sanitizer evidence.
+
+Report inspection remains capped at **16 MiB**, findings at **64**, related locations at **16**, and individual interpreted lines/titles at **4096 bytes**; rejected data marks interpretation incomplete. Raw report storage is **not disk-quota bounded**. Reports rejected for size are not diagnosed; a collection-incomplete diagnostic is emitted before cleanup. Reports exceeding that bound are not fully retained. Parent termination before cleanup can leave a private invocation directory. Native build-log files likewise remain unbounded on disk. These are explicit remaining retention limitations, not claims that inspection limits control child file writes.
+
+PTY stdout retains terminal line-discipline semantics; separate stderr is a pipe. This is not a binary-stream fidelity guarantee for interactive stdout. Engine's binary observation tests are separate evidence.
+
+### Executed local validation
+
+- GCC 13 C++20 strict build: no compiler warnings in the final CLI/adapter build logs.
+- Seven affected CTest executables passed in **41.80 seconds**, including the aggregate CLI contracts, runtime diagnostics, artifact ownership, renderer/adapter foundations, native/external build parity and direct execution paths.
+- After the external CTest migration, four affected executables passed in **7.03 seconds**, including the strengthened native/external CTest fixture.
+- Source-style UBSan paths and absolute symbolized paths containing spaces now retain their complete filenames; both have regression assertions. After that correction, the real runtime and CTest tests passed **2/2 in 6.14 seconds**, and the foundation test passed separately.
+- The standalone final foundation/adapter test passed with **ASan + UBSan + LeakSanitizer**, outside the ptrace sandbox, without suppressions.
+- Genuine UAF, UBSan overflow, two recovering findings, and TSan race were executed through the actual CLI. Fake stdout/stderr and literal argument/cwd/stdin/stream-preservation checks passed.
+- An intermediate test run overlapped a relink and encountered `Permission denied`; its log is retained as invalid orchestration evidence, not a product pass. The completed-binary rerun passed all seven tests. The first recovering test exposed the intentional `-fno-sanitize-recover=all` compiler default; the explicit recovery fixture corrected the experiment without weakening assertions.
+
+These are focused results, not a full-suite or cross-platform qualification claim.
+
+### Hosted Network and native qualification
+
+The instrumented test was pushed in canonical `4a83468`. Run **47673371739** passed ten Linux x86_64 ASan/UBSan repetitions; macOS was cancelled before executing steps. Its retry again passed Linux and again had no macOS execution evidence. The corrected native runner label matches the earlier failing environment (`macos-15`). Run **47674629393** at `01bdcdf` passed ten further Linux repetitions; its macOS Network job failed before CMake due to Bash `flags[@]: unbound variable`. Commit `31fd328` fixes that workflow error without changing Network code, assertions, or the 180-second timeout. No hosted stall has yet been explained. The focused workflow preserves verbose phase output and CTest artifacts. **Run 47674932731**, at `31fd32841f48bb1468824e7969e356961afc4339`, passed ten repetitions on each of Linux x86_64 ASan/UBSan and macOS ARM64 with the unchanged 180-second limit. This is targeted non-reproduction evidence, not a resolution of the original timeout.
+
+Run **47674629393** also executes CLI and Engine diagnostic foundations on Linux x86_64/ARM64, Windows MSVC, and macOS ARM64/x86_64, plus real direct-source runtime cases on POSIX. It excludes unrelated Foundation, SDK and HTTP/TLS campaigns. The Linux x86_64 and ARM64 jobs completed successfully, including their real runtime tests. Both macOS jobs passed four CLI foundation tests and two Engine tests, then failed the real runtime fixtures: Apple ASan rejected the forced `detect_leaks=1` option, and the external CMake fixture omitted its C++20 requirement. These failures are reproduced hosted evidence, not waived tests. Windows remains pending. This run tests CLI `a3169f2`; the later path-fidelity correction `14a5738` has the separately recorded local evidence.
+
+### Remaining source-level migration boundaries
+
+The refreshed emission census is `.vix/diagnostics-research/phase5c-emission-paths.txt`; it intentionally includes legitimate help/progress/program output as well as diagnostics and is not misrepresented as a count of defects. The authoritative route inventory above remains the classification record. Specifically:
+
+- `NativeDevelopmentRuntime.cpp::run_native_project` still uses its merged `execute` result without observed PID/signal/stream metadata; its command route cannot yet use the direct-child report proof.
+- `RunScript.cpp::run_script_binary_posix` and Windows runtime still lack the new ownership/report integration. They must not receive wrapper-PID diagnoses.
+- Compiler `ErrorPipeline::tryHandle`, `IErrorRule::handle` and `ITemplateErrorRule::handle` now delegate to semantic construction and `present_diagnostic`; all 51 rule-local renderers are retired with compatibility tests. Specialized legacy **runtime** rule `handle` methods still render locally when explicitly invoked with corroboration. Their full interpretation inventory is not yet adapted to semantic data.
+- Native package/manifest/Registry adapters remain representative, not exhaustive. Toolchain, installer/SDK, generic operational errors, watch/history and command-validation `Style`/`Ui` callers remain in the migration inventory.
+
+Therefore this continuation closes **real direct-child sanitizer attribution and the external CTest execution branches**, not all Phase 5C production convergence. The remaining paths are concrete implementation gates. No Phase 6 completion or catalog approval is claimed.
+
+### Compiler explanation convergence and hosted Apple corrections
+
+The existing 51 compiler/template rule classes now expose their suggestion text as data through `ErrorPipeline::suggestion`; the bounded semantic compiler adapter selects it using the unchanged rule ordering and predicates. Existing messages and hint expressions were reused, not replaced with a universal interpreter. Compatibility `handle` callers delegate to `CompilerRulePresentation`, which only constructs the existing semantic model and calls `present_diagnostic()`. All 51 rule-local terminal-rendering bodies are removed. The adapter preserves reported coordinates and related notes, bounds retained notes, and emits no source excerpt from a reopened file. The concept rule's heuristic location replacement/column-1 fallback is retired; the original compiler primary location and related notes remain authoritative.
+
+`RuntimeDiagnosticsTests` now exercises each of the 51 compatibility paths, including unknown-column behavior, preserved suggestion text, and absence of legacy `hint:` formatting. Data-only interpretation is separately checked for ownership, substitution, awaiter and unknown findings. The native/external build parity fixture and direct-source fixture check the `unique_ptr` ownership explanation appears exactly once. `DiagnosticPresentationBoundary.cmake` rejects independent terminal writes in migrated compiler rules and the sanitizer adapter. These changes do not claim retirement of runtime-rule renderers, general operational `Style` callers, watch/history, or the unmigrated native execution path.
+
+The Apple failure is a sanitizer initialization failure, not an application memory finding. On Apple the defaults now omit the unsupported `detect_leaks=1` option; **no `detect_leaks=0` override or suppression is installed**. Linux retains its existing leak-detection default. A caller explicitly requesting unsupported runtime options still receives the runtime's original failure. LeakSanitizer support is not claimed for the tested Apple runtimes. The external CMake test fixture now explicitly requests C++20 for its existing `std::filesystem` usage. The extended native qualification includes the compiler-rule regression executable and architectural boundary check. Local validation passed: the 51-rule runtime regression, diagnostic foundations and architectural boundary tests passed **3/3 in 0.06 seconds**; the final four actual-command executables passed **4/4 in 10.63 seconds**. The earlier full aggregate-contract selection passed **5/5 in 52.92 seconds**. The strict final build emitted no warnings, and the updated standalone foundations passed ASan/UBSan/LeakSanitizer without suppression. The Apple option correction still requires the next hosted runtime result; local Linux results do not qualify it.
+
+Compiler convergence is committed in CLI `fac2ff2`; the Apple option and fixture correction follows in CLI `f3c44bc`. The canonical gitlink and focused workflow are updated together in the commit containing this report. Engine remains unchanged. The following hosted run must be evaluated at its exact CLI gitlink; earlier successful jobs do not qualify the later corrections.
