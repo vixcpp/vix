@@ -83,6 +83,7 @@
 #include <vix/Deadline.hpp>
 #include <vix/Cancellation.hpp>
 #include <vix/Completion.hpp>
+#include <vix/Args.hpp>
 
 // Print's complete-call synchronization is qualified on native Linux,
 // Windows, and macOS. Android and WASI retain their existing Standard API.

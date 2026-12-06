@@ -47,6 +47,8 @@ int main()
   char spaced[] = "two words";
   std::string long_text(100000, 'x');
   char *raw[] = {program, empty, spaced, long_text.data(), nullptr};
+  if (vix::args(0, raw).begin() != vix::args(0, raw).end())
+    return 8;
   if (!vix::args(1, raw).empty())
     return 2;
 
@@ -61,8 +63,11 @@ int main()
     if (item != a[seen++])
       return 4;
   }
-  if (seen != 3 || allocations != before)
+  if (seen != 3 || std::ranges::distance(a) != 3 || allocations != before)
     return 5;
+  auto cursor = a.begin();
+  if (*cursor++ != "" || *cursor != "two words")
+    return 9;
 
   spaced[0] = 'T';
   if (a[1] != "Two words")

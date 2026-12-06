@@ -38,6 +38,16 @@ jobs:
             cmake --build "args-$config" --config "$config" --target vix_standard_args_check --parallel 2
             ctest --test-dir "args-$config" -C "$config" --output-on-failure -R '^vix_standard_args_'
           done
+      - name: Verify installed and relocated SDK consumers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B args-sdk -DVIX_BUILD_TESTS=ON \
+            -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_NETWORK=OFF \
+            -DVIX_ENABLE_INSTALL=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build args-sdk --config Release --parallel 2
+          ctest --test-dir args-sdk -C Release --output-on-failure \
+            -R '^vix_sdk_package_consumer_test$'
   musl:
     strategy:
       fail-fast: false
@@ -67,3 +77,66 @@ jobs:
                 ctest --test-dir "args-musl-$config" --output-on-failure -R "^vix_standard_args_"
               done
             '
+  android:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            triple: aarch64-linux-android21
+          - abi: x86_64
+            triple: x86_64-linux-android21
+    name: Args Android compile ${{ matrix.abi }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: android-actions/setup-android@v4.0.4
+        with:
+          cmdline-tools-version: '15859902'
+          packages: 'platform-tools'
+      - run: sdkmanager "ndk;27.2.12479018"
+      - name: Compile standalone header without exceptions
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/${{ matrix.triple }}-clang++"
+          "$compiler" -std=c++20 -fno-exceptions -Wall -Wextra -Werror -pedantic \
+            -Istandard/include -c standard/tests/args/noexcept_usage.cpp \
+            -o "$RUNNER_TEMP/args.o"
+          "$compiler" -std=c++20 -fno-exceptions -Wall -Wextra -Werror -pedantic \
+            -Istandard/include -c standard/tests/args/multi_tu.cpp \
+            -o "$RUNNER_TEMP/args-umbrella.o"
+          echo "Cross-compilation only; Android runtime evidence is not claimed."
+  wasi:
+    name: Args WASI Preview 2 runtime
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install verified wasi-sdk 34.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/wasi-sdk-34.0-x86_64-linux.tar.gz"
+          curl --fail --location --retry 3 \
+            https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz \
+            -o "$archive"
+          echo 'b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  '"$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/wasi-sdk"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
+          echo "VIX_WASI_SDK_ROOT=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
+      - name: Install pinned Wasmtime
+        run: cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
+      - name: Build and run exception-free Args tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          wasmtime="$RUNNER_TEMP/wasmtime/bin/wasmtime"
+          test "$("$wasmtime" --version)" = 'wasmtime 49.0.3'
+          cmake -S standard -B args-wasi -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/domains/network/wasi-sdk-p2-toolchain.cmake" \
+            -DVIX_WASI_SDK_ROOT="$VIX_WASI_SDK_ROOT" \
+            -DCMAKE_CROSSCOMPILING_EMULATOR="$wasmtime;run" \
+            -DVIX_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build args-wasi --target vix_standard_args_check --parallel 2
+          ctest --test-dir args-wasi --output-on-failure --timeout 60 \
+            -R '^vix_standard_args_'

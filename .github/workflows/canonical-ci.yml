@@ -2,7 +2,7 @@ name: Canonical Vix CI
 
 "on":
   push:
-    branches: [next, "experimental/**", "integration/**", "!integration/input-qualification"]
+    branches: [next, "experimental/**", "integration/**", "!integration/input-qualification", "!integration/args-qualification"]
   pull_request:
     branches: [main, next]
   workflow_dispatch:
