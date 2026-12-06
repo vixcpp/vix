@@ -39,6 +39,10 @@ jobs:
         run: |
           set -euo pipefail
           pinned="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
+          if git -C modules/cli fetch --no-tags origin "refs/heads/$GITHUB_REF_NAME" &&
+             git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD; then
+            exit 0
+          fi
           git -C modules/cli fetch --no-tags origin refs/heads/integration/phase6-native-qualification
           git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
       - name: Provision verified OpenSSL 3.5.9
@@ -164,6 +168,10 @@ jobs:
         run: |
           set -euo pipefail
           pinned="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
+          if git -C modules/cli fetch --no-tags origin "refs/heads/$GITHUB_REF_NAME" &&
+             git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD; then
+            exit 0
+          fi
           git -C modules/cli fetch --no-tags origin refs/heads/integration/phase6-native-qualification
           git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
       - uses: ilammy/msvc-dev-cmd@v1
