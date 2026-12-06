@@ -13,7 +13,7 @@ jobs:
       matrix:
         include:
           - {name: linux-x86_64-asan-ubsan, os: ubuntu-24.04, sanitize: true}
-          - {name: macos-arm64, os: macos-14, sanitize: false}
+          - {name: macos-arm64, os: macos-15, sanitize: false}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -41,3 +41,166 @@ jobs:
         with:
           name: network-${{ matrix.name }}
           path: network-investigation/Testing/Temporary/
+
+  diagnostics-native:
+    name: Diagnostics and process observation (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64-glibc
+            runner: ubuntu-24.04
+          - name: linux-arm64-glibc
+            runner: ubuntu-24.04-arm
+          - name: macos-x86_64
+            runner: macos-15-intel
+          - name: macos-arm64
+            runner: macos-15
+          - name: windows-x86_64-msvc
+            runner: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify pinned CLI commit is reachable from its remote
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
+          if git -C modules/cli fetch --no-tags origin "refs/heads/$GITHUB_REF_NAME" &&
+             git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD; then
+            exit 0
+          fi
+          git -C modules/cli fetch --no-tags origin refs/heads/integration/phase6-native-qualification
+          git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: Install Windows OpenSSL build prerequisites
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install strawberryperl nasm --yes --no-progress
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            $nasm = Get-ChildItem -Path "$env:ProgramFiles/NASM", "$env:ChocolateyInstall/lib/nasm" `
+              -Filter nasm.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $nasm) { throw 'NASM was installed by Chocolatey but nasm.exe could not be located' }
+            $nasmPath = $nasm.FullName
+          } else {
+            $nasmPath = (Get-Command nasm).Source
+          }
+          $nasmBin = Join-Path $env:RUNNER_TEMP 'nasm-bin'
+          New-Item -ItemType Directory -Force $nasmBin | Out-Null
+          Copy-Item -Force $nasmPath (Join-Path $nasmBin 'nasm.exe')
+          Add-Content $env:GITHUB_PATH $nasmBin
+          & (Join-Path $nasmBin 'nasm.exe') -v
+      - name: Provision verified OpenSSL 3.5.9 on POSIX
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/openssl-3.5.9.tar.gz"
+          curl --fail --location --silent --show-error \
+            https://www.openssl.org/source/openssl-3.5.9.tar.gz --output "$archive"
+          echo '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a  '"$archive" \
+            | shasum -a 256 --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          prefix="$RUNNER_TEMP/openssl-install"
+          cd "$RUNNER_TEMP/openssl-3.5.9"
+          ./config no-shared no-tests --prefix="$prefix" --libdir=lib
+          make -j2
+          make install_sw
+          "$prefix/bin/openssl" version
+          echo "OPENSSL_ROOT_DIR=$prefix" >> "$GITHUB_ENV"
+      - name: Provision verified OpenSSL 3.5.9 with MSVC
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'openssl-3.5.9.tar.gz'
+          Invoke-WebRequest -Uri 'https://www.openssl.org/source/openssl-3.5.9.tar.gz' -OutFile $archive
+          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+          if ($hash -ne '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a') { throw "Unexpected OpenSSL source hash: $hash" }
+          tar -xzf $archive -C $env:RUNNER_TEMP
+          $source = Join-Path $env:RUNNER_TEMP 'openssl-3.5.9'
+          $prefix = Join-Path $env:RUNNER_TEMP 'openssl-install'
+          Push-Location $source
+          perl Configure VC-WIN64A no-shared no-tests "--prefix=$prefix" --libdir=lib
+          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL Configure failed' }
+          nmake
+          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL build failed' }
+          nmake install_sw
+          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL install failed' }
+          Pop-Location
+          & (Join-Path $prefix 'bin/openssl.exe') version
+          $cmakePrefix = $prefix -replace '\\', '/'
+          Add-Content $env:GITHUB_ENV "OPENSSL_ROOT_DIR=$cmakePrefix"
+      - name: Provision zlib for the native MSVC CLI build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vcpkg = (Get-Command vcpkg -ErrorAction Stop).Source
+          $vcpkgRoot = Split-Path $vcpkg
+          $env:VCPKG_ROOT = $vcpkgRoot
+          & $vcpkg install --classic zlib:x64-windows --disable-metrics --vcpkg-root $vcpkgRoot
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg zlib provisioning failed' }
+          $toolchain = Join-Path $vcpkgRoot 'scripts/buildsystems/vcpkg.cmake'
+          if (-not (Test-Path $toolchain)) { throw "vcpkg toolchain not found: $toolchain" }
+          $cmakeToolchain = $toolchain -replace '\\', '/'
+          Add-Content $env:GITHUB_ENV "VIX_VCPKG_TOOLCHAIN=$cmakeToolchain"
+      - name: Build native Vix CLI, installer, and release utility
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -S modules/cli -B cli-build -DCMAKE_BUILD_TYPE=Release \
+              -DVIX_CLI_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_TESTS=OFF \
+              -DVIX_REQUESTS_BUILD_EXAMPLES=OFF -DVIX_CORE_WITH_UI=OFF \
+              -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
+              -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
+              -DCMAKE_TOOLCHAIN_FILE="$VIX_VCPKG_TOOLCHAIN" -DVCPKG_TARGET_TRIPLET=x64-windows
+          else
+            cmake -S modules/cli -B cli-build -DCMAKE_BUILD_TYPE=Release \
+              -DVIX_CLI_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_TESTS=OFF \
+              -DVIX_REQUESTS_BUILD_EXAMPLES=OFF -DVIX_CORE_WITH_UI=OFF \
+              -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
+              -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
+          fi
+          cmake --build cli-build --config Release --target vix_cli --parallel 2
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cli=cli-build/vix.exe; installer=cli-build/Release/vix-installer.exe; release=cli-build/Release/vix-release-tool.exe
+          else
+            cli=cli-build/vix; installer=cli-build/vix-installer; release=cli-build/vix-release-tool
+          fi
+          "$cli" --version
+          "$cli" --help >/dev/null
+      - name: Qualify internal diagnostic foundations on native runners
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S modules/cli -B cli-build -DVIX_CLI_BUILD_TESTS=ON
+          cmake --build cli-build --config Release --parallel 2 --target \
+            vix_cli_diagnostic_foundations_tests \
+            vix_cli_sanitizer_evidence_tests \
+            vix_cli_clang_gcc_parser_tests \
+            vix_cli_native_package_command_runtime_tests
+          ctest --test-dir cli-build -C Release --output-on-failure \
+            -R '^vix_cli_(diagnostic_foundations|sanitizer_evidence|clang_gcc_parser|native_package_command_runtime)_tests$'
+          cmake -S modules/engine -B diagnostics-engine \
+            -DCMAKE_BUILD_TYPE=Release -DVIX_ENGINE_BUILD_TESTS=ON \
+            -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_FALLBACK="$PWD/cli-build/_deps/nlohmann_json_fallback-src"
+          cmake --build diagnostics-engine --config Release --parallel 2 --target \
+            vix_engine_process_tests vix_engine_process_observation_tests
+          ctest --test-dir diagnostics-engine -C Release --output-on-failure \
+            -R '^vix_engine_process(_observation)?_tests$'
+      - name: Qualify real direct-source runtime reports on POSIX
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          ctest --test-dir cli-build -C Release --output-on-failure -R '^vix_cli_(run_sanitized_output|run_execution_paths_contract)$'
