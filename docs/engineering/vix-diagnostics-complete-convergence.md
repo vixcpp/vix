@@ -84,6 +84,12 @@ The private native/external fixture runner produced 16 compiler/linker/warning c
 
 ## Exact blockers before final qualification
 
+### Network timeout investigation (continuation from `3dfcb86`)
+
+Run 47669974053 independently timed out `vix_network_phase2d_test` after 180 seconds in Linux x86_64 ASan/UBSan and macOS ARM64 Foundation jobs. These failures are unresolved, not classified as harmless or environmental. The fixture uses blocking native peer socket calls, coroutine completion waits, provider shutdown, and a spawned contract-violation child. Source inspection covered those paths and Network continuation-pool retirement in `domains/network/src/Engine.cpp`. The hosted output did not identify the active phase, so `set_phase()` now emits and flushes its existing phase label to stderr. Assertions and timeout are unchanged; no production Network correction is claimed.
+
+The current local sanitizer target was rebuilt and executed outside the ptrace sandbox with leak detection enabled: 20/20 repetitions passed in 2.54 seconds, followed by 500/500 in 62.93 seconds, using the unchanged 180-second limit. Raw stress output is retained at `.vix/diagnostics-research/phase5c-network-repeat.log`. This does not reproduce or resolve the two hosted stalls. The next targeted hosted reproduction must retain phase output and, if stalled, capture thread stacks before termination. macOS runtime reproduction remains outstanding.
+
 1. Corroborated sanitizer destinations must be connected to actual runtime child ownership, including multiple recovering findings, UBSan exact columns, ASan allocation/free and TSan conflicting locations. The current shell/PTY wrapper does not expose a verified direct instrumented child PID for report correlation. A report inspection cap does not limit disk growth.
 2. Remaining operational, watch, history, test and runtime routes still use legacy rendering or merged/unbounded capture. Completing them requires per-route migration and end-to-end checks; no claim of one authoritative production renderer is warranted.
 3. Windows MSVC and macOS x86_64 diagnostic results on the final workflow revision remain pending. Linux ARM64 and macOS ARM64 focused steps passed in run 47667512985. Hosted runs exposed and corrected an inaccessible Engine gitlink, a stale CLI branch check, missing Apple `std::stop_token`, an MSVC macro collision, Release-disabled contract assertions, MSVC C4996 in the renderer and duplicate dependency fetching. No result is inferred from prepared jobs or POSIX behavior.

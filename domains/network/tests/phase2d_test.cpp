@@ -37,6 +37,8 @@ namespace
   void set_phase(const char *phase) noexcept
   {
     active_phase.store(phase);
+    std::fprintf(stderr, "vix_network_phase2d_test: %s\n", phase);
+    std::fflush(stderr);
   }
 
   [[noreturn]] void phase2d_terminate_handler() noexcept
