@@ -31,4 +31,8 @@ int main(){
  auto k=with_file("a\r\n",[](input_detail::Reader&r){return r.line();});assert(k&&k.value()=="a");
  auto l=with_file("+1",[](input_detail::Reader&r){return r.integer<int>();});assert(!l&&l.error().identity()==input_error::invalid_syntax);
  auto m=with_file("hello world",[](input_detail::Reader&r){return r.token<std::string>();});assert(m&&m.value()=="hello");
+ auto n=with_file(std::string(1024*1024+1,'t')+" next",[](input_detail::Reader&r){auto x=r.token<std::string>();assert(!x&&x.error().identity()==input_error::resource_limit);return r.token<std::string>();});assert(n&&n.value()=="next");
+ auto o=with_file(std::string(1024*1024-1,'a')+"\r\n",[](input_detail::Reader&r){return r.line();});assert(o&&o.value().size()==1024*1024-1);
+ auto p=with_file(std::string(1024*1024,'a')+"\r\n",[](input_detail::Reader&r){return r.line();});assert(!p&&p.error().identity()==input_error::resource_limit);
+ auto q=with_file("bare\r",[](input_detail::Reader&r){return r.line();});assert(q&&q.value()=="bare\r");
 }

@@ -55,6 +55,7 @@ public:
   }
   template<class T> Result<T> floating(std::string_view p={}){
 #if defined(__APPLE__) && defined(_LIBCPP_VERSION)
+    (void)p;
     static_assert(!std::is_same_v<T,T>, "floating-point vix::input is unavailable with this macOS libc++: floating std::from_chars is absent");
     return make_error(input_error::invalid_syntax);
 #else
