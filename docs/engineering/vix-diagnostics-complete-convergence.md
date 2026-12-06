@@ -37,6 +37,17 @@ Native backend logs are replaced for the selected build context on the next invo
 
 Sanitizer report directories remain private per invocation, with exact child ownership, safe artifact inspection and bounded retained/inspected evidence. Normal teardown attempts cleanup. Forced termination, host failure or cleanup failure can leave stale directories: subsequent invocations neither adopt them nor treat them as evidence. Manual removal must establish ownership and inactivity; no broad shared-temp sweep is introduced. A 16 MiB inspection limit is **not a disk quota**. Runtime report growth remains unbounded while the instrumented process runs. No global file-size restriction is applied to the application. PTY text/terminal transformations remain distinct from binary pipe capture.
 
+### Actual terminal capture at CLI 9fe78fe
+
+`vix run --not-a-vix-option` exits **2**, with empty stdout and this exact stderr:
+
+```text
+error[A0000]: Unknown run option: --not-a-vix-option
+  = help: Use: vix run --help
+```
+
+The corresponding build command has the same code/help structure and exit 2. Unknown top-level commands exit 1 with `error[A0000]: unrecognized subcommand`. Captures are retained in `phase5c-final-gates-terminal-captures.json`. The refreshed source-level inventory is `phase5c-final-gates-emission-inventory.json`; ordinary stderr and raw evidence entries are not automatically diagnostic defects.
+
 ### Executed focused validation and remaining gates
 
 - Linux Engine process/observation: **2/2 passed**, 1.21 s (`phase5c-env-tests.log`). This does not execute Windows environment code.
@@ -48,6 +59,14 @@ Sanitizer report directories remain private per invocation, with exact child own
 - Windows native qualification is not counted as passing. The workflow now tests Engine environment isolation and the real runtime-control adapter before expensive CLI dependency provisioning. Full CLI native/script binary stream, stdin, argument/environment/cwd, exit and console tests follow in the same focused workflow.
 
 Exact current terminal behavior includes ordinary `program exited with status 7` for fake-sanitizer application failure, semantic capture-incompleteness diagnostics for bounded query overflow, and parent-owned setup diagnostics with the original errno. Raw regression captures remain local under `.vix/diagnostics-research/`; genuine sanitizer renderings from accepted prior revisions are preserved below.
+
+Updated local source validation: the first post-commit sandbox rerun failed because LeakSanitizer explicitly rejected ptrace, not because the healthy fixture emitted a sanitizer finding. This blocked execution is retained in `phase5c-gates-commit-real.log`. The authorized untraced rerun, with leak detection unchanged, passed **4/4**, 16.47 s (`phase5c-gates-commit-real-untraced.log`). Neither run is hidden or relabeled.
+
+Current qualification revision: canonical **b5171b4debee083e33f0e1241dfabc7f246e4f19**, CLI **9fe78fe**, Engine **64b42a6**. Submodule commits were pushed and reachable before the canonical branch. Focused run [47697161421](https://github.com/vixcpp/vix/actions/runs/47697161421) is in progress; no result is inferred from job creation. Network and unrelated foundation campaigns were skipped.
+
+Windows job **146232687166** at b5171b4 now passed both Engine tests (**2/2**), including explicit empty environment isolation and overrides through execute/observe. The early runtime-control link then failed because the manually compiled fixture used the default static CRT while the CMake Engine library used `/MD`. The qualification command is corrected to `/MD`; no library conflict suppression is used. This fixture link failure does not qualify runtime-control execution. The workflow change is included in scope detection so its correction is actually exercised.
+
+The final location-parser probe also passed Clang ASan/UBSan/LeakSanitizer with leak detection enabled (`phase5c-final-suffix-asan-tests.log`). An initial isolated link omitted the existing Env library; the corrected command links it, with no production dependency change.
 
 **Remaining review gates:** execute the corrected Windows location/environment tests and real command fixtures; qualify the changed sources on all five native runners; review provisional catalog assignments. Resource limitations above remain explicit and must not be marketed as bounded disk growth or nonblocking sinks. Phase 6 readiness is not claimed.
 

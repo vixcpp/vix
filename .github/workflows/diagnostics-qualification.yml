@@ -57,7 +57,7 @@ jobs:
       - id: scope
         shell: bash
         run: |
-          if git diff --quiet HEAD^ HEAD -- modules/cli modules/engine; then
+          if git diff --quiet HEAD^ HEAD -- modules/cli modules/engine .github/workflows/diagnostics-qualification.yml; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
           else
             echo 'changed=true' >> "$GITHUB_OUTPUT"
@@ -120,7 +120,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Engine process qualification failed' }
           # Compile the existing private adapter fixture without provisioning
           # unrelated CLI HTTP dependencies. Full CLI execution follows below.
-          cl /nologo /std:c++20 /EHsc /W4 /WX /O2 /I modules/cli/include /I modules/engine/include /I modules/env/include modules/cli/tests/WindowsRuntimeControlTests.cpp modules/cli/src/commands/run/RunProcess.cpp modules/cli/src/diagnostics/Diagnostic.cpp modules/cli/src/diagnostics/Catalog.cpp modules/cli/src/diagnostics/Presentation.cpp /Fe:diagnostics-engine/runtime-control.exe /link diagnostics-engine/Release/vix_engine.lib
+          cl /nologo /std:c++20 /EHsc /W4 /WX /O2 /MD /I modules/cli/include /I modules/engine/include /I modules/env/include modules/cli/tests/WindowsRuntimeControlTests.cpp modules/cli/src/commands/run/RunProcess.cpp modules/cli/src/diagnostics/Diagnostic.cpp modules/cli/src/diagnostics/Catalog.cpp modules/cli/src/diagnostics/Presentation.cpp /Fe:diagnostics-engine/runtime-control.exe /link diagnostics-engine/Release/vix_engine.lib
           if ($LASTEXITCODE -ne 0) { throw 'Runtime control adapter compile failed' }
           & diagnostics-engine/runtime-control.exe
           if ($LASTEXITCODE -ne 0) { throw 'Runtime control adapter failed' }
