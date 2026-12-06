@@ -1,0 +1,43 @@
+name: Focused diagnostics qualification
+"on":
+  push:
+    branches: [integration/diagnostics-qualification]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  network-stall:
+    name: Network phase2d (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: linux-x86_64-asan-ubsan, os: ubuntu-24.04, sanitize: true}
+          - {name: macos-arm64, os: macos-14, sanitize: false}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Configure targeted Network test
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ '${{ matrix.sanitize }}' == true ]]; then
+            flags+=("-DCMAKE_CXX_FLAGS=-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined" "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined")
+          fi
+          cmake -S . -B network-investigation -DCMAKE_BUILD_TYPE=Debug -DVIX_BUILD_TESTS=ON -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_NETWORK=ON -DVIX_ENABLE_WARNINGS=ON "${flags[@]}"
+          cmake --build network-investigation --parallel 2 --target vix_network_phase2d_test
+      - name: Observe instrumented phases with unchanged timeout
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctest --test-dir network-investigation -V -R '^vix_network_phase2d_test$' --repeat until-fail:10 --timeout 180
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: network-${{ matrix.name }}
+          path: network-investigation/Testing/Temporary/
