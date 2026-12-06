@@ -65,8 +65,9 @@ These numbers are not published or frozen. The precise rule predicates, descript
 | Direct-source compilation | Shared adapter reached; one missing-header case executed. | Qualify all equivalent semantic cases and its capture bounds. |
 | Native build graph, warning history, watch | Graph warnings call shared adapter; other history/watch presentation remains local. | Migrate remaining watch/history routes without losing progress. Public `vix build --warnings` is rejected by option normalization and was not added. |
 | Native install manifest/package/Registry/argument issues | Representative structured adapters from Phase 5B. | Cover all issue variants and other command handlers; preserve domain codes. |
-| Toolchain discovery, generic CMake configure, installer, SDK, filesystem/process errors | Existing `Style`/`Ui`/command-local errors. | Migrate Vix-owned semantic failures, retaining technical evidence and legitimate progress. |
-| Direct-source and `RunCommand::run_executable_direct` POSIX runtime | Owned direct `execv`, PID-bound private reports, semantic ASan/UBSan/TSan, negative fake-text coverage. | CMake-backed `RunScript` POSIX fallback now uses the same owned launch (see continuation below); native `run_native_project`, Windows and watch variants still need equivalent integration. PTY stdout remains terminal semantics. |
+| CMake configuration and CMake-origin toolchain/package/linker failures | Existing specialized CMake classifiers now construct one semantic finding and call `present_diagnostic` once. | Broader command-local toolchain, installer, SDK, filesystem/process paths remain; see continuation. |
+| Installer, SDK, generic operational/CLI validation | Remaining `Style`/`Ui`/command-local paths. | Preserve structured identities while migrating the source census. |
+| Direct-source and `RunCommand::run_executable_direct` POSIX runtime | Owned direct `execv`, PID-bound private reports, semantic ASan/UBSan/TSan, negative fake-text coverage. | CMake-backed `RunScript` POSIX fallback now uses the same owned launch (see continuation below); the POSIX native `run_native_project` command also uses it now; Windows, hook-less orchestration and watch variants still need equivalent integration. PTY stdout remains terminal semantics. |
 | Native test CTest process failure | One CTest output plus one `R0000` semantic summary. | Migrate structured test issues and verify all native test modes. |
 | External CTest (`run_normalized_cmake_tests`, both branches) | Engine `observe`, separate incremental stream forwarding, 64 KiB combined retained prefix; one semantic process summary. | Sink callbacks can block; cancellation plumbing is not added by this adapter. |
 | Windows runtime and non-passthrough `RunScript` | Legacy and/or merged/unbounded capture paths. | Separate streams, bound retention, migrate Vix-owned semantic errors. |
@@ -142,10 +143,6 @@ error[R0002]: runtime error: signed integer overflow: 2147483647 + 2 cannot be r
   --> $FIXTURE/recovering.cpp:6:31
   = note: signed overflow is undefined behavior
   = help: use wider integer types or check bounds before arithmetic
-error[R0002]: runtime error: signed integer overflow: 2147483647 + 2 cannot be represented in type 'int'
-  --> $FIXTURE/recovering.cpp:6:31
-  = note: signed overflow is undefined behavior
-  = help: use wider integer types or check bounds before arithmetic
 ```
 
 **tsan**
@@ -193,7 +190,7 @@ Run **47674629393** also executes CLI and Engine diagnostic foundations on Linux
 
 The refreshed emission census is `.vix/diagnostics-research/phase5c-emission-paths.txt`; it intentionally includes legitimate help/progress/program output as well as diagnostics and is not misrepresented as a count of defects. The authoritative route inventory above remains the classification record. Specifically:
 
-- `NativeDevelopmentRuntime.cpp::run_native_project` still uses its merged `execute` result without observed PID/signal/stream metadata; its command route cannot yet use the direct-child report proof.
+- The POSIX native `run_native_project` command now supplies an owned-child launch callback. Hook-less orchestration and the Windows command remain on merged `execute`; they do not receive the direct-child report proof.
 - `RunScript.cpp::run_script_binary_posix` now has owned-child report integration, validated below. Windows runtime still lacks it and must not receive wrapper-PID diagnoses.
 - Compiler `ErrorPipeline::tryHandle`, `IErrorRule::handle` and `ITemplateErrorRule::handle` now delegate to semantic construction and `present_diagnostic`; all 51 rule-local renderers are retired with compatibility tests. Specialized legacy **runtime** rule `handle` methods still render locally when explicitly invoked with corroboration. Their full interpretation inventory is not yet adapted to semantic data.
 - Native package/manifest/Registry adapters remain representative, not exhaustive. Toolchain, installer/SDK, generic operational errors, watch/history and command-validation `Style`/`Ui` callers remain in the migration inventory.
@@ -220,3 +217,74 @@ CLI `8bdf7523086216291c2d0017ae207ac00c352385` migrates `run_script_binary_posix
 The extended `RunSanitizedOutputCliTest.sh` uses a local compiled-dependency fixture to select the existing CMake fallback without network access or new CLI flags. It verifies a genuine UAF produces exactly one R0001 with allocation/deallocation roles; fake sanitizer text remains ordinary stdout/stderr with exit 7; and literal arguments, stdin, working directory and stream identity survive. The expanded executable passed **1/1 in 7.41 seconds**, outside the ptrace sandbox with leak detection enabled. Five affected foundation, presentation-boundary, build-parity, test-command and execution-path regressions passed **5/5 in 7.28 seconds**. The strict incremental CLI build emitted no warnings. A separate retained capture under `.vix/diagnostics-research/script-owned-fixture/` records `mode=line`, the literal argument `$HOME ; value`, and genuine ASan exit **134**, raw evidence plus one semantic R0001. Its initial sandbox run hit the documented LeakSanitizer ptrace restriction and is not counted as a pass.
 
 Hosted run **47677262942** at canonical `6a81f74` / CLI `f3c44bc` has now passed Linux x86_64, Linux ARM64 and macOS ARM64, including real runtime tests. The macOS result verifies the Apple initialization correction on that exact revision. macOS x86_64 and Windows were still pending at this observation. Run **47677947380** at canonical `543e7ab` / CLI `88ccb32` includes the Windows environment-helper correction: both targeted Network jobs passed ten repetitions again; its five diagnostic jobs were still running. Neither run contains the subsequent CMake-script correction `8bdf752`; it requires its own hosted revision. The original Network stalls remain unexplained despite these non-reproductions. No timeout, assertion, or leak check was weakened.
+
+
+### Native-project runtime and concise presentation continuation (after b2d76db)
+
+The POSIX native `run` command now supplies the existing structured owned-child runner to `NativeDevelopmentRuntime::run_native_project` through its orchestration hook. Build selection and artifact ownership remain native-domain responsibilities; terminal and diagnostic policy remain at the command boundary. The production command no longer uses the merged `execute` result or speculative raw-text runtime interpreter. The callback preserves the actual exit code, process ID, terminating signal and evidence-completeness result. Program output is forwarded once; native build output remains separately owned. The legacy hook-less orchestration API and Windows command still need observation migration; this is not a claim that every caller has migrated.
+
+Recognized sanitizer findings now use concise titles (`use of freed heap memory`, `signed integer overflow`, `data race`). Known sanitizer-library or system-header stack frames yield to the first reported non-runtime frame within each semantic role. This is selection from reported positions, not a heuristic source search or a guarantee that every non-runtime path is user-owned. Unknown columns remain absent. Default presentation does not replay a recognized full report; existing `--verbose` exposes the inspected original report. Unknown or incompletely interpreted findings retain raw fallback. Evidence is still cleaned after the invocation; verbose output must be captured during that invocation, and no durable evidence archive or hard report disk quota is claimed.
+
+The previously shown third R0002 block was a **documentation duplication**, not an execution defect: `.vix/diagnostics-research/phase5c-owned-runtime/recovering.stderr` contains two headings, at lines 13 and 17. The historical example above is corrected. The regression continues to require exactly two findings; it does not collapse genuinely distinct overflows.
+
+Actual native-project captures under `.vix/diagnostics-research/phase5c-native-runtime/` produced ASan exit **134**, TSan exit **66**, recovering UBSan exit **0** with two findings, and fake-report exit **7** without sanitizer classification. ASan selected application lines 4 (access), 3 (free), and 2 (allocation); TSan selected application lines 4 and 3 for the conflicting accesses. Native stdin/argument/cwd/stream-preservation fixtures also passed. The first focused selection passed **3/3 in 12.94 seconds**, including the extended direct/CMake/native runtime executable. The final metadata/boundary unit selection passed **3/3 in 0.17 seconds**. The native fast-path regression initially expected old raw sanitizer wording; its assertion now requires one semantic R0001 heading and absence of raw-report replay, consistent with the approved presentation change. Final rerun results are recorded below.
+
+At the latest observation, runs **47677947380** (canonical `543e7ab`) and **47678786667** (canonical `b2d76db`) both passed Linux x86_64, Linux ARM64 and macOS ARM64 diagnostics; Windows and macOS x86_64 were still running. These results do not qualify the changes in this continuation. Network passed on both runs, but its historical stalls remain unexplained. The focused workflow now reruns that investigation only for relevant Network/Standard/build-root changes or explicit workflow dispatch; diagnostic-only pushes no longer repeat it.
+
+
+### CMake classifier convergence and final focused verification
+
+All existing specialized `CMakeBuildErrors` classifiers retain their match ordering and extraction logic but now populate a caller-owned semantic `Diagnostic`. Their local ANSI/header/field/hint renderers and the separate unresolved-symbol BuildStyle call are retired. One compatibility boundary invokes `present_diagnostic`. The existing catalog supplies category fallbacks and recognized compiler/header, unresolved/duplicate-symbol, missing-CMakeLists and compiler-missing identities; no new numeric assignments were added. Source-like extracted text is retained as notes where the classifier has not established structured coordinates. No column or excerpt is fabricated.
+
+Parsing receives at most **1 MiB** of input before regex/extraction. Truncation is explicit on a recognized finding. The existing semantic text/note budgets reject oversized presentation data, producing an incomplete-interpretation message pointing to the backend log. This caps this classifier's input and retained semantic fields, not all caller capture or raw-log disk growth. Existing backend evidence ownership remains unchanged.
+
+The classifier executable passed **238 checks**, including preserved specialized explanations, ordering and negative classifications, plus semantic headings, absence of legacy hints/ANSI, oversized-input incompleteness and control-character escaping. The expanded architectural check rejects independent terminal writes and BuildStyle/Style dependencies in the classifier and requires exactly one presentation call. Final focused CTest selection passed **9/9 in 27.45 seconds**. The strict GCC 13 Debug CLI rebuild emitted no warnings. A standalone GCC `-O1 -fsanitize=address,undefined -Werror` build failed on libstdc++ `std::regex` `maybe-uninitialized` diagnostics; that result is retained, not waived. The identical focused foundation sources built warning-free with **Clang 17.0.6** and passed ASan, UBSan and LeakSanitizer outside the ptrace sandbox, without suppressions. One intermediate attempted executable run overlapped relinking and returned permission denied; only the completed-binary runs count as verification.
+
+The new native orchestration CI target uses always-on runtime checks in Release, preserving its compile-time `static_assert` contracts. Focused hosted jobs now include native orchestration and CMake classifier tests; actual runtime POSIX tests already include the new native fixtures. Pending hosted jobs do not qualify these new commits.
+
+### Exact remaining Windows and convergence gates
+
+Windows Engine observation already supports independent pipe draining, direct process ID, termination status and a borrowed atomic cancellation request. The CLI Windows `RunProcess` path still uses merged `CreateProcess` capture and discards `cancelForWatch`, timeout and `RuntimeLaunch`; `run_executable_direct` still uses `system`. Bridging command cancellation/console ownership to Engine observation is unfinished. `SanitizerEvidence.cpp` explicitly returns unsupported on Windows, so its POSIX ownership checks cannot be advertised there. No MSVC/Clang/GCC sanitizer equivalence or Windows runtime-attribution qualification is claimed.
+
+Remaining production migration includes those Windows paths, hook-less native orchestration, legacy runtime-rule compatibility renderers, general command validation, installer/SDK/Registry/package routes outside the existing adapters, and watch/warning-history output. Native build disk logs and sanitizer report disk growth remain unbounded, synchronous sinks can block, and interactive stdout retains PTY byte transformations. Phase 5C remains open; successful focused tests do not establish complete convergence or Phase 6 readiness.
+
+### Continuation commits and terminal captures
+
+Native runtime/presentation: CLI `f400e51`. CMake classifier convergence: CLI `0cfdde8`. Engine remains `bf2f87ae8039ded72c68495fbb4e5a26a2b73881`. The canonical revision is the commit containing this report and the pinned CLI gitlink. The final always-on native orchestration test passed **1/1 in 0.14 seconds** after conversion; the preceding nine-test suite is recorded separately.
+
+**Actual native use_after_free stderr** (only the fixture root is abbreviated):
+
+```text
+error[R0001]: use of freed heap memory
+  --> $FIXTURE/use_after_free/main.cpp:4
+  = related (deallocation): deallocation
+  --> $FIXTURE/use_after_free/main.cpp:3
+  = related (allocation): allocation
+  --> $FIXTURE/use_after_free/main.cpp:2
+  = help: check dangling pointers and ownership
+  = help: prefer smart pointers and avoid storing raw pointers/views into freed storage
+```
+
+**Actual native recovering stderr** (only the fixture root is abbreviated):
+
+```text
+error[R0002]: signed integer overflow
+  --> $FIXTURE/recovering/main.cpp:5:30
+  = note: signed overflow is undefined behavior
+  = help: use wider integer types or check bounds before arithmetic
+error[R0002]: signed integer overflow
+  --> $FIXTURE/recovering/main.cpp:6:31
+  = note: signed overflow is undefined behavior
+  = help: use wider integer types or check bounds before arithmetic
+```
+
+**Actual native race stderr** (only the fixture root is abbreviated):
+
+```text
+error[R0003]: data race
+  --> $FIXTURE/race/main.cpp:4
+  = related (conflicting access): conflicting access
+  --> $FIXTURE/race/main.cpp:3
+  = related (thread creation): thread creation
+  --> $FIXTURE/race/main.cpp:4
+```

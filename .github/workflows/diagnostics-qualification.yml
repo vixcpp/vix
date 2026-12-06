@@ -7,6 +7,8 @@ permissions:
   contents: read
 jobs:
   network-stall:
+    needs: diagnostic-scope
+    if: github.event_name == 'workflow_dispatch' || needs.diagnostic-scope.outputs.network_changed == 'true'
     name: Network phase2d (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -46,6 +48,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       changed: ${{ steps.scope.outputs.changed }}
+      network_changed: ${{ steps.scope.outputs.network_changed }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -58,6 +61,11 @@ jobs:
             echo 'changed=false' >> "$GITHUB_OUTPUT"
           else
             echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+          if git diff --quiet HEAD^ HEAD -- domains/network standard CMakeLists.txt; then
+            echo 'network_changed=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'network_changed=true' >> "$GITHUB_OUTPUT"
           fi
   diagnostics-native:
     needs: diagnostic-scope
@@ -209,9 +217,11 @@ jobs:
             vix_cli_runtime_diagnostics_tests \
             vix_cli_sanitizer_evidence_tests \
             vix_cli_clang_gcc_parser_tests \
-            vix_cli_native_package_command_runtime_tests
+            vix_cli_native_package_command_runtime_tests \
+            vix_cli_native_development_runtime_tests \
+            vix_cli_cmake_build_errors_tests
           ctest --test-dir cli-build -C Release --output-on-failure \
-            -R '^vix_cli_(diagnostic_foundations|sanitizer_evidence|clang_gcc_parser|native_package_command_runtime|runtime_diagnostics)_tests$|^vix_cli_diagnostic_presentation_boundary$'
+            -R '^vix_cli_(diagnostic_foundations|sanitizer_evidence|clang_gcc_parser|native_package_command_runtime|native_development_runtime|cmake_build_errors|runtime_diagnostics)_tests$|^vix_cli_diagnostic_presentation_boundary$'
           cmake -S modules/engine -B diagnostics-engine \
             -DCMAKE_BUILD_TYPE=Release -DVIX_ENGINE_BUILD_TESTS=ON \
             -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_FALLBACK="$PWD/cli-build/_deps/nlohmann_json_fallback-src"
@@ -219,7 +229,7 @@ jobs:
             vix_engine_process_tests vix_engine_process_observation_tests
           ctest --test-dir diagnostics-engine -C Release --output-on-failure \
             -R '^vix_engine_process(_observation)?_tests$'
-      - name: Qualify real direct-source runtime reports on POSIX
+      - name: Qualify real direct-source and native runtime reports on POSIX
         if: runner.os != 'Windows'
         shell: bash
         run: |
