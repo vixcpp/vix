@@ -1,8 +1,88 @@
-# Vix diagnostics Phase 5C: production convergence status
+# Vix diagnostics Phase 5C: production convergence review
 
-Status: **presentation implementation converged within the inventory below; final native qualification remains open.** The latest implementation starts at canonical `5e51a27`, CLI `7f8ad13`, Engine `c0609a7`. Exact resulting gitlinks are recorded by the canonical commit containing this report. Numeric diagnostic codes remain provisional. Earlier sections are historical evidence, not the current open-gate inventory.
+Status: **Phase 5C implementation and the five-platform focused native execution gate are complete within the documented scope. Ready for human review before Phase 6.** Diagnostic codes remain provisional; visual identity is unchanged. This is not full-suite release qualification, a warning-free build claim, sanitizer capability parity, or publication approval.
 
-## Authoritative current state: final implementation gates
+## Authoritative final state (2026-12-07)
+
+Tested canonical revision: **`b767b01bd3bb04cfab90ae161a59a053229cfd50`** on `next`, with CLI **`2b75e95b3776382c5bfeb015f4a5019f89dd5049`** and Engine **`64b42a60fcc1df4836001f974b1c397c5a85fd22`**. The report-only closure commit retains exactly these implementation/test/workflow revisions and is the proposed Phase 6 review baseline. No Phase 6 implementation has begun. Only authorized `integration/diagnostics-qualification` remote branches were updated; submodule commits were reachable before canonical pushes.
+
+Run [47775132421](https://github.com/vixcpp/vix/actions/runs/47775132421) completed successfully on all five native platforms:
+
+| Platform | Job | Foundation / Engine / pre-exec / real-command results |
+|---|---|---|
+| Linux x86_64 | 146480528543 | 10/10 (0.64 s); 2/2 (1.01 s); 1/1 (0.01 s); 4/4 (13.93 s) |
+| Linux ARM64 | 146480528571 | 10/10 (0.69 s); 2/2 (1.30 s); 1/1 (0.01 s); 4/4 (11.32 s) |
+| macOS ARM64 | 146480528599 | 10/10 (1.16 s); 2/2 (1.07 s); 1/1 (0.01 s); 4/4 (19.69 s) |
+| macOS x86_64 | 146480528494 | 10/10 (2.77 s); 2/2 (1.12 s); 1/1 (0.01 s); 4/4 (42.15 s) |
+| Windows x86_64 MSVC | 146480528557 | 10/10 (0.74 s); 2/2 (0.33 s); POSIX pre-exec inapplicable; runtime observation/control 2/2 (9.10 s) |
+
+Windows additionally passed the early Engine selection (2/2, 0.36 s) and the directly compiled runtime-control executable. These repeats are not additional unique test cases. Each POSIX job has 17 selected CTest entries; Windows has 14 unique entries, with early repeated checks. No selected test failure or timeout remains in the final run. Unrelated Network/Foundation and HTTP/TLS campaigns were not rerun.
+
+### Actual execution coverage
+
+`tests/WindowsRuntimeObservation.py` executed **both native Vix projects and CMake-backed scripts** through the real CLI. For each route it requires READY before supplying stdin, exact literal arguments containing spaces/quotes/shell metacharacters, an inherited environment value, the same existing working directory, exact application stderr, 300,000 bytes of stdout and a 300,000-byte stderr prefix containing NUL/LF, and actual exit status 7. A separate READY-gated invocation keeps stdin open while sending CTRL_BREAK: native exit 130 and script exit 0 preserve the existing distinct command contracts, with interruption progress and no false semantic runtime error. The fixture passed in **8.00 s**; success output is hidden by CTest's normal output-on-failure policy, so the hosted passing assertion result—not an invented terminal transcript—is the evidence.
+
+`WindowsRuntimeControlTests.cpp` passed in **1.09 s**: timeout returns public 124 while retaining native termination 130 and child identity/progress; readiness-gated cancellation returns 130, retains incomplete evidence, and emits no false operational failure. Engine process/observation tests cover empty-environment isolation, overrides, stream/process ownership and retirement. These focused cases do not prove every possible console topology or scheduling interleaving.
+
+The four POSIX real-command fixtures cover build diagnostic parity, execution paths (including companion artifacts), corroborated runtime sanitizer output and negative fake-report cases, and test-command output. The 10 foundation tests include semantic/catalog/renderer, bounded parser/capture, evidence ownership, domain adapters, runtime location/rule regressions, CLI validation and the presentation boundary. Accepted prior sanitizer and migration evidence remains applicable; this final focused matrix is not a new full sanitizer campaign.
+
+### Corrections that closed the native gate
+
+- CLI `772b67e`: launch-only hooks now resolve real CMake executable artifacts through existing `nameOnDisk` selection and validate backend ownership/file existence. Companion/debug artifacts no longer prevent native startup. A real-command regression reproduced the old failure before passing after the fix.
+- CLI `d2c14fd`: the Windows cwd fixture checks absolute directory identity with `samefile`, retaining the exact-directory requirement while accepting equivalent 8.3/long path spellings.
+- CLI `0004db3`: Windows script CMake configure/build use existing structured RuntimeLaunch/Engine observation instead of incompatible `cmd.exe`/CRT quoting and shell build redirection. Jobs use CMake `--parallel` for the selected Ninja backend. Instrumentation options remain intact.
+- CLI `2b75e95`: generated script source/dependency/include/library paths use generic filesystem separators. A minimal CMake reproduction confirmed native backslashes caused the reported `Invalid character escape '\U'`. The hosted final fixture verifies configure, build and execution with these corrections. Its USERPROFILE cache is isolated and bounded failure dumps include generated CMake files.
+
+Run 47761079732 is retained as the original completed evidence: four POSIX passes, Windows successful native CMake build followed by artifact-selection failure. Runs 47765066722, 47768566490 and 47772053367 exposed successive cwd-fixture, shell-launch and generated-path failures. They are not counted as Windows passes; detailed chronology below preserves each result.
+
+### Evidence and remaining limitations
+
+Full final hosted logs are retained locally at `.vix/diagnostics-research/phase5c-final-47775132421-logs.zip`, SHA-256 **`97c21aa69e47de40a47239a90aacd7308caf3d98f5d88e441be042c9be5c3a3f`**. Earlier failure logs and local before/after regressions remain under the same research directory. Private CLI artifacts are preserved.
+
+Windows sanitizer report attribution remains **unsupported**. Requested instrumentation/raw backend behavior is not evidence of corroborated report ownership; this fixture explicitly uses instrumentation off to qualify transport independently. Native GCC/Clang/Apple/MSVC sanitizer equivalence is not claimed. Sanitizer and general backend-log disk growth, blocking sinks, abnormal-termination cleanup and PTY transformations remain the explicit limitations below. Windows script build retained logs now use the existing 16 MiB combined observation bound; this is not a quota for arbitrary backend or application files.
+
+Both Linux job logs contain no compiler-warning lines. Each macOS job retains one empty-archive warning and three duplicate-library linker warnings. Windows OpenSSL provisioning emits upstream conversion warnings; no warning suppression or blanket warning-free qualification is claimed. These build-hygiene observations remain for release review, separately from the closed native execution gate. Historical Network stalls remain unexplained despite passing targeted investigation; no new Network claim is made here.
+
+### Consolidated presentation inventory
+
+| Path | Classification and current implementation |
+|---|---|
+| 51 compiler/template rules, 39 CMake classifiers, 39 runtime rules | **Migrated.** Specialized semantic construction; common presentation boundary. Prior accepted regression evidence remains applicable; runtime source suffix correction receives targeted coverage. |
+| Compiler/linker, native/external/direct-source errors and warnings | **Migrated.** Existing bounded parser, domain adapters, fallback codes and common presenter. Original evidence is separate from diagnostic titles. |
+| Watch and warning history | **Migrated semantic output.** Existing bounded history remains; watch redraw, interruption, successful termination and navigation are ordinary output. |
+| Standalone diagnostic `Style::hint` calls | **Migrated.** 41 adjacent error/help groups now construct one diagnostic with help; 28 remaining diagnostic tips/warnings use the existing semantic model. The 12 remaining hint sites are allowlisted ordinary navigation, user interruption, successful status, routing help or technical graph fallback. Architectural checks reject additions outside that inventory. |
+| POSIX pre-exec setup failures | **Migrated.** A close-on-exec pipe transmits a fixed stage/errno record to the parent. Only the parent allocates/presents the diagnostic. EOF means successful exec; truncated records are capture failure. Parent collection occurs after child retirement, so it does not block cancellation progression. Existing post-fork environment preparation is not claimed to be wholly async-signal-safe. |
+| CLI validation, toolchain, manifest, package, Registry, installer/SDK and orchestration issues | **Migrated through existing adapters and compatibility delegation.** Domain codes/subjects are retained where supplied. String-only legacy failures use category fallback; no invented detailed identity. Init additionally retains filesystem error category/value and manifest write subject. Normal help, installation progress and success output remain ordinary. |
+| Normal nonzero application exit | **Legitimate process status.** Displayed as `program exited with status N`, preserving actual exit status; it is not automatically error[R0000]. Genuine Vix launch/capture failures remain semantic. |
+| Windows runtime | **Verified on MSVC x86_64.** Engine owns structured launch, separate streams and process status. Real native/script stdin, argv, environment, cwd, binary streams, exit and console-interruption assertions passed. Adapter timeout is 124 with underlying termination status retained; readiness-gated cancellation preserves incomplete evidence without a false operational diagnosis. Windows CMake script configure/build now use structured Engine launch. |
+| Windows sanitizer report attribution | **Explicitly unsupported.** Requested instrumentation and raw backend evidence remain intact; arbitrary output is not attributed to a sanitizer. |
+| Ordinary output / help / progress / technical logs | **Legitimate non-diagnostic output.** Not routed through semantic presentation. |
+
+`DiagnosticPresentationBoundary.cmake` now covers the remaining hint inventory, bans child-local setup renderers and Windows CMake full-file replay/system launch, in addition to all 129 interpreters. No new model, renderer or catalog was added. Source-level checks are regression guards, not a proof about every possible future code path.
+
+### Capture bounds and retention policy
+
+Windows `CMakeBuild.cpp::run_process_live_to_log` now uses Engine observation with structured argv/environment instead of parent environment mutation, shell execution and full-file replay. It forwards incrementally to the existing observer and binary backend log, retaining only 4 KiB for summary. Sink/log failure marks capture incomplete; child status is retained. Backend query capture on both platforms retains at most 1 MiB and explicitly reports incompleteness; consumers refuse incomplete query results. The focused fixture forwards and logs all **4 MiB** while verifying the separate 1 MiB capture cap.
+
+Native backend logs are replaced for the selected build context on the next invocation and retained in that context for inspection until context cleanup. A crash may leave a partial log, which is not evidence of capture completeness. Full backend log disk size is **not bounded**. POSIX live build presentation now flushes newline-free display fragments at 64 KiB (at most one 16 KiB read beyond that threshold before flushing). Continuations bypass progress classification; the regression verifies exact 4 MiB display bytes without synthetic newlines. Synchronous output callbacks can block; the system does not promise cancellation latency while a caller blocks inside its sink.
+
+Sanitizer report directories remain private per invocation, with exact child ownership, safe artifact inspection and bounded retained/inspected evidence. Normal teardown attempts cleanup. Forced termination, host failure or cleanup failure can leave stale directories: subsequent invocations neither adopt them nor treat them as evidence. Manual removal must establish ownership and inactivity; no broad shared-temp sweep is introduced. A 16 MiB inspection limit is **not a disk quota**. Runtime report growth remains unbounded while the instrumented process runs. No global file-size restriction is applied to the application. PTY text/terminal transformations remain distinct from binary pipe capture.
+
+### Preserved actual terminal capture at CLI 9fe78fe
+
+`vix run --not-a-vix-option` exits **2**, with empty stdout and this exact stderr:
+
+```text
+error[A0000]: Unknown run option: --not-a-vix-option
+  = help: Use: vix run --help
+```
+
+The corresponding build command has the same code/help structure and exit 2. Unknown top-level commands exit 1 with `error[A0000]: unrecognized subcommand`. Captures are retained in `phase5c-final-gates-terminal-captures.json`. The refreshed source-level inventory is `phase5c-final-gates-emission-inventory.json`; ordinary stderr and raw evidence entries are not automatically diagnostic defects.
+
+
+## Historical evidence — superseded checkpoints
+
+All pending/open-gate statements below describe their named earlier revisions. The authoritative final status and current limitations are above; these records are retained to avoid losing failures or retroactively claiming success.
 
 ### Generated script path correction
 
@@ -76,42 +156,6 @@ Engine `64b42a60fcc1df4836001f974b1c397c5a85fd22` corrects a production environm
 Run [47692910854](https://github.com/vixcpp/vix/actions/runs/47692910854), at **5e51a27**, completed successfully on Linux x86_64, Linux ARM64, macOS ARM64 and macOS x86_64. Both macOS results verify the C++20 manifest fixture correction. Windows job **146219289932** instead failed `RuntimeDiagnosticsTests: overflowed source line accepted` (8/9 CLI tests passed); Engine and real Windows command steps were not reached. Do not conflate this with the preceding run's environment failure.
 
 The runtime source suffix check now uses the literal filename suffix rather than Windows `filesystem::path::extension` alternate-data-stream interpretation. Otherwise retrying a later colon could reinterpret an overflowing line number as part of a source filename and accept the following column as a line. Existing overflow assertions are retained, with an additional project-mode case lacking a source hint. Windows foundation tests in run 47698604006 subsequently verified this correction.
-
-### Consolidated presentation inventory
-
-| Path | Classification and current implementation |
-|---|---|
-| 51 compiler/template rules, 39 CMake classifiers, 39 runtime rules | **Migrated.** Specialized semantic construction; common presentation boundary. Prior accepted regression evidence remains applicable; runtime source suffix correction receives targeted coverage. |
-| Compiler/linker, native/external/direct-source errors and warnings | **Migrated.** Existing bounded parser, domain adapters, fallback codes and common presenter. Original evidence is separate from diagnostic titles. |
-| Watch and warning history | **Migrated semantic output.** Existing bounded history remains; watch redraw, interruption, successful termination and navigation are ordinary output. |
-| Standalone diagnostic `Style::hint` calls | **Migrated.** 41 adjacent error/help groups now construct one diagnostic with help; 28 remaining diagnostic tips/warnings use the existing semantic model. The 12 remaining hint sites are allowlisted ordinary navigation, user interruption, successful status, routing help or technical graph fallback. Architectural checks reject additions outside that inventory. |
-| POSIX pre-exec setup failures | **Migrated.** A close-on-exec pipe transmits a fixed stage/errno record to the parent. Only the parent allocates/presents the diagnostic. EOF means successful exec; truncated records are capture failure. Parent collection occurs after child retirement, so it does not block cancellation progression. Existing post-fork environment preparation is not claimed to be wholly async-signal-safe. |
-| CLI validation, toolchain, manifest, package, Registry, installer/SDK and orchestration issues | **Migrated through existing adapters and compatibility delegation.** Domain codes/subjects are retained where supplied. String-only legacy failures use category fallback; no invented detailed identity. Init additionally retains filesystem error category/value and manifest write subject. Normal help, installation progress and success output remain ordinary. |
-| Normal nonzero application exit | **Legitimate process status.** Displayed as `program exited with status N`, preserving actual exit status; it is not automatically error[R0000]. Genuine Vix launch/capture failures remain semantic. |
-| Windows runtime | **Engine/control verified; full real-command qualification pending.** Engine owns structured launch, separate streams and process status. Adapter timeout is 124 with underlying termination status retained; user cancellation/console interruption follow the existing CLI contract. New readiness-gated control tests and real native/script console-interruption fixtures await execution. |
-| Windows sanitizer report attribution | **Explicitly unsupported.** Requested instrumentation and raw backend evidence remain intact; arbitrary output is not attributed to a sanitizer. |
-| Ordinary output / help / progress / technical logs | **Legitimate non-diagnostic output.** Not routed through semantic presentation. |
-
-`DiagnosticPresentationBoundary.cmake` now covers the remaining hint inventory, bans child-local setup renderers and Windows CMake full-file replay/system launch, in addition to all 129 interpreters. No new model, renderer or catalog was added. Source-level checks are regression guards, not a proof about every possible future code path.
-
-### Capture bounds and retention policy
-
-Windows `CMakeBuild.cpp::run_process_live_to_log` now uses Engine observation with structured argv/environment instead of parent environment mutation, shell execution and full-file replay. It forwards incrementally to the existing observer and binary backend log, retaining only 4 KiB for summary. Sink/log failure marks capture incomplete; child status is retained. Backend query capture on both platforms retains at most 1 MiB and explicitly reports incompleteness; consumers refuse incomplete query results. The focused fixture forwards and logs all **4 MiB** while verifying the separate 1 MiB capture cap.
-
-Native backend logs are replaced for the selected build context on the next invocation and retained in that context for inspection until context cleanup. A crash may leave a partial log, which is not evidence of capture completeness. Full backend log disk size is **not bounded**. POSIX live build presentation now flushes newline-free display fragments at 64 KiB (at most one 16 KiB read beyond that threshold before flushing). Continuations bypass progress classification; the regression verifies exact 4 MiB display bytes without synthetic newlines. Synchronous output callbacks can block; the system does not promise cancellation latency while a caller blocks inside its sink.
-
-Sanitizer report directories remain private per invocation, with exact child ownership, safe artifact inspection and bounded retained/inspected evidence. Normal teardown attempts cleanup. Forced termination, host failure or cleanup failure can leave stale directories: subsequent invocations neither adopt them nor treat them as evidence. Manual removal must establish ownership and inactivity; no broad shared-temp sweep is introduced. A 16 MiB inspection limit is **not a disk quota**. Runtime report growth remains unbounded while the instrumented process runs. No global file-size restriction is applied to the application. PTY text/terminal transformations remain distinct from binary pipe capture.
-
-### Actual terminal capture at CLI 9fe78fe
-
-`vix run --not-a-vix-option` exits **2**, with empty stdout and this exact stderr:
-
-```text
-error[A0000]: Unknown run option: --not-a-vix-option
-  = help: Use: vix run --help
-```
-
-The corresponding build command has the same code/help structure and exit 2. Unknown top-level commands exit 1 with `error[A0000]: unrecognized subcommand`. Captures are retained in `phase5c-final-gates-terminal-captures.json`. The refreshed source-level inventory is `phase5c-final-gates-emission-inventory.json`; ordinary stderr and raw evidence entries are not automatically diagnostic defects.
 
 ### Executed focused validation and remaining gates
 
