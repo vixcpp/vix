@@ -4,6 +4,20 @@ Status: **presentation implementation converged within the inventory below; fina
 
 ## Authoritative current state: final implementation gates
 
+### Windows script follow-up
+
+Run **47768566490** passed all four POSIX jobs. Windows job **146459349919** passed the complete native fixture: readiness before stdin, literal argv, environment, cwd identity, exact 300,000-byte stdout and stderr prefixes with embedded NUL/LF, exit 7, and READY-gated CTRL_BREAK with stdin kept open and native status 130. The timeout/cancellation adapter passed too. The script configure step then failed before compilation with `The filename, directory name, or volume label syntax is incorrect.` This is retained in `phase5c-windows-ad17410.log`; script execution remains unqualified at this checkpoint.
+
+The Windows script configure route passed shell syntax through Engine's CRT argv quoting into `cmd.exe /C`; cmd.exe does not implement that argument-quoting grammar. Configure and build now launch CMake directly through the existing RuntimeLaunch/Engine observation path, with structured arguments and cwd. Build uses CMake's portable `--parallel` option instead of MSBuild `/m` for a Ninja generator. Existing instrumentation options are preserved. Windows script build evidence now uses the existing bounded observation retention rather than shell redirection; no disk-quota claim is made for other backend/sanitizer paths. POSIX behavior is unchanged. The local build emitted no compiler warnings; diagnostic parity, execution paths and architectural boundary passed **3/3 in 4.98 s**. Native Windows execution of the correction is still required.
+
+### Current native qualification checkpoint
+
+Run [47765066722](https://github.com/vixcpp/vix/actions/runs/47765066722), canonical **cee0e2d** / CLI **772b67e** / Engine **64b42a6**, passed all four POSIX jobs. Each passed 10 diagnostic foundations, 2 Engine tests, 1 pre-exec test and 4 real-command tests. Real-command durations were 9.59 s (Linux x86_64), 11.83 s (Linux ARM64), 21.67 s (macOS ARM64), and 42.76 s (macOS x86_64).
+
+Windows job **146448300105** verified the production artifact-selection correction: the native executable started and passed readiness, stdin, literal argument and environment assertions. The cwd fixture then failed because `std::filesystem::current_path()` retained the valid `C:/Users/RUNNER~1/...` spelling while Python `resolve()` expanded it. CLI **d2c14fd** requires exactly one absolute reported cwd and checks `os.path.samefile` against the expected existing directory. It does not accept a different directory or remove the cwd requirement. Python compilation passed. The hosted failure's output is retained in `phase5c-windows-cee0e2d.log`. Engine tests and the timeout/cancellation runtime-control test passed; binary bulk and console scenarios were not reached, so the native gate remains open at this checkpoint.
+
+Run [47768566490](https://github.com/vixcpp/vix/actions/runs/47768566490), canonical **ad1741080d1987b2428604055ae123b80a1071ea** / CLI **d2c14fdc42e968804d1b6d9e2ecde1aeb8d74c29**, is the revision-specific follow-up. Production source is unchanged from cee0e2d; only the cwd fixture changed.
+
 ### Final native execution follow-up
 
 Run [47761079732](https://github.com/vixcpp/vix/actions/runs/47761079732), source revision **ad779fb** / CLI **3cc5fc4** / Engine **64b42a6**, completed with all four POSIX jobs successful. Windows successfully configured and linked the native `app.exe`, verifying the CMake path correction, then failed before launch: `runnable target must have exactly one observed TargetArtifact`. Its early Engine/process and timeout/cancellation checks passed; subsequent foundation steps were skipped, not passing results.
