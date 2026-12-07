@@ -4,6 +4,12 @@ Status: **presentation implementation converged within the inventory below; fina
 
 ## Authoritative current state: final implementation gates
 
+### Generated script path correction
+
+Run **47772053367**, canonical **edf6f68** / CLI **0004db3**, compiled the Windows correction and again passed the complete native runtime fixture. Script configure now reached CMake but failed at generated `CMakeLists.txt:144` (`add_executable`). A local minimal CMake reproduction using the generator's quoted, doubled-backslash Windows source path produced `Invalid character escape '\U'`, confirming that source-path re-evaluation still rejects native backslashes. Script source, dependency, include and library-directory fields now emit filesystem generic spellings. Arbitrary compiler options are not rewritten. The Windows fixture also isolates USERPROFILE (its supported cache root) and includes generated CMake files in bounded failure captures; previously script evidence lived outside the fixture's HOME-only root.
+
+Local strict build had no compiler warnings. Parity, execution-path and architectural-boundary regressions passed. The script dependency-path test initially encountered the documented LeakSanitizer/ptrace sandbox incompatibility, then passed **1/1 in 0.54 s** outside that sandbox without disabling leak detection. Raw evidence: `phase5c-windows-edf6f68.log`, `script-cmake-backslash/configure.log`, `phase5c-script-path-build.log`, and `phase5c-script-path-tests.log`. The corrected script route requires another native execution result before closure.
+
 ### Windows script follow-up
 
 Run **47768566490** passed all four POSIX jobs. Windows job **146459349919** passed the complete native fixture: readiness before stdin, literal argv, environment, cwd identity, exact 300,000-byte stdout and stderr prefixes with embedded NUL/LF, exit 7, and READY-gated CTRL_BREAK with stdin kept open and native status 130. The timeout/cancellation adapter passed too. The script configure step then failed before compilation with `The filename, directory name, or volume label syntax is incorrect.` This is retained in `phase5c-windows-ad17410.log`; script execution remains unqualified at this checkpoint.
