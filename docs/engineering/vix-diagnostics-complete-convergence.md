@@ -4,6 +4,24 @@ Status: **presentation implementation converged within the inventory below; fina
 
 ## Authoritative current state: final implementation gates
 
+### Latest qualification result and remaining gate (2026-12-07)
+
+Run [47698604006](https://github.com/vixcpp/vix/actions/runs/47698604006), canonical **2f0d728**, CLI **d504bf5**, Engine **64b42a6**, completed. Linux x86_64/ARM64 and macOS x86_64/ARM64 passed their complete focused jobs, including the portable pre-exec fixture, diagnostic foundations and real CLI regressions. This resolves the previous macOS fixture qualification gate. Windows passed **10/10** diagnostic foundation tests, **2/2** Engine process/observation tests, and the runtime-control fixture (timeout and cancellation). The Windows source-coordinate overflow correction is now natively verified.
+
+Windows job **146237237310** failed the real-command fixture before application startup:
+
+```text
+AssertionError: ('native', [b''], b'',
+ b'error[B0000]: Native run build failed\r\n'
+ b'  = help: run with --verbose to inspect the retained build output\r\n')
+```
+
+The remaining Windows native/script execution gate is **unresolved**, not an environmental waiver. The fixture previously deleted the failed project and omitted child status. It now retains failed files, reports actual status, and prints bounded tails of backend logs (64 KiB/file, 256 KiB total). Successful fixture cleanup is unchanged. No assertion or timeout is relaxed.
+
+CLI **8c8581f** also corrects confirmed loss of structured native configuration/setup context: RunCommand invoked the compiler fallback on empty captured streams, while `from_native_failure` discarded every build-failure diagnostic under the assumption that it was already forwarded. Empty-stream failures now go through the existing domain adapter; their context is retained with a 4 KiB presentation bound and explicit incompleteness. Failures with backend output continue using specialized parsing and do not replay the context. Domain code and optional project identity remain intact. Unit coverage checks both paths and the bound. Linux strict rebuild and **4/4** focused regressions passed in 4.49 s (`phase5c-native-context-build.log`, `phase5c-native-context-tests.log`). Windows rerun must establish the underlying native build failure, then exercise stdin/argv/environment/cwd/binary output/status and console interruption. Existing Windows sanitizer-attribution limitations remain unchanged.
+
+This section supersedes older pending statements below. No complete Phase 5C qualification is claimed until the real Windows command fixture passes or a precise capability blocker is established.
+
 ### Windows defects and revision-specific evidence
 
 Engine `64b42a60fcc1df4836001f974b1c397c5a85fd22` corrects a production environment isolation defect. `ProcessWindows.cpp::execute` previously passed a null environment pointer when the explicit environment map was empty, even with inheritance disabled. `CreateProcessW` interprets null as parent inheritance. The correction supplies a double-NUL empty block and `CREATE_UNICODE_ENVIRONMENT`. Tests retain the requirement that parent PATH is absent and additionally exercise explicit overrides and the observation path. This is not environment normalization or a relaxed fixture.
