@@ -230,6 +230,14 @@ jobs:
           fi
           "$cli" --version
           "$cli" --help >/dev/null
+      - name: Qualify real Windows native and script runtime streams
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cmake -S modules/cli -B cli-build -DVIX_CLI_BUILD_TESTS=ON
+          cmake --build cli-build --config Release --parallel 2 --target vix_cli_windows_runtime_control_tests
+          ctest --test-dir cli-build -C Release --output-on-failure -R '^vix_cli_windows_runtime_(observation|control_tests)$'
+
       - name: Qualify internal diagnostic foundations on native runners
         shell: bash
         run: |
@@ -263,10 +271,3 @@ jobs:
         shell: bash
         run: |
           ctest --test-dir cli-build -C Release --output-on-failure -R '^vix_cli_(run_sanitized_output|run_execution_paths_contract|build_diagnostic_parity_contract|tests_command_contract)$'
-
-      - name: Qualify real Windows native and script runtime streams
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          cmake --build cli-build --config Release --parallel 2 --target vix_cli_windows_runtime_control_tests
-          ctest --test-dir cli-build -C Release --output-on-failure -R '^vix_cli_windows_runtime_(observation|control_tests)$'

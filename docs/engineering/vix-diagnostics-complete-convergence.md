@@ -20,6 +20,23 @@ The remaining Windows native/script execution gate is **unresolved**, not an env
 
 CLI **8c8581f** also corrects confirmed loss of structured native configuration/setup context: RunCommand invoked the compiler fallback on empty captured streams, while `from_native_failure` discarded every build-failure diagnostic under the assumption that it was already forwarded. Empty-stream failures now go through the existing domain adapter; their context is retained with a 4 KiB presentation bound and explicit incompleteness. Failures with backend output continue using specialized parsing and do not replay the context. Domain code and optional project identity remain intact. Unit coverage checks both paths and the bound. Linux strict rebuild and **4/4** focused regressions passed in 4.49 s (`phase5c-native-context-build.log`, `phase5c-native-context-tests.log`). Windows rerun must establish the underlying native build failure, then exercise stdin/argv/environment/cwd/binary output/status and console interruption. Existing Windows sanitizer-attribution limitations remain unchanged.
 
+The added local end-to-end missing-compiler fixture exposed a second presentation inconsistency: native run/test passed runtime category to the presenter for build failures, overriding their semantic build identity. CLI **7b42a85** selects the build category for these results and adds an actual native-run regression requiring exactly one B0000, retained missing-compiler context, and no runtime error heading. Unit/context tests remain intact. The parity regression passed (2.32 s); the native test and parity contracts passed together outside the tracing sandbox (**2/2**, 4.68 s). A private retained sandbox reproduction confirms `LeakSanitizer does not work under ptrace` in `ctest-context-sandbox/native-failure/stdout`; assertions and leak detection were not disabled.
+
+Run [47756373374](https://github.com/vixcpp/vix/actions/runs/47756373374) at canonical **b8f54c9** / CLI **8c8581f** has passed Linux x86_64, Linux ARM64 and macOS ARM64. macOS x86_64 subsequently passed too; the Windows failure is detailed below. CLI 7b42a85 is a later local category correction, not retroactively covered by those results.
+
+The completed Windows job **146420629939** in run 47756373374 passed its ten diagnostic foundation tests, both Engine tests and runtime control, then exposed the native build cause exactly:
+
+```text
+CMake Error at CMakeLists.txt:4 (add_executable):
+  Syntax error in cmake code when parsing string
+    C:\Users\RUNNER~1\...\native\native.cpp
+  Invalid character escape '\U'.
+```
+
+`PackageBuildGraph.cpp` emitted native `path::string()` spellings into generated CMake. It now uses `generic_string()` for source, include and package-prefix paths. Linux graph generation/build/run, diagnostic parity and execution-path regressions pass **3/3**, 5.66 s (`phase5c-cmake-paths-tests.log`). This corrects a demonstrated production portability defect; Windows verification remains required. The raw hosted failure excerpt is retained as `phase5c-windows-native-build-hosted.txt`.
+
+A readiness-gated actual Linux native `vix run --diagnostics=off` SIGINT probe preserved exit **130**, empty stderr and ordinary interruption progress. Its PTY bytes are explicitly `READY\r\n`, not binary pipe LF. The Windows fixture had incorrectly assumed the script route's legacy zero interruption exit for native runs too. It now requires native **130** and script **0** separately; no production status normalization was changed. This is a fixture-contract correction backed by native execution and the existing command call paths, not Windows execution evidence. The Windows command test is moved ahead of foundation target compilation on the next run to expose its remaining failures earlier; all foundation coverage remains.
+
 This section supersedes older pending statements below. No complete Phase 5C qualification is claimed until the real Windows command fixture passes or a precise capability blocker is established.
 
 ### Windows defects and revision-specific evidence
