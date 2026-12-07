@@ -1,12 +1,58 @@
 # Vix diagnostics Phase 6: technical qualification, proposed catalog and presentation
 
-Status: consolidated Phase 6 implementation and validation in progress. Technical baseline qualification passed on five native platforms, including the final MSVC assertion-policy correction. The proposed catalog, refined presentation and documentation require the final regression and hosted readback recorded below. Public catalog approval and stability freeze remain pending human review.
+Status: Phase 6 implementation and technical qualification completed within the documented scope. Complete local CLI Debug/Release suites and focused sanitizer checks passed; the final five-platform native matrix passed on the refined renderer and catalog implementation. Proposed catalog assignments, visual presentation and documentation are ready for human review. Public catalog approval and stability freeze remain pending.
 
 ## Revisions and scope
 
 Review baseline `655acd1`, tested implementation `b767b01`, CLI `2b75e95`, Engine `64b42a6`. Accepted five-platform evidence: [run 47775132421](https://github.com/vixcpp/vix/actions/runs/47775132421) and [Phase 5C report](vix-diagnostics-complete-convergence.md). The accepted [semantic contract](vix-diagnostics-semantic-contract.md) supplies the review invariants; its historical defect descriptions are not current implementation claims.
 
 Phase 6.1 build/test correction revision: `a72ee03621982f7aab268afe763b83072ba5edab`, CLI `76df7db`, Engine `96afccd97186c6af80b527fd8bfaf66b9702614d`, Error dependency `ad3714089abf08912df1fcf55c31bd293ee431ac`. Changes are confined to build integration, test configuration, and removal of empty translation units. At that technical baseline, diagnostic parsers, interpretation rules, semantic model, codes, presentation and command behavior were unchanged. The later renderer and catalog-documentation changes are described separately below. Standard Error/Result contracts are unchanged. Existing private CLI artifacts are preserved.
+
+## Consolidated final regression
+
+Final local renderer/catalog source: CLI `cfb7132fcb94744435eb89fab021a925e04c0248`. Canonical implementation commit: `d600952f5c60a26c95ad681174cc1e472b0f2b4a`. Final focused native run: [47874114589](https://github.com/vixcpp/vix/actions/runs/47874114589), passed on all five platforms without a rerun. CLI and Engine gitlinks were remotely reachable before canonical push.
+
+| Execution | Result |
+|---|---|
+| Complete Debug CLI suite | 98/98 passed, 118.59 s |
+| Focused Clang ASan + UBSan + LeakSanitizer | 8/8 passed, 10.04 s, leak detection enabled; no findings |
+| Complete Release CLI suite | 98/98 passed, 115.02 s |
+
+Final focused native matrix at `d600952` (all five jobs use CLI `cfb7132`, Engine `7a4c84a`, Error `ad37140`):
+
+| Platform / job | Diagnostic foundations | Engine process | Error / pre-exec | Real CLI execution | Result |
+|---|---|---|---|---|---|
+| Linux x86_64 / 146821278418 | 15/15, 0.51 s | 2/2, 1.08 s | 1/1 + 1/1 | 4/4, 9.36 s | Passed; no compiler-warning lines |
+| Linux ARM64 / 146821278637 | 15/15, 0.71 s | 2/2, 1.25 s | 1/1 + 1/1 | 4/4, 11.37 s | Passed; no compiler-warning lines |
+| macOS ARM64 / 146821278297 | 15/15, 1.55 s | 2/2, 1.00 s | 1/1 + 1/1 | 4/4, 21.23 s | Passed; no compiler-warning lines |
+| macOS x86_64 / 146821278339 | 15/15, 3.15 s | 2/2, 1.14 s | 1/1 + 1/1 | 4/4, 55.74 s | Passed; no compiler-warning lines |
+| Windows x86_64 MSVC / 146821278303 | 15/15, 0.93 s | 2/2, 0.37 s (early check also 2/2) | 1/1; POSIX pre-exec inapplicable | 2/2, 9.28 s; standalone control probe passed | Passed; no Vix compiler warnings |
+
+
+Full final hosted logs are retained as `.vix/diagnostics-research/phase6-final-hosted.zip`, SHA-256 `de86a332c79e5dc10fd6ad9b2d9af174007246e91feabec2ef522863a026e299`; the adjacent `.summary.json` records per-entry hashes, CTest results and warning lines. Counts above use each aggregate job log once, not duplicated step logs. All four POSIX logs have zero compiler-warning lines. Windows has **1008 upstream OpenSSL compiler-warning lines** (817 C4267, 87 C4244, 66 C4133, 36 C4334, 2 C4319), all before the native CLI build begins, plus one MSVC setup-action Node deprecation warning. There are zero D9025 warnings and no compiler warnings from the native CLI/foundation builds. Dependency provisioning also retains 116 Strawberry Perl uninitialized-value diagnostic lines. These upstream/tooling concerns remain visible; the entire workflow is not advertised as warning-free.
+
+The final matrix required no retries, assertion weakening or timeout increases. All skipped conditional steps remain inapplicable/skipped rather than passing capabilities. The evidence zip stays local and is not committed or uploaded elsewhere.
+
+This is focused native qualification, not the full 98-test suite on every platform. POSIX real-command checks cover direct-source sanitizer/stream ownership, native runtime, compiler backend parity and external CTest failure behavior. Windows uses its own real-command/control fixtures; POSIX sanitizer attribution is not inferred there. Network jobs were deliberately skipped because no Network source changed, and are not counted as passing. The previous unexplained Network stalls remain separately tracked.
+
+The two additional registered tests are catalog example goldens and catalog documentation/inventory coverage. The sanitizer selection adds catalog example rendering to the seven previously qualified components. Engine/Error production code is unchanged from the verified technical baseline; its complete suites and native evidence are reused. Logs use `phase6-final-*` under the existing private evidence directory. Final focused native execution tests the coherent implementation commit above. Earlier native runs remain historical correction evidence, not substitutes for this final run.
+
+Actual ASan stderr excerpt (paths shortened **only in this report**, full captures retained):
+
+```text
+error[R0001]: use of freed heap memory
+  --> …/cli-captures/uaf.cpp:1
+  = related (deallocation)
+  --> …/cli-captures/uaf.cpp:1
+  = related (allocation)
+  --> …/cli-captures/uaf.cpp:1
+  = help: check dangling pointers and ownership
+  = help: prefer smart pointers and avoid storing raw pointers/views into freed storage
+```
+
+No column or caret is invented for those line-only locations. The genuine report is not replayed by default. The fake report-shaped child's stdout/stderr and status 7 remain ordinary output/process evidence.
+
+All final local configure/build logs contain no compiler warning lines. `phase6-final-evidence-index.json` records SHA-256, sizes and observed test summaries for 60 local artifacts, including exact command captures.
 
 ## Guarantee review
 
@@ -39,11 +85,11 @@ Windows OpenSSL conversion warnings (for example C4267 in `providers/implementat
 
 The full Windows archive scan additionally found 16 Vix-owned D9025 command-line warnings in the test builds: MSVC warns when `/DNDEBUG` and `/UNDEBUG` are combined. All tests passed, but that does not make the configuration warning-free. The correction replaces only MSVC test `/UNDEBUG` with `/FI` of a private prelude that undefines NDEBUG before includes. Production flags and non-MSVC test flags are unchanged; no warning suppression is used. A local `-DNDEBUG` forced-include probe verifies an assertion executes. Correction revision: canonical `ac50f2b0a8e2ee5cc05ecd5768e8c09622c1c758`, CLI `cf71216ea4028f2992b9cd02d839150bcd9848ee`, Engine `7a4c84a83c1536c75f405706e8da04b356f9e46d`; native run 47841451225 passed with zero D9025 warnings. Its Windows log contains 1008 upstream OpenSSL warning lines and one CI-action deprecation warning; no Vix-owned compiler warning remains in that run.
 
-## Executed local qualification
+## Technical-baseline local qualification (retained evidence)
 
 Local complete CLI builds use GCC 13.3.0 and system OpenSSL 3.0.13 headers/libraries; the unrelated `openssl` executable on PATH reports 1.1.1w and is not the linked dependency. This is CLI diagnostic qualification, not HTTP/TLS backend qualification or a change to its supported dependency policy. Hosted qualification provisions verified OpenSSL 3.5.9.
 
-Artifacts are under `.vix/diagnostics-research/phase6-1-*`. Initial failed builds remain retained alongside correction results.
+Technical-baseline artifacts are under `.vix/diagnostics-research/phase6-1-*`. The following 96-test results precede the two new catalog tests; final 98-test executions are recorded under Consolidated final regression. Initial failed builds remain retained alongside correction results.
 
 | Configuration / scope | Observed result |
 |---|---|
@@ -79,7 +125,7 @@ Concrete covered cases include catalog uniqueness, exact colored/plain presentat
 
 No new broad HTTP/TLS, Network, Print, Input, Args, fuzz or memory campaign was run. Prior real sanitizer execution evidence remains scoped to its actual platform/runtime; no fresh blanket TSan qualification is claimed.
 
-## Native verification and capability matrix
+## Technical-baseline native evidence and capability matrix
 
 Technical-baseline focused qualification uses [run 47841451225](https://github.com/vixcpp/vix/actions/runs/47841451225), canonical `ac50f2b`, CLI `cf71216` and Engine `7a4c84a`. The preceding [run 47835787880](https://github.com/vixcpp/vix/actions/runs/47835787880) at `c420e9f` passed on all five platforms, but complete warning readback exposed the MSVC D9025 issue described above. Prior [run 47829744780](https://github.com/vixcpp/vix/actions/runs/47829744780) exposed the remaining duplicate OpenSSL target and Windows unsupported-recovery assertion. Follow-up [run 47833974267](https://github.com/vixcpp/vix/actions/runs/47833974267) verified warning removal on both macOS architectures at identical production/build source `a4957ae`, but still failed the old Windows assertion. Those failures are correction evidence, not final passes. The final test-only correction passed on all five native platforms below. Network qualification was intentionally skipped and is not counted as a pass.
 
@@ -159,38 +205,12 @@ The [presentation policy](../diagnostics/presentation.md) documents terminal beh
 
 ## Remaining release concerns and review boundary
 
-- **No new unresolved diagnostic product defect** remains from the executed Phase 6.1 checks. This conclusion is bounded by the tested routes and configurations; it is not a proof of all future behavior.
+- **No unresolved diagnostic product defect was found in the completed Phase 6 checks.** This conclusion is bounded by the tested routes and configurations; it is not a proof of all future behavior.
 - **Unsupported capabilities:** Windows sanitizer report attribution; Windows recovery/exclusion in the dormant `util::ProjectMutationLock`; unexecuted platforms/runtime combinations. These are not passing capability results.
 - **Resource limitations:** disk growth, blocking sinks, abnormal-termination cleanup and PTY transformations remain as documented above.
 - **Separate release-hygiene concerns:** upstream Windows OpenSSL/Perl and CI-action warnings, plus the historical unexplained Network stalls. Passing later Network investigation did not explain those stalls. None was hidden by suppression or arbitrary timeout changes.
 
 
-Phase 6 stops for human review of the proposed definitive catalog and visual refinement. Numeric assignments remain provisional until public approval and stability freeze. No new public command, option, release publication or default-branch push is introduced. 
-## Consolidated final regression
+Phase 6 stops for human review of the proposed definitive catalog and visual refinement. Numeric assignments remain provisional until public approval and stability freeze. No new public command, option, release publication or default-branch push is introduced.
 
-Final local renderer/catalog source: CLI `cfb7132fcb94744435eb89fab021a925e04c0248`. Canonical implementation commit is recorded with the final hosted readback.
-
-| Execution | Result |
-|---|---|
-| Complete Debug CLI suite | 98/98 passed, 118.59 s |
-| Focused Clang ASan + UBSan + LeakSanitizer | 8/8 passed, 10.04 s, leak detection enabled; no findings |
-| Complete Release CLI suite | 98/98 passed, 115.02 s |
-
-The two additional registered tests are catalog example goldens and catalog documentation/inventory coverage. The sanitizer selection adds catalog example rendering to the seven previously qualified components. Engine/Error production code is unchanged from the verified technical baseline; its complete suites and native evidence are reused. Logs use `phase6-final-*` under the existing private evidence directory. Final focused native execution follows the coherent implementation commit; prior native results are not claimed for the new renderer until that run completes.
-
-Actual ASan stderr excerpt (paths shortened **only in this report**, full captures retained):
-
-```text
-error[R0001]: use of freed heap memory
-  --> …/cli-captures/uaf.cpp:1
-  = related (deallocation)
-  --> …/cli-captures/uaf.cpp:1
-  = related (allocation)
-  --> …/cli-captures/uaf.cpp:1
-  = help: check dangling pointers and ownership
-  = help: prefer smart pointers and avoid storing raw pointers/views into freed storage
-```
-
-No column or caret is invented for those line-only locations. The genuine report is not replayed by default. The fake report-shaped child's stdout/stderr and status 7 remain ordinary output/process evidence.
-
-All final local configure/build logs contain no compiler warning lines. `phase6-final-evidence-index.json` records SHA-256, sizes and observed test summaries for 60 local artifacts, including exact command captures.
+Final readback edits change documentation only: they record run 47874114589 and clarify reproduction commands. They do not alter the tested CLI, Engine, Error or workflow revision. Existing private artifacts and unrelated CLI `.vix/` files remain preserved. No default branch, tag, public code freeze or release was pushed.
