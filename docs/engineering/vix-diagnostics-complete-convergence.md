@@ -4,7 +4,15 @@ Status: **presentation implementation converged within the inventory below; fina
 
 ## Authoritative current state: final implementation gates
 
-### Latest qualification result and remaining gate (2026-12-07)
+### Final native execution follow-up
+
+Run [47761079732](https://github.com/vixcpp/vix/actions/runs/47761079732), source revision **ad779fb** / CLI **3cc5fc4** / Engine **64b42a6**, completed with all four POSIX jobs successful. Windows successfully configured and linked the native `app.exe`, verifying the CMake path correction, then failed before launch: `runnable target must have exactly one observed TargetArtifact`. Its early Engine/process and timeout/cancellation checks passed; subsequent foundation steps were skipped, not passing results.
+
+CLI **772b67e** corrects this distinct production defect. A launch-only hook was incorrectly treated as an injected configure/build snapshot. Real CMake builds can report companion artifacts; launch-only hooks now use the existing `nameOnDisk` executable resolver and backend ownership/file-existence validation. Injected build snapshots retain their existing strict contract. A real CLI regression adds a representative companion artifact to genuine CMake File API metadata: it failed with the exact hosted message before the correction, then passed. Native runtime, execution-path and presentation-boundary tests passed **3/3 in 3.05 s**; the captured rebuild had no compiler warnings. This scripted companion-artifact regression does not claim that Linux naturally emits MSVC debug artifacts.
+
+Raw evidence: `.vix/diagnostics-research/phase5c-final-windows-job.log`, `phase5c-companion-before.log`, `phase5c-companion-after.log`, and `phase5c-companion-build.log`. The new source revision requires its own hosted result before closure. Prior macOS logs contain linker duplicate-library and empty-archive warnings; Windows OpenSSL provisioning contains upstream conversion warnings. These are not represented as warning-free builds.
+
+### Previous qualification chronology (superseded by the follow-up above)
 
 Run [47698604006](https://github.com/vixcpp/vix/actions/runs/47698604006), canonical **2f0d728**, CLI **d504bf5**, Engine **64b42a6**, completed. Linux x86_64/ARM64 and macOS x86_64/ARM64 passed their complete focused jobs, including the portable pre-exec fixture, diagnostic foundations and real CLI regressions. This resolves the previous macOS fixture qualification gate. Windows passed **10/10** diagnostic foundation tests, **2/2** Engine process/observation tests, and the runtime-control fixture (timeout and cancellation). The Windows source-coordinate overflow correction is now natively verified.
 
