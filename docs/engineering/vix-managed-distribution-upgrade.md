@@ -159,3 +159,97 @@ requalified against every upgraded SDK or platform.
 - `modules/cli/tests/DistributionRuntimeTests.cpp`
 - `modules/cli/tests/UpgradeCommandOwnershipTest.py`
 - `modules/cli/tests/UpgradeSdkDiscoveryTest.py`
+
+## Native activation and selected-SDK follow-up (2026-12-08)
+
+This follow-up started from canonical `c30446b5bcd80b7738f69884794a2fc66675db8a`
+and CLI `bf660e0a1118b9bd3b21477392079b086008591d`.
+
+### Confirmed correction: selected SDK in a reused build context
+
+A focused regression reproduced a real SDK handoff defect. A native project built
+with one versioned Vix executable retained the previous installation's `Vix_DIR`
+when a second Vix version was used in the same project build directory. CMake's
+`Vix_DIR` cache entry outranked the newer installation's `CMAKE_PREFIX_PATH`, so a
+build could consume headers and package metadata from a different Vix version than
+the selected executable.
+
+The CLI now exports `VIX_SELECTED_SDK_PREFIX` when it identifies a complete adjacent
+SDK. Generated native CMake records that prefix as Vix-owned cache state and updates
+`Vix_DIR` when it still matches the previously recorded Vix-owned value. If a caller
+has selected a different `Vix_DIR`, generated configuration preserves it. The
+native build-context digest includes the selected SDK prefix so a changed installation
+causes CMake reconfiguration without discarding the build directory.
+
+`UpgradeSdkDiscoveryTest.py` now verifies all three cases in one project with a path
+containing spaces: Vix version one selects SDK one; version two replaces only the
+previous Vix-owned cache selection and runs against SDK two; an explicitly changed
+external `Vix_DIR` remains selected. The test uses synthetic SDK markers and the
+actual CLI/build flow. It is an SDK-selection regression, not a signed-distribution
+installation test.
+
+### Platform review and explicit gaps
+
+The POSIX activation implementation uses the existing versioned directory plus
+`current` symlink and same-filesystem rename. Its locking and no-follow checks are
+compiled only through POSIX branches. The code uses APIs available on macOS
+(`flock`, `O_NOFOLLOW`, `fsync`, symlink creation, and POSIX rename replacement), and
+the distribution paths remain relative to the selected version directory. A path
+with spaces is now included in the POSIX activation regression. This establishes
+Linux behavior and prepares the same fixture for macOS; it does not establish native
+macOS behavior, macOS permissions, SDK discovery, or either macOS architecture.
+
+Windows remains unimplemented for managed bootstrap and self-upgrade. The checked-in
+installer still rejects Windows; `default_managed_vix_home()` and executable exposure
+still reject Windows; the activator returns an explicit unsupported error. No
+launcher, active-version record, registry PATH handling, or Windows generation
+activation was added. The host has no MSVC, Windows SDK, MinGW, or Windows runtime, so
+there is no way in this environment to compile, link, or verify Unicode argument
+forwarding, DLL locking, reparse-point handling, console interruption, or receipt
+recovery. This is a concrete implementation and qualification blocker, not a claim
+that Windows is merely untested. No unsafe replacement fallback was introduced.
+
+Old version directories continue to be retained. No safe process/SDK lease protocol
+exists to prove that a generation is no longer needed by a running process or build;
+age is insufficient evidence. Plugins, shared package content, and unrelated user
+files are not reclaimed. Storage may grow across upgrades. Abnormal termination may
+leave staging or inactive version data for later inspection/cleanup. No power-loss or
+arbitrary concurrent filesystem mutation guarantee is made.
+
+### Distribution and plugin lifecycle evidence limits
+
+The existing distribution regression suite verifies real signature and digest checks,
+a real safe tar.gz extraction, permissions and SDK layout checks, activation rollback,
+recovery, and serialized concurrent upgrade operations. Its end-to-end archive fixture
+still uses a synthetic executable. No local signed archive containing the actual Vix
+binary and complete packaged SDK was built and installed through a real installer
+process in this follow-up. Therefore project creation/build/run using an upgraded
+signed fixture distribution remains unverified as an integrated distribution path.
+
+The existing test confirms an upgrade leaves a plugin activation marker outside the
+Vix installation tree unchanged, and the managed-plugin end-to-end suite independently
+passes. An actual plugin executable was not invoked on both sides of a real distribution
+upgrade in this follow-up. Plugin survival through an actual upgraded installation is
+therefore not newly qualified here.
+
+### Verification for this follow-up
+
+- `vix_cli` and `vix_cli_distribution_runtime_tests` Debug build: passed with GCC 13.3.0
+  and the configured C++20 warnings-as-errors settings.
+- Focused CTest (`vix_cli_native_package_build_graph_tests`,
+  `vix_cli_distribution_runtime_tests`, `vix_cli_upgrade_sdk_discovery`): **3/3 passed**
+  (3.08 seconds total).
+- Complete configured CLI CTest suite, Linux x86_64, permitted local execution:
+  **108/108 passed**, 166.52 seconds.
+- The initial sandboxed full-suite attempt passed 97/108. Failures included LSan's
+  explicit “does not work under ptrace” fatal error, denied loopback sockets, and Git
+  child launch failures. Two additional CLI-contract failures in that attempt passed
+  in the permitted rerun. The sandbox result is not counted as product qualification.
+- POSIX activation path-with-spaces test passed as part of the focused and complete
+  Linux runs. It remains pending execution on macOS ARM64 and x86_64.
+- No Windows or macOS compilation/link/runtime result is available. No native
+  cross-platform claim is made.
+
+The correction and Linux verification do not close the requested Windows activation,
+macOS native qualification, actual signed-artifact integration, or running-plugin
+preservation gates. These remain explicit blockers for this distribution task.
