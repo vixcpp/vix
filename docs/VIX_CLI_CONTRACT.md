@@ -29,11 +29,12 @@ install
 publish
 
 upgrade
+plugin
 ```
 
 Infrastructure syntax is `vix help <command>`, `-h/--help`, and `-v/--version`. Remove the historical top-level `vix file.cpp` shortcut. Single-file work is explicit: `vix build file.cpp` or `vix run file.cpp`.
 
-No other commands, aliases, hidden routes, or top-level shortcuts are public.
+Explicitly installed executable names extend invocation as specified in the managed plugin section. No other commands, aliases, hidden routes, or top-level shortcuts are public.
 
 ## 2. Global options
 
@@ -472,3 +473,32 @@ The external backend accepts clang-format 18.x, with exact-version qualification
 Implicit native inputs are declared project-local source files and headers under declared local include directories; broad root/external include ownership requires explicit selection. Implicit CMake inputs come only from existing Vix File API replies in recognized build contexts, excluding generated/imported sources and external dependency targets. Ambiguous project-owned nested targets require explicit selection. Missing or stale root configuration metadata requires explicit selection. No recursive ownership inference from an arbitrary project root is allowed. Explicit directories use deterministic recursive C++ selection with VCS/cache/build/vendor/generated and nested-repository exclusions. Symbolic links, linked ancestors and hard-linked sources are rejected conservatively.
 
 Changed-file replacement is initially implemented and locally qualified on Linux. Other platforms may check input but explicitly reject changed-file writes until supported metadata-preserving replacement exists. Concurrent changes detected before replacement cause failure; arbitrary concurrent filesystem mutation is not guaranteed safe. No new global stream, cancellation, diagnostic-code or backend-download policy is introduced.
+
+
+## Managed executable plugins
+
+`vix plugin install <git-url>` accepts exactly one Git source and at most one
+`--branch <name>`, `--tag <name>` or `--commit <full-commit-id>` selector.
+Without a selector it records the discovered default branch intent.
+`vix plugin update <name>` follows the stored branch/tag or preserves a pinned commit.
+`vix plugin remove <name>` disables future invocations; it does not kill running tools.
+`vix plugin list` reads local activation metadata without executing tools or accessing remotes.
+
+The repository root must contain `vix.plugin.toml` with exactly `format = 1`,
+`name`, and `target`. The target explicitly names a native executable in `vix.toml`.
+Names use lowercase ASCII letters, digits and hyphens, begin with a letter, and
+have at most 48 characters. Built-ins, infrastructure and Windows device names
+are reserved. A different repository cannot replace an installed name.
+
+`vix <installed-name> <arguments...>` forwards every argument after the name,
+including `--help`, verbosity-looking arguments and `--`, without shell interpretation.
+Existing global options before the name retain their meaning. `vix help <name>`
+uses static installed metadata. Built-ins always take precedence. Unknown names
+never search PATH or the current project for executables.
+
+Installation explicitly authorizes building third-party source as the current user;
+independent execution is not sandboxing. Project dependencies cannot activate plugins.
+The initial deployment supports native executables and native static/interface package
+closures, not managed shared-library/resource deployment, arbitrary CMake integrations,
+or prebuilt distribution. Operational management failures return 2; successful management
+returns 0. Plugin invocations preserve application exit status and ordinary streams.
