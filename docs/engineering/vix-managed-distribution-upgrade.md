@@ -221,10 +221,18 @@ arbitrary concurrent filesystem mutation guarantee is made.
 The existing distribution regression suite verifies real signature and digest checks,
 a real safe tar.gz extraction, permissions and SDK layout checks, activation rollback,
 recovery, and serialized concurrent upgrade operations. Its end-to-end archive fixture
-still uses a synthetic executable. No local signed archive containing the actual Vix
-binary and complete packaged SDK was built and installed through a real installer
-process in this follow-up. Therefore project creation/build/run using an upgraded
-signed fixture distribution remains unverified as an integrated distribution path.
+still uses a synthetic executable. A separate local probe staged the actual built Vix
+CLI and the actual SDK produced by `cmake --install build-ninja --prefix <temporary-prefix>`
+under a versioned installation path containing spaces. Through the staged managed
+entry symlink, the real commands `vix new`, `vix build`, and `vix run` succeeded.
+This verifies use of the packaged SDK by the actual executable and path handling, but
+the probe manually staged files and did not exercise signed acquisition, receipt
+publication, or activation.
+
+No local signed archive containing the actual Vix binary and complete packaged SDK
+was installed through the distribution runtime in this follow-up. Therefore project
+creation/build/run after a real signed-fixture bootstrap and upgrade remains unverified
+as an integrated distribution path.
 
 The existing test confirms an upgrade leaves a plugin activation marker outside the
 Vix installation tree unchanged, and the managed-plugin end-to-end suite independently
