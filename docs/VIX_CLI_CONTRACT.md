@@ -20,6 +20,7 @@ build
 run
 dev
 test
+fmt
 
 add
 remove
@@ -458,3 +459,16 @@ Advanced escape hatches are exactly:
 ```
 
 Any implementation need that appears to require another public concept must be reported as a contract contradiction for review, not silently added to the CLI.
+
+
+## Formatting addition — approved implementation contract
+
+`vix fmt [file|directory]` accepts one optional operand and only `-d/--dir <path>`, `--check`, `--verbose`, `-q/--quiet`, and `-h/--help`. Quiet and verbose conflict. A relative operand resolves against `--dir`. No operand uses existing project discovery; ownership uncertainty requires explicit selection. Formatting never configures or builds a project or installs its backend.
+
+Exit 0 means successful processing (including an empty selection); 1 means check-mode differences; 2 means operational or partial-processing failure, taking precedence over differences. Check does not write source files. Successful files are not rolled back when another file fails; observed formatted/unchanged/requires-formatting/failed counts expose partial outcomes.
+
+The external backend accepts clang-format 18.x, with exact-version qualification recorded separately. Project configuration and inheritance supply layout. The default is two-space Allman, namespace indentation and 100 columns. Include/using sorting, qualifier movement, brace insertion/removal, parenthesis/semicolon removal, numeric separator rewriting, string splitting, namespace-comment insertion and comment reflow are disabled. No universal semantic equivalence is promised.
+
+Implicit native inputs are declared project-local source files and headers under declared local include directories; broad root/external include ownership requires explicit selection. Implicit CMake inputs come only from existing Vix File API replies in recognized build contexts, excluding generated/imported sources and external dependency targets. Ambiguous project-owned nested targets require explicit selection. Missing or stale root configuration metadata requires explicit selection. No recursive ownership inference from an arbitrary project root is allowed. Explicit directories use deterministic recursive C++ selection with VCS/cache/build/vendor/generated and nested-repository exclusions. Symbolic links, linked ancestors and hard-linked sources are rejected conservatively.
+
+Changed-file replacement is initially implemented and locally qualified on Linux. Other platforms may check input but explicitly reject changed-file writes until supported metadata-preserving replacement exists. Concurrent changes detected before replacement cause failure; arbitrary concurrent filesystem mutation is not guaranteed safe. No new global stream, cancellation, diagnostic-code or backend-download policy is introduced.
