@@ -2,6 +2,41 @@
 
 The approved command is now implemented in C++20. The production update below is authoritative; the original private experiment is retained as historical evidence. This is an internal engineering record, not website documentation.
 
+## Native replacement implementation follow-up
+
+Baseline canonical `c97dfec`, CLI `fb6d7a2`; the sections below preserve the accepted Linux implementation and experiment history. This follow-up supersedes their Linux-only implementation status, but does not extend native qualification claims.
+
+### Implementation and integrity scope
+
+`FormatStorage.cpp` now owns link validation, snapshots, concurrent-change checks and replacement. Selection, style policy, backend execution and XML decoding remain separate and unchanged in responsibility. Existing `FilesPosix.cpp::rename_replace`, `FilesWindows.cpp::rename_replace`, CLI `util/Fs.cpp` and `ProjectMutation.cpp` were inspected: their generic rename helpers do not supply the required snapshot, exclusive staging and metadata-preservation transaction. No Files dependency or second formatter was introduced.
+
+- **Linux:** retains descriptor-relative ancestor traversal, exclusive sibling staging, owner/mode/xattr preservation, fsync and rename. Snapshot read consistency now compares nanosecond timestamps as well. Unchanged commit calls explicitly return without replacing the inode.
+- **macOS:** uses the same POSIX descriptor-relative transaction and the native xattr signatures, preserving bounded xattrs and an extended ACL through `acl_get_fd`/`acl_set_fd`. Owner/group/mode are preserved. Files with filesystem flags are refused rather than silently clearing flags; xattr/ACL failures abort before publication. Birth time/inode identity of changed files is not preserved; mtime advances. No universal filesystem metadata or power-loss durability claim is made.
+- **Windows:** uses Unicode handle APIs, volume/file identity, change/write timestamps and bounded reads. Read handles deny concurrent write access; ancestor handles deny rename/deletion during commit. Reparse points, alternate-stream paths, hard links, readonly and special-storage files (encrypted, compressed, sparse or offline) are rejected. Alternate data streams are refused before replacement rather than copying unbounded streams. Owner/group/DACL are explicitly copied with a bounded security descriptor; ordinary DOS attributes are staged, and native `ReplaceFileW` merges creation time and DACL without ignore-error flags. A uniquely-created sibling directory holds replacement and recovery backup. Normal cleanup removes these artifacts. If Windows reports a partial rename failure, restoration uses a no-overwrite move; unsuccessful restoration retains the original backup and reports its path. Backup cleanup failure after successful publication is reported explicitly, not represented as an untouched source.
+
+Windows security auditing/SACL policy, EAs, filesystem-specific metadata, remote-filesystem semantics and native metadata fidelity still require qualification; no blanket preservation claim covers them. Requested metadata-copy failures do not silently fall back to a weaker rename. Native filesystem/security restrictions may therefore reject files that a plain editor could replace. Backend family, grammar, diagnostic identities and formatter resource budgets are unchanged. The same bounded metadata policy applies to the new native metadata operations; system ACL acquisition itself is supplied by the operating system before its returned size can be checked.
+
+The Microsoft [ReplaceFileW failure contract](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew) documents partial rename outcomes, motivating the backup and restoration branch. Ordinary failure keeps source bytes; exceptional failed restoration preserves recoverable bytes at the reported backup instead of deleting them. Arbitrary concurrent path mutation, abnormal-termination cleanup and directory-fsync durability remain outside the contract. Link checks also run during enumeration so Windows junctions cannot be silently traversed as directories.
+
+### Native regression preparation and execution evidence
+
+`FormatStorageTests.cpp` is registered for Linux, macOS and Windows without requiring clang-format. It tests unchanged identity/time, exact replacement, changed-content and same-content/replaced-identity rejection, hard links, symlink/reparse ancestors, read-only refusal, failed replacement preservation and temporary cleanup. POSIX branches test owner/mode/xattrs and parent permissions; macOS adds a nonempty ACL and flagged-file refusal. Windows adds deny-delete sharing, DOS attributes, creation time, owner/group/DACL and alternate-stream refusal. If Windows cannot create its symbolic-link fixture, it prints an explicit UNEXECUTED notice; that is not reparse-point qualification. Junction variants, filesystem faults during partial-rename restoration, and native security edge cases remain campaign gates.
+
+The available cross-toolchain is Zig 0.11.0. Windows storage source compiled with `-target x86_64-windows-gnu -std=c++20 -Wall -Wextra -Werror`. This is not MSVC or runtime evidence. The macOS ARM64 compile attempt stopped at missing `sys/xattr.h` in Zig's incomplete macOS headers; no substitute declarations or downloaded SDK were used. Native macOS compilation/execution is pending. Raw commands/results are retained under `.vix/format-implementation/platform/` and `platform-build.log`.
+
+### Final local results
+
+- Existing CLI build completed successfully without compiler warnings (`platform-build.log`).
+- Focused CTest: **3/3 passed**, **4.23 seconds**, no skips: replacement parser, actual formatter command (the accepted 12-case fixture), and new storage regression (`platform/focused-tests.log`). The accepted full 101-test baseline was not repeated because unrelated command routes were unchanged.
+- Storage regression compiled with GCC C++20, `-Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer` and passed with `ASAN_OPTIONS=detect_leaks=1`; no sanitizer finding (`platform/sanitizer-tests.log`). This is focused storage evidence, not a new full-CLI sanitizer claim.
+- Windows storage and the Windows-specific fixture compiled and linked to `storage-windows.exe` with Zig 0.11.0 / MinGW; no Windows execution was performed. Source compilation used warnings-as-errors. Building Zig's bundled MinGW/libunwind emitted **38 upstream warnings** retained in `platform/windows-link.log`; the cross-link is not characterized as warning-free toolchain qualification. MSVC and Windows runtime remain pending.
+- macOS implementation is source-reviewed and test-prepared, **not compile-qualified**: missing SDK xattr headers blocked the available cross-toolchain. Neither macOS architecture was executed. No toolchain was installed.
+- Modified C++ ranges/new files passed clang-format checks; Git whitespace checks passed. No unrelated production source or private artifact was changed.
+
+Native campaign requirements are the registered storage fixture plus actual CLI fixture adaptation to platform permission/reparse semantics. Explicitly fault-injected Windows partial-rename recovery, junction races, audit security descriptors and abnormal termination remain unexecuted. The normal-failure cleanup policy cannot guarantee deletion when native ACL changes or external mutation revoke deletion rights; recovery backups are deliberately retained when needed. No hosted jobs, pushes, new options or diagnostic assignments were introduced.
+
+Local CLI implementation revision: `a347384c1fb5fb1938e23abec6361ce6f98724fd`. The canonical commit containing this record pins that source through the CLI gitlink. Engine remains unchanged.
+
 ## Production implementation update
 
 Starting revisions: canonical `d8b3d64093fea1ab0a24510df1878707af369d92`, CLI `a9ebe5122726ae047c100046f49899e89dbda054`, Engine `f3c43d8cfcafaac4fcbc7e5f1f676ec8a1c32a98`. Engine and the existing Build/Run/Dev/Test and diagnostic implementations remain unchanged. Production changes are in CLI; the canonical internal CLI contract is updated.
