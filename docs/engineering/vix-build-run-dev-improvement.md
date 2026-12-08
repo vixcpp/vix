@@ -24,3 +24,15 @@ Private external/single-source Dev experiments; process-preserving rebuild owner
 Private logs: `.vix/diagnostics-research/build-run-dev-*`. Focused Dev forwarding and native clean tests passed. Complete-suite execution result is recorded below after readback. Existing private CLI artifacts are preserved.
 
 Full local Debug suite: 96/98 passed initially (104.92 s); both failures came from the newly added fixture assumptions. After correcting the oracle, the aggregate contract and standalone incrementality tests passed 2/2 (48.79 s). Unchanged passing tests were not repeated. No hosted jobs or pushes occurred. This is an incremental checkpoint, not completion of the requested scope.
+
+## Follow-up local execution
+
+Dev help now displays its existing help option and project/argument-tail examples. No public grammar was expanded. The option matrix records the already-executed help path. The edited Dev source was formatted and checked using clang-format 18.1.3, LLVM base with Allman braces, two-space namespace indentation and 100-column limit; no tracked formatting configuration was found. Unrelated files were not reformatted.
+
+Private `.vix/cli-improvement/lifecycle.py` executed initial compilation failure/recovery, ten successive generations (including a process returning 5), normal process exit without an idle restart loop, and Ctrl+C termination. All passed. Change-to-output latency was 0.301–0.352 seconds in this tiny fixture. This short session is not long-duration qualification and does not establish changes-during-compilation or process-preserving rebuild behavior.
+
+Private timings (seconds, median of five except first new-context build): new-context build 0.333994; repeated build 0.104801; repeated run with diagnostics off 0.082511; direct executable 0.001106. Compiler-launcher caches were not purged. These are end-to-end observations, not isolated Vix CPU overhead or verified cache-hit counters. Raw samples and commands are retained in `.vix/cli-improvement/`.
+
+The native Dev loop synchronously observes a child until it terminates or a watch event cancels it, then synchronously rebuilds. Keeping the previous program alive would require overlapping build/runtime ownership and explicit signal/cancellation coordination; moving existing wrappers to an arbitrary thread is not a safe demonstrated solution. Windows executable replacement additionally remains unqualified. No such guarantee was introduced.
+
+Full local Debug run: 96/98 passed, 104.82 seconds. Two failures were the same missing help-matrix registration; corrected affected tests passed 2/2, 47.40 seconds. No assertions or timeouts were weakened. Existing source changes compile; no hosted execution occurred. External/single-source watching experiments, lifecycle implementation improvements, resource measurements and comprehensive shared progress work remain unfinished, as listed above.
