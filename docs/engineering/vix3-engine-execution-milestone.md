@@ -75,6 +75,9 @@ are unchanged.
   native New/Build/Run/Fmt, relocation, and an external CMake Build/Run/Test/Fmt
   consumer passed. A deliberately unformatted external source correctly made
   `fmt --check` fail; `fmt` then made the check pass.
+- The final staged CLI also passed the installed-path Git-first workflow,
+  including a diamond dependency graph, and the managed plugin command
+  regression using the built plugin activation fixture.
 - The standalone null-pointer program returned 1 in both explicit and
   automatic diagnostic modes. Explicit `--ubsan` emitted `R0000` at the real
   `main.cpp:5:8`. Automatic ASan+UBSan emitted raw UBSan runtime evidence.
