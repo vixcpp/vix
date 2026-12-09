@@ -26,12 +26,12 @@ endif()
 set(_VIX_VERSION_FALLBACK "3.0.0")
 
 find_package(Git QUIET)
-set(_VIX_GIT_DESCRIBE "")
+set(_VIX_GIT_REVISION "")
 if(Git_FOUND)
   execute_process(
-    COMMAND "${GIT_EXECUTABLE}" describe --tags --always --dirty
+    COMMAND "${GIT_EXECUTABLE}" rev-parse --short=8 HEAD
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    OUTPUT_VARIABLE _VIX_GIT_DESCRIBE
+    OUTPUT_VARIABLE _VIX_GIT_REVISION
     OUTPUT_STRIP_TRAILING_WHITESPACE
     ERROR_QUIET
   )
@@ -51,11 +51,12 @@ if (WIN32)
   )
 endif()
 
-# Human-friendly version string (can include -N-gHASH[-dirty])
-if(_VIX_GIT_DESCRIBE STREQUAL "")
-  set(VIX_UMBRELLA_VERSION "v${PROJECT_VERSION}")
+# Development CLI identity follows the current Vix revision, independent of
+# historical repository tags. PROJECT_VERSION remains the package semver.
+if(_VIX_GIT_REVISION STREQUAL "")
+  set(VIX_UMBRELLA_VERSION "${PROJECT_VERSION}")
 else()
-  set(VIX_UMBRELLA_VERSION "${_VIX_GIT_DESCRIBE}")
+  set(VIX_UMBRELLA_VERSION "${PROJECT_VERSION}-dev.${_VIX_GIT_REVISION}")
 endif()
 set(VIX_UMBRELLA_VERSION "${VIX_UMBRELLA_VERSION}" CACHE STRING "Umbrella version" FORCE)
 
