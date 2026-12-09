@@ -648,6 +648,54 @@ namespace
     }
   }
 
+  void explicit_streaming_totals_preserve_staging_limit()
+  {
+    constexpr std::size_t body_size = 200000;
+    const std::string head = "POST /stream HTTP/1.1\r\nHost: x\r\n"
+                             "Content-Length: 200000\r\n\r\n";
+    Limits limits;
+    limits.staged_bytes = 65536;
+    limits.chunk_metadata_bytes = 200000;
+    limits.serialized_message_bytes = body_size + 1024;
+    limits.decoded_message_bytes = body_size + 1024;
+    Http1Parser parser{limits};
+    CHECK(parser.append(bytes(head)) == head.size());
+    CHECK(parser.next(MessageKind::request, {}, {}).status ==
+          ParseStatus::headers_complete);
+    std::array<std::byte, 4096> chunk{};
+    chunk.fill(std::byte{'x'});
+    std::array<std::byte, 4096> output{};
+    std::size_t consumed = 0;
+    while (consumed < body_size)
+    {
+      const auto amount = std::min(chunk.size(), body_size - consumed);
+      CHECK(parser.append(std::span<const std::byte>{chunk}.first(amount)) == amount);
+      const auto step = parser.next(MessageKind::request, {}, output);
+      CHECK(step.status == ParseStatus::body_data && step.body_bytes == amount);
+      consumed += step.body_bytes;
+      CHECK(parser.buffered_bytes() <= limits.staged_bytes);
+    }
+    CHECK(parser.next(MessageKind::request, {}, output).status ==
+          ParseStatus::message_complete);
+    CHECK(consumed == body_size);
+    CHECK(parser.reset_message());
+
+    Http1Parser default_parser;
+    CHECK(default_parser.append(bytes(head)) == head.size());
+    CHECK(default_parser.next(MessageKind::request, {}, {}).status ==
+          ParseStatus::headers_complete);
+    bool rejected = false;
+    for (std::size_t sent = 0; sent < body_size && !rejected; sent += chunk.size())
+    {
+      const auto amount = std::min(chunk.size(), body_size - sent);
+      CHECK(default_parser.append(std::span<const std::byte>{chunk}.first(amount)) == amount);
+      const auto step = default_parser.next(MessageKind::request, {}, output);
+      rejected = step.status == ParseStatus::protocol_error &&
+                 step.error == ParseError::message_too_large;
+    }
+    CHECK(rejected);
+  }
+
   void serialization_round_trips_and_injection_rejection()
   {
     const HeaderField request_fields[]{{"Host", "example.test"}, {"Accept", "text/plain"}};
@@ -1061,6 +1109,7 @@ int main()
   repeated_informational_responses_are_bounded_and_make_progress();
   bounded_input_and_sticky_errors();
   aggregate_message_budgets_are_enforced();
+  explicit_streaming_totals_preserve_staging_limit();
   serialization_round_trips_and_injection_rejection();
   fixed_seed_bounded_mutation_property_corpus();
   exact_protocol_boundaries();

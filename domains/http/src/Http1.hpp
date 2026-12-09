@@ -55,6 +55,8 @@ namespace vix::http::detail
     std::size_t header_bytes{32768};
     std::size_t header_fields{100};
     std::size_t chunk_line_bytes{4096};
+    // Explicit larger totals permit bounded streaming; defaults retain the
+    // one-shot limits. Staging and individual syntax limits stay capped.
     std::size_t chunk_metadata_bytes{65536};
     std::size_t trailer_bytes{8192};
     std::size_t trailer_fields{32};

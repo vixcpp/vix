@@ -615,13 +615,10 @@ namespace vix::http::detail
         limits_.header_fields == 0 || limits_.header_fields > defaults.header_fields ||
         limits_.chunk_line_bytes == 0 || limits_.chunk_line_bytes > defaults.chunk_line_bytes ||
         limits_.chunk_metadata_bytes == 0 ||
-        limits_.chunk_metadata_bytes > defaults.chunk_metadata_bytes ||
         limits_.trailer_bytes == 0 || limits_.trailer_bytes > defaults.trailer_bytes ||
         limits_.trailer_fields == 0 || limits_.trailer_fields > defaults.trailer_fields ||
         limits_.serialized_message_bytes == 0 ||
-        limits_.serialized_message_bytes > defaults.serialized_message_bytes ||
         limits_.decoded_message_bytes == 0 ||
-        limits_.decoded_message_bytes > defaults.decoded_message_bytes ||
         limits_.staged_bytes < limits_.start_line_bytes + 2 ||
         limits_.staged_bytes < limits_.header_bytes + 2 ||
         limits_.staged_bytes < limits_.chunk_line_bytes + 2 ||
