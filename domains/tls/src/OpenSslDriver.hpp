@@ -97,6 +97,7 @@ namespace vix::tls::detail
     vix::Result<std::size_t> drain_ciphertext(std::span<std::byte> output) noexcept;
     vix::Result<std::size_t> feed_ciphertext(std::span<const std::byte> input) noexcept;
     [[nodiscard]] bool plaintext_available() const noexcept;
+    [[nodiscard]] bool local_close_notify_sent() const noexcept;
     vix::Result<std::size_t> take_plaintext(std::span<std::byte> output) noexcept;
     [[nodiscard]] ShutdownDiagnostics shutdown_diagnostics_for_test() const noexcept;
 

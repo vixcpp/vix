@@ -117,17 +117,20 @@ class ExternalServer:
 
 
 class ExternalBatchServer:
-    def __init__(self, count, cert, key):
+    def __init__(self, count, cert, key, protocol="https"):
         self.count = count
+        self.protocol = protocol
         self.listener = socket.socket()
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.listener.bind(("127.0.0.1", 0))
         self.listener.listen(8)
         self.listener.settimeout(30)
         self.port = self.listener.getsockname()[1]
-        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self.context.load_cert_chain(cert, key)
-        self.context.minimum_version = self.context.maximum_version = ssl.TLSVersion.TLSv1_3
+        self.context = None
+        if protocol == "https":
+            self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            self.context.load_cert_chain(cert, key)
+            self.context.minimum_version = self.context.maximum_version = ssl.TLSVersion.TLSv1_3
         self.error = None
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
@@ -138,13 +141,18 @@ class ExternalBatchServer:
                 raw, _ = self.listener.accept()
                 with raw:
                     raw.settimeout(15)
-                    with self.context.wrap_socket(raw, server_side=True) as connection:
+                    connection = (self.context.wrap_socket(raw, server_side=True)
+                                  if self.context else raw)
+                    try:
                         request = bytearray()
                         while b"\r\n\r\n" not in request:
                             part = connection.recv(8192)
                             require(part, "batch request truncated")
                             request.extend(part)
                         connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+                    finally:
+                        if connection is not raw:
+                            connection.close()
         except Exception as error:
             self.error = error
         finally:
@@ -172,7 +180,7 @@ def vix_client(peer, protocol, method, body_size, cert, identity_kind, identity,
 
 def vix_server(protocol, method, status, response_size, request_size, cert, key,
                tls_version, identity, python_tls_client=False,
-               expected_server_identity=None):
+               peer_close="reciprocal"):
     port = free_port()
     command = [PEER, "server", protocol, str(port), str(status), str(response_size),
                str(cert), str(key), "unused", tls_version]
@@ -215,7 +223,16 @@ def vix_server(protocol, method, status, response_size, request_size, cert, key,
                         body += part
                     require(len(body) == expected_body_size,
                             f"Python TLS client response size {len(body)} != {expected_body_size}")
-                    client.unwrap()  # explicit peer close_notify for the server contract
+                    if peer_close == "reciprocal":
+                        client.unwrap()
+                    elif peer_close == "held_open":
+                        # The server must finish after sending its own alert,
+                        # while this authenticated client is still connected.
+                        process.wait(timeout=3)
+                        require(process.returncode == 0,
+                                f"server waited for peer close: {process.returncode}")
+                    else:
+                        require(peer_close == "transport_close", "unknown peer close mode")
         else:
             url = f"{protocol}://{identity}:{port}/interop"
             output = Path(TEMP) / "curl-body"
@@ -242,13 +259,7 @@ def vix_server(protocol, method, status, response_size, request_size, cert, key,
                 require(output.stat().st_size == response_size,
                         f"curl response size {output.stat().st_size} != {response_size}")
         stdout, stderr = process.communicate(timeout=18)
-        if expected_server_identity:
-            require(process.returncode == 20 and
-                    expected_server_identity in stderr,
-                    f"Vix server shutdown probe: exit {process.returncode}, {stderr!r}")
-            print(stderr.strip(), flush=True)
-        else:
-            require(process.returncode == 0, f"Vix server exit {process.returncode}: {stderr}")
+        require(process.returncode == 0, f"Vix server exit {process.returncode}: {stderr}")
         require(f"REQUEST {method} {request_size}" in stdout,
                 f"Vix server request: {stdout!r}")
     finally:
@@ -263,6 +274,8 @@ if __name__ == "__main__":
     parser.add_argument("--openssl", required=True)
     parser.add_argument("--probe-curl-204", action="store_true")
     parser.add_argument("--memory-probe", type=int, default=0)
+    parser.add_argument("--memory-probe-protocol", choices=("http", "https"),
+                        default="https")
     args = parser.parse_args()
     PEER = args.peer
     ENV = os.environ.copy()
@@ -284,13 +297,15 @@ if __name__ == "__main__":
         ENV.pop("OPENSSL_CONF")
         if args.probe_curl_204:
             vix_server("https", "GET", 204, 0, 0, cert, KEY,
-                       "12", "localhost", expected_server_identity="SERVER_SEND_ERROR")
-            print("PROBE curl received HTTPS 204; Vix server reported shutdown failure")
+                       "12", "localhost")
+            print("PROBE curl received HTTPS 204; Vix server completed local TLS closure")
             raise SystemExit(0)
         if args.memory_probe:
             require(args.memory_probe <= 2000, "memory probe is bounded to 2000 exchanges")
-            server = ExternalBatchServer(args.memory_probe, cert, KEY)
-            command = [PEER, "client_batch", "https", str(server.port), "GET",
+            server = ExternalBatchServer(args.memory_probe, cert, KEY,
+                                         args.memory_probe_protocol)
+            command = [PEER, "client_batch", args.memory_probe_protocol,
+                       str(server.port), "GET",
                        str(args.memory_probe), str(cert), "dns", "localhost", "13"]
             result = subprocess.run(command, env=ENV, text=True, capture_output=True,
                                     timeout=120)
@@ -351,13 +366,21 @@ if __name__ == "__main__":
             ("https", "HEAD", 200, 65536, 0, "13", "localhost", True),
             ("https", "GET", 204, 0, 0, "12", "localhost", True),
         ]:
-            # Windows curl can report a complete HTTP response while aborting
-            # the TCP transport instead of reciprocating TLS close_notify.
-            # The Vix server correctly treats that as failed TLS shutdown.
+            # Python's reciprocal close remains a separate TLS protocol case.
             python_client = (len(case) > 7 and case[7]) or (
                 os.name == "nt" and case[0] == "https")
             vix_server(*case[:5], cert, KEY, case[5], case[6], python_client)
             passed += 1
             peer_name = "python-client" if python_client else "curl-client"
             print(f"PASS {peer_name}/{case[0]}/{case[1]}/{case[5]}", flush=True)
+        for version in ("12", "13"):
+            for method, status, size in (("GET", 204, 0),
+                                         ("HEAD", 200, 65536),
+                                         ("GET", 200, 65536)):
+                for close in ("transport_close", "held_open"):
+                    vix_server("https", method, status, size, 0, cert, KEY,
+                               version, "localhost", True, close)
+                    passed += 1
+                    print(f"PASS python-client/https/{method}/{status}/{version}/{close}",
+                          flush=True)
         print(f"PASS {passed}/{passed} external interoperability cases", flush=True)

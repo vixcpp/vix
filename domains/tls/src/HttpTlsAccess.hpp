@@ -16,5 +16,7 @@ namespace vix::tls::detail
   public:
     [[nodiscard]] static std::shared_ptr<vix::network::detail::ProviderCore>
     provider(const TlsChannel &) noexcept;
+    static vix::network::Operation<void> shutdown_after_response(
+        TlsChannel &, vix::network::OperationOptions);
   };
 }

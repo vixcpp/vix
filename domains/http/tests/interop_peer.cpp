@@ -5,6 +5,9 @@
 
 #include <openssl/ssl.h>
 
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #if defined(__GLIBC__)
@@ -12,6 +15,7 @@
 #endif
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -76,32 +80,55 @@ int main(int argc, char **argv)
 
   if (role == "client_batch")
   {
-    vix::tls::TlsClientOptions options;
-    options.ca_file = argv[6];
-    options.use_system_trust = false;
-    options.expected_peer = {vix::tls::PeerIdentityKind::dns_name, "localhost"};
-    options.minimum_version = version(argv[9]);
-    options.maximum_version = version(argv[9]);
-    auto created_config = vix::tls::TlsClientConfig::create(options);
-    if (!created_config) return 28;
-    std::optional<vix::tls::TlsClientConfig> config{created_config.take()};
+    std::optional<vix::tls::TlsClientConfig> config;
+    if (https)
+    {
+      vix::tls::TlsClientOptions options;
+      options.ca_file = argv[6];
+      options.use_system_trust = false;
+      options.expected_peer = {vix::tls::PeerIdentityKind::dns_name, "localhost"};
+      options.minimum_version = version(argv[9]);
+      options.maximum_version = version(argv[9]);
+      auto created_config = vix::tls::TlsClientConfig::create(options);
+      if (!created_config) return 28;
+      config.emplace(created_config.take());
+    }
     vix::http::Request request;
     request.target = "/interop";
     request.headers.push_back({"Host", "localhost"});
     const auto baseline = live_allocator_bytes();
     std::cout << "LIVE 0 " << baseline << '\n' << std::flush;
+    std::vector<std::uint64_t> latencies;
+    latencies.reserve(body_size);
+    const auto batch_began = std::chrono::steady_clock::now();
     for (std::size_t i = 1; i <= body_size; ++i)
     {
-      auto operation = vix::http::https_exchange(provider, endpoint.value(), request,
-                                                 *config);
+      const auto began = std::chrono::steady_clock::now();
+      auto operation = https
+          ? vix::http::https_exchange(provider, endpoint.value(), request, *config)
+          : vix::http::exchange(provider, endpoint.value(), request);
       if (!operation) return 29;
       auto observed = vix::network::run(provider, operation.take());
       if (!observed || !successful(observed.value())) return 30;
       auto response = observed.take().take();
       if (response.status_code != 200 || response.body.size() != 2) return 31;
+      latencies.push_back(static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::microseconds>(
+              std::chrono::steady_clock::now() - began).count()));
       if (i == 1 || i == 10 || i == 100 || i == 1000 || i == 2000)
         std::cout << "LIVE " << i << ' ' << live_allocator_bytes() << '\n' << std::flush;
     }
+    const auto batch_seconds = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - batch_began).count();
+    std::cout << "BATCH_SECONDS " << batch_seconds << '\n';
+    std::sort(latencies.begin(), latencies.end());
+    const auto percentile = [&](std::size_t parts_per_thousand)
+    {
+      const auto rank = (latencies.size() * parts_per_thousand + 999) / 1000;
+      return latencies[std::max<std::size_t>(1, rank) - 1];
+    };
+    std::cout << "LATENCY_US " << percentile(500) << ' ' << percentile(950)
+              << ' ' << percentile(990) << ' ' << percentile(999) << '\n';
     config.reset();
     std::cout << "LIVE after_config " << live_allocator_bytes() << '\n' << std::flush;
     (void)provider.shutdown();

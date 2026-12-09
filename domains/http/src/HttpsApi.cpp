@@ -3,6 +3,7 @@
 #include "Engine.hpp"
 #include "Http1.hpp"
 #include "HttpApiInternal.hpp"
+#include "HttpTlsAccess.hpp"
 #include "PrivateExchange.hpp"
 #include "PrivateTlsExchange.hpp"
 
@@ -486,7 +487,11 @@ namespace vix::http::detail
               "Network provider stopped before HTTPS close_notify"}});
           co_return;
         }
-        auto shutdown = co_await session->channel.shutdown(state->options);
+        // The framed response has been accepted by Network. Send and drain
+        // our TLS closure alert, then retire this one-shot session without
+        // waiting indefinitely for a reciprocal alert from the client.
+        auto shutdown = co_await vix::tls::detail::HttpTlsAccess::shutdown_after_response(
+            session->channel, state->options);
         close_session(session);
         if (!(co_await ProviderHandoff{session->provider}))
         {

@@ -150,6 +150,13 @@ namespace vix::tls::detail
     SSL_CTX_free(context_);
   }
 
+  bool OpenSslDriver::local_close_notify_sent() const noexcept
+  {
+    std::lock_guard lock(mutex_);
+    return (SSL_get_shutdown(session_) & SSL_SENT_SHUTDOWN) != 0 &&
+           BIO_ctrl_pending(network_bio_) == 0;
+  }
+
   EngineProgress OpenSslDriver::invoke(PendingCall call,
                                       std::span<std::byte> ciphertext) noexcept
   {

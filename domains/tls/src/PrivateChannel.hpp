@@ -56,6 +56,11 @@ namespace vix::tls::detail
                                         std::optional<vix::Deadline> deadline = {});
     vix::network::Operation<void> shutdown(vix::CancellationToken cancellation = {},
                                           std::optional<vix::Deadline> deadline = {});
+    // HTTP's one-shot server sends its own alert, then retires the transport.
+    // The public shutdown operation above still requires the peer alert.
+    vix::network::Operation<void> shutdown_after_http_response(
+        vix::CancellationToken cancellation = {},
+        std::optional<vix::Deadline> deadline = {});
     [[nodiscard]] ShutdownDiagnostics
     shutdown_diagnostics_for_test() const noexcept;
     [[nodiscard]] std::shared_ptr<vix::network::detail::ProviderCore>

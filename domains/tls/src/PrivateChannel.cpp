@@ -1056,18 +1056,17 @@ namespace vix::tls::detail
         std::shared_ptr<PrivateChannel::State> state,
         std::shared_ptr<vix::network::detail::OperationRecord<void>> parent,
         vix::network::OperationOptions options,
-        vix::CancellationSource cancellation)
+        vix::CancellationSource cancellation,
+        bool await_peer_close_notify)
     {
       auto finish = [&](vix::Completion<void> result)
       {
         auto transport_result = finish_shutdown(state);
         if (result.status() == vix::CompletionStatus::Success && !transport_result)
         {
-          // A peer may close its TCP lease immediately after receiving our
-          // close_notify and sending its own. At this point OpenSSL has
-          // already authenticated the bidirectional TLS shutdown; a native
-          // write-half shutdown that races that TCP close is only transport
-          // cleanup and must not turn the completed TLS shutdown into failure.
+          // The peer may close TCP after our alert has been sent. A native
+          // write-half shutdown that races that close is transport cleanup;
+          // the TLS result was already determined by the requested policy.
           if (!unauthenticated_transport_close(transport_result.error()))
           {
             parent->complete(vix::Completion<void>{transport_result.error()});
@@ -1157,15 +1156,25 @@ namespace vix::tls::detail
             state->shutdown_ciphertext_sent.fetch_add(
                 progress.ciphertext_bytes, std::memory_order_release);
           }
-          if (progress.want == EngineWant::complete)
-          {
-            finish(vix::Completion<void>{vix::Result<void>::success()});
-            co_return;
-          }
           if (progress.want == EngineWant::failure || progress.want == EngineWant::closed)
           {
             finish(failure_completion<void>(progress.error,
                                             "TLS close_notify exchange failed"));
+            co_return;
+          }
+          // HTTP has already transmitted an independently framed response.
+          // Its server close needs our alert accepted by the transport, but
+          // does not need the peer's reciprocal alert. The public TLS
+          // shutdown continues through the receive path below.
+          if (!await_peer_close_notify &&
+              state->driver->local_close_notify_sent())
+          {
+            finish(vix::Completion<void>::success());
+            co_return;
+          }
+          if (progress.want == EngineWant::complete)
+          {
+            finish(vix::Completion<void>{vix::Result<void>::success()});
             co_return;
           }
           if (progress.want == EngineWant::retry)
@@ -1482,14 +1491,13 @@ namespace vix::tls::detail
         });
   }
 
-  vix::network::Operation<void> PrivateChannel::shutdown(
-      vix::CancellationToken cancellation, std::optional<vix::Deadline> deadline)
+  static vix::network::Operation<void> start_shutdown_operation(
+      std::shared_ptr<PrivateChannel::State> state,
+      vix::network::OperationOptions options, bool await_peer_close_notify)
   {
-    auto state = state_;
-    vix::network::OperationOptions options{std::move(cancellation), deadline};
     return vix::network::detail::OperationFactory<void>::make(
         state->provider,
-        [state, options = std::move(options)](auto parent) mutable
+        [state, options = std::move(options), await_peer_close_notify](auto parent) mutable
         {
           if (wrong_cooperative_thread(state))
           {
@@ -1525,7 +1533,8 @@ namespace vix::tls::detail
           }
           try
           {
-            (void)drive_shutdown(state, parent, options, source);
+            (void)drive_shutdown(state, parent, options, source,
+                                 await_peer_close_notify);
           }
           catch (...)
           {
@@ -1534,5 +1543,19 @@ namespace vix::tls::detail
                 backend_failure, "cannot allocate TLS shutdown state"));
           }
         });
+  }
+
+  vix::network::Operation<void> PrivateChannel::shutdown(
+      vix::CancellationToken cancellation, std::optional<vix::Deadline> deadline)
+  {
+    return start_shutdown_operation(
+        state_, {std::move(cancellation), deadline}, true);
+  }
+
+  vix::network::Operation<void> PrivateChannel::shutdown_after_http_response(
+      vix::CancellationToken cancellation, std::optional<vix::Deadline> deadline)
+  {
+    return start_shutdown_operation(
+        state_, {std::move(cancellation), deadline}, false);
   }
 }

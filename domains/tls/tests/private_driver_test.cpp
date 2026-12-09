@@ -1262,6 +1262,76 @@ namespace
     assert(provider.shutdown());
   }
 
+  void private_channel_http_close_without_reciprocal(bool cooperative)
+  {
+    Contexts contexts;
+    auto provider_result = cooperative ? Provider::create_cooperative() : Provider::create();
+    assert(provider_result);
+    auto provider = provider_result.take();
+    int sockets[2]{-1, -1};
+    create_nonblocking_socket_pair(sockets);
+    auto client_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[0]);
+    auto server_connection = NetworkAccess::adopt_tcp_for_test(provider, sockets[1]);
+    sockets[0] = sockets[1] = -1;
+    auto client_claim = NetworkAccess::claim_tcp_for_tls(std::move(client_connection));
+    auto server_claim = NetworkAccess::claim_tcp_for_tls(std::move(server_connection));
+    assert(client_claim && server_claim);
+    auto client_result = PrivateChannel::create(client_claim.take(), contexts.client, false);
+    auto server_result = PrivateChannel::create(server_claim.take(), contexts.server, true);
+    assert(client_result && server_result);
+    auto client = client_result.take();
+    auto server = server_result.take();
+    auto client_handshake = std::make_shared<Observation>();
+    auto server_handshake = std::make_shared<Observation>();
+    [[maybe_unused]] auto client_handshake_task = observe(client->handshake(), client_handshake);
+    [[maybe_unused]] auto server_handshake_task = observe(server->handshake(), server_handshake);
+    if (cooperative)
+    {
+      for (unsigned turn = 0; turn < 30000 &&
+           (!client_handshake->done() || !server_handshake->done()); ++turn)
+        assert(provider.poll());
+    }
+    else
+    {
+      assert(client_handshake->wait_for(std::chrono::seconds(5)));
+      assert(server_handshake->wait_for(std::chrono::seconds(5)));
+    }
+    assert(client_handshake->status() == vix::CompletionStatus::Success);
+    assert(server_handshake->status() == vix::CompletionStatus::Success);
+
+    auto server_shutdown = std::make_shared<Observation>();
+    [[maybe_unused]] auto server_shutdown_task = observe(
+        server->shutdown_after_http_response(), server_shutdown);
+    if (cooperative)
+    {
+      for (unsigned turn = 0; turn < 30000 && !server_shutdown->done(); ++turn)
+        assert(provider.poll());
+    }
+    else
+      assert(server_shutdown->wait_for(std::chrono::seconds(5)));
+    assert(server_shutdown->done());
+    assert(server_shutdown->status() == vix::CompletionStatus::Success);
+    const auto diagnostics = server->shutdown_diagnostics_for_test();
+    assert(diagnostics.network_ciphertext_generated != 0);
+    assert(diagnostics.network_ciphertext_generated == diagnostics.network_ciphertext_sent);
+
+    client->close();
+    client.reset();
+    server.reset();
+    const auto core = NetworkAccess::core_for_test(provider);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (core->active_resources_for_test() != 0 &&
+           std::chrono::steady_clock::now() < until)
+    {
+      if (cooperative)
+        assert(provider.poll());
+      else
+        std::this_thread::yield();
+    }
+    assert(core->active_resources_for_test() == 0);
+    assert(provider.shutdown());
+  }
+
   void private_channel_detects_truncated_eof(bool cooperative)
   {
     Contexts contexts;
@@ -1822,6 +1892,8 @@ int main()
   logical_read_write_full_duplex(false);
   private_channel_graceful_shutdown(true);
   private_channel_graceful_shutdown(false);
+  private_channel_http_close_without_reciprocal(true);
+  private_channel_http_close_without_reciprocal(false);
   private_channel_detects_truncated_eof(true);
   private_channel_detects_truncated_eof(false);
   shutdown_interruption(true, false);

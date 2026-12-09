@@ -167,6 +167,7 @@ option(VIX_INSTALL_HTTP_TLS_EXPERIMENTAL "Install/export experimental HTTP/TLS i
 option(VIX_BUILD_TLS_I0B_TESTS      "Build private TLS backend qualification tests"                 OFF)
 option(VIX_BUILD_TLS_EXPERIMENTAL   "Build the experimental TLS Domain"                           OFF)
 option(VIX_INSTALL_TLS_EXPERIMENTAL "Install/export the experimental TLS package component"       OFF)
+option(VIX_PREPARE_STABLE_TLS_HTTP "Prepare opt-in TLS, HTTP and HTTPS SDK component names"          OFF)
 
 if (VIX_ENABLE_SANITIZERS)
   if (CMAKE_SYSTEM_NAME STREQUAL "WASI" OR
@@ -255,6 +256,9 @@ if (VIX_BUILD_TLS_EXPERIMENTAL OR VIX_BUILD_TLS_I0B_TESTS)
     domains/tls/src/TlsConfig.cpp
     domains/tls/src/TlsChannel.cpp)
   add_library(vix::tls_experimental ALIAS vix_tls_experimental)
+  if (VIX_PREPARE_STABLE_TLS_HTTP AND VIX_BUILD_TLS_EXPERIMENTAL)
+    add_library(vix::tls ALIAS vix_tls_experimental)
+  endif()
   target_compile_features(vix_tls_experimental PUBLIC cxx_std_20)
   target_include_directories(vix_tls_experimental
     PUBLIC
