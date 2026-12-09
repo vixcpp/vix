@@ -157,6 +157,8 @@ requalified against every upgraded SDK or platform.
 - `modules/cli/src/CLI.cpp`
 - `modules/cli/include/vix/cli/distribution/Distribution.hpp`
 - `modules/cli/tests/DistributionRuntimeTests.cpp`
+- `modules/cli/tests/ManagedDistributionPluginUpgrade.py`
+- `modules/cli/tests/CMakeLists.txt`
 - `modules/cli/tests/UpgradeCommandOwnershipTest.py`
 - `modules/cli/tests/UpgradeSdkDiscoveryTest.py`
 
@@ -209,6 +211,31 @@ forwarding, DLL locking, reparse-point handling, console interruption, or receip
 recovery. This is a concrete implementation and qualification blocker, not a claim
 that Windows is merely untested. No unsafe replacement fallback was introduced.
 
+The smallest implementation to validate on a native Windows runner is a stable,
+user-scoped launcher at `%LOCALAPPDATA%\Vix\bin\vix.exe` plus an atomically
+published `active-version.txt` record. The launcher must validate the record as a
+version identifier, reject reparse-point ancestors and targets, resolve only below the
+managed `versions` directory, and launch the selected `bin\vix.exe` with
+`CreateProcessW` and an explicit application path. Its `wmain` arguments must be
+re-quoted using Windows CRT rules so the child receives identical wide argv; standard
+handles, console, current directory and inherited environment must be preserved, and
+the launcher must return the child's exact exit status. No shell should be involved.
+
+Activation and rollback should hold the existing per-installation `LockFileEx` lock,
+write a same-volume unique temporary record with exclusive creation, flush it, and
+replace the active record using `MoveFileExW` with replacement/write-through flags.
+The record is authoritative after interruption; incomplete temporary records are
+cleaned while holding the lock. Versioned directories avoid overwriting locked running
+executables or DLLs, and old generations must remain retained. Bootstrap must publish
+the validated version before exposing the launcher, and failed exposure/publication
+must restore the prior state. User PATH registration, if included, must be an
+idempotent HKCU-only change with readback and rollback; it must not require admin
+rights. Native fixtures must cover Unicode and spaced paths/arguments, quoted and
+empty arguments, binary streams, console input and Ctrl+C, exit codes, concurrent
+activation, interrupted pointer replacement, reparse points, locked old generations,
+PATH ownership, and receipt recovery. This is a design checklist, not implemented or
+qualified Windows behavior.
+
 Old version directories continue to be retained. No safe process/SDK lease protocol
 exists to prove that a generation is no longer needed by a running process or build;
 age is insufficient evidence. Plugins, shared package content, and unrelated user
@@ -216,39 +243,46 @@ files are not reclaimed. Storage may grow across upgrades. Abnormal termination 
 leave staging or inactive version data for later inspection/cleanup. No power-loss or
 arbitrary concurrent filesystem mutation guarantee is made.
 
-### Distribution and plugin lifecycle evidence limits
+### Signed-artifact and plugin-preservation integration
 
-The existing distribution regression suite verifies real signature and digest checks,
-a real safe tar.gz extraction, permissions and SDK layout checks, activation rollback,
-recovery, and serialized concurrent upgrade operations. Its end-to-end archive fixture
-still uses a synthetic executable. A separate local probe staged the actual built Vix
-CLI and the actual SDK produced by `cmake --install build-ninja --prefix <temporary-prefix>`
-under a versioned installation path containing spaces. Through the staged managed
-entry symlink, the real commands `vix new`, `vix build`, and `vix run` succeeded.
-This verifies use of the packaged SDK by the actual executable and path handling, but
-the probe manually staged files and did not exercise signed acquisition, receipt
-publication, or activation.
+A new POSIX integration test, `vix_cli_managed_distribution_plugin_upgrade`, creates
+two versioned archives containing the actual built Vix CLI and the SDK produced by the
+canonical CMake install target. It uses the existing `vix-release-tool` with an isolated
+fixture Ed25519 authority and a temporary loopback HTTPS server with a test certificate
+provided as the subprocess trust root. Production release endpoints and credentials are
+not used; production verification code is unchanged.
 
-No local signed archive containing the actual Vix binary and complete packaged SDK
-was installed through the distribution runtime in this follow-up. Therefore project
-creation/build/run after a real signed-fixture bootstrap and upgrade remains unverified
-as an integrated distribution path.
+The test invokes `ManagedInstallerRuntime` for bootstrap with the real HTTPS manifest
+source, real HTTPS artifact fetcher, signature and digest verification, `SafeTarGzExtractor`,
+receipt publication, POSIX version activation, and executable exposure. It then uses the
+installed `vix` executable to create, build, and run a generated project. A native Git
+repository provides a real C++ executable plugin; the installed Vix command installs and
+invokes it. The test records the plugin activation receipt, immutable source commit,
+executable SHA-256, and executable modification time.
 
-The existing test confirms an upgrade leaves a plugin activation marker outside the
-Vix installation tree unchanged, and the managed-plugin end-to-end suite independently
-passes. An actual plugin executable was not invoked on both sides of a real distribution
-upgrade in this follow-up. Plugin survival through an actual upgraded installation is
-therefore not newly qualified here.
+The fixture then changes the local signed release from 2.4.0 to 2.5.0 and runs the actual
+installed `vix upgrade` command. It verifies activation of the second version, rebuilds
+the existing consumer and checks that CMake now points to the second version's adjacent
+SDK, runs the consumer again, and invokes the same plugin again. The plugin receipt bytes,
+source commit, executable digest, and modification time are unchanged. A repeated upgrade
+reports already-current. This demonstrates no plugin update or rebuild during the Vix
+upgrade. The test is registered on POSIX when Python 3.11+, OpenSSL, and a canonical SDK
+build tree are available; it uses the current host tuple and is prepared to run natively
+on macOS as well.
+
+This is Linux x86_64 runtime evidence. macOS ARM64/x86_64 have not run the fixture.
+Windows uses a different activation model and does not run this POSIX test.
 
 ### Verification for this follow-up
 
 - `vix_cli` and `vix_cli_distribution_runtime_tests` Debug build: passed with GCC 13.3.0
   and the configured C++20 warnings-as-errors settings.
-- Focused CTest (`vix_cli_native_package_build_graph_tests`,
-  `vix_cli_distribution_runtime_tests`, `vix_cli_upgrade_sdk_discovery`): **3/3 passed**
-  (3.08 seconds total).
-- Complete configured CLI CTest suite, Linux x86_64, permitted local execution:
-  **108/108 passed**, 166.52 seconds.
+- Focused distribution CTest (`vix_cli_distribution_runtime_tests`,
+  `vix_cli_managed_distribution_plugin_upgrade`, `vix_cli_upgrade_sdk_discovery`):
+  **3/3 passed**, 49.72 seconds; the end-to-end signed distribution/plugin case passed in
+  47.93 seconds.
+- Complete configured CLI CTest suite after adding the integration case, Linux x86_64,
+  permitted local execution: **109/109 passed**, 210.97 seconds.
 - The initial sandboxed full-suite attempt passed 97/108. Failures included LSan's
   explicit “does not work under ptrace” fatal error, denied loopback sockets, and Git
   child launch failures. Two additional CLI-contract failures in that attempt passed
@@ -258,6 +292,7 @@ therefore not newly qualified here.
 - No Windows or macOS compilation/link/runtime result is available. No native
   cross-platform claim is made.
 
-The correction and Linux verification do not close the requested Windows activation,
-macOS native qualification, actual signed-artifact integration, or running-plugin
-preservation gates. These remain explicit blockers for this distribution task.
+Linux signed-artifact and plugin-preservation integration are now demonstrated. Windows
+activation remains unimplemented and macOS native execution remains pending. These are
+the remaining platform implementation/qualification gates; the existing-generation
+retention limitation remains deliberate.
