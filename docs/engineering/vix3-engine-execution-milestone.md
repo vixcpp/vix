@@ -193,3 +193,26 @@ new versioned `/usr/local/vix-dev-<revision>` prefix, verify its executable
 and package, then atomically replace `/usr/local/bin/vix` with a symlink to
 that prefix. Recovery replaces the symlink with the preserved previous binary;
 the old `/usr/local` SDK is left in place. Do not copy only the CLI executable.
+
+The precise privileged operation, **only after the diagnostic gate is cleared**,
+is:
+
+```sh
+test ! -e /usr/local/vix-dev-9d847862
+sudo install -d -m 0755 /usr/local/vix-dev-9d847862
+sudo cp -a /home/softadastra/.local/share/vix/dev-stage-9d847862/. /usr/local/vix-dev-9d847862/
+sudo chown -R root:root /usr/local/vix-dev-9d847862
+sha256sum /usr/local/vix-dev-9d847862/bin/vix
+sudo ln -s /usr/local/vix-dev-9d847862/bin/vix /usr/local/bin/vix.next-9d847862
+sudo mv -Tf /usr/local/bin/vix.next-9d847862 /usr/local/bin/vix
+```
+
+The expected digest before switching is
+`64b1e54821aa10e7d95db19d6fa5c90cb275689f4f12a24e4a805f5e87a99383`.
+The `test` and digest require review; do not continue if either differs.
+If post-install smoke testing fails, restore atomically with:
+
+```sh
+sudo install -m 0755 /home/softadastra/.local/share/vix/recovery-497fdd8/vix /usr/local/bin/vix.restore-497fdd8
+sudo mv -Tf /usr/local/bin/vix.restore-497fdd8 /usr/local/bin/vix
+```
