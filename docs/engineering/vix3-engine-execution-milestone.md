@@ -12,6 +12,8 @@ milestone and the limits that still prevent a unified Toolchain claim.
 - Engine implementation: `967176afab1b1e6c60947f95875199421456cbba`.
 - CLI implementation: `9da3f019dbc7d530e3a699f6a9c3614771defb26`.
 - Canonical implementation pointer commit: `be1011fc4ac0787edb9f9d66ebdb651e3c863ec1`.
+- Follow-up CLI publication guard: `0ca3bd266f67afc7126bd2c93b8c1510a71545ca`.
+- Latest canonical code pointer commit: `9d847862d37c07d4c8298a01687a1ca84f5f5dd3`.
 - The private untracked CLI `.vix/` tree, canonical `compile_commands.json`,
   HTTP/TLS work, and the owner's Cgride checkout were not modified. Root SDK
   compilation used the `vix_canonical_architecture` target rather than `all`,
@@ -36,6 +38,9 @@ Clang compilation writes a compiler `-MMD/-MF` dependency file and a temporary
 binary; the successful binary, dependency file, and metadata are then
 published. Missing or changed direct and transitive headers invalidate the
 cache. A failed or cancelled compile does not publish its temporary binary.
+The publication guard also rejects a compiler dependency file that does not
+actually name the compiled source. Its focused cache, build-path and
+cancellation tests passed after the full-suite run.
 Direct compiler identity includes the invocation path and resolved target
 file metadata. Vix Standard and compiled Domain usage retain the generated
 CMake compatibility route; the direct route is qualified for simple sources.
@@ -125,14 +130,23 @@ The native backend migration boundary therefore remains for owner review.
 
 ## Release measurement and installation state
 
-The committed canonical implementation was built as an optimized Release CLI
-and SDK in isolated build directories. The staged CLI is
+The first canonical implementation was built as an optimized Release CLI and
+SDK in isolated build directories. Its staged CLI was
 `3.0.0-dev.be1011fc`, SHA-256
 `e5a1514ff009a703fd4d1bfc235c72d5223a94abddc77630d4e4ce80ddc64213`.
-The matching staged SDK has `lib/cmake/Vix/VixConfig.cmake` and the canonical
-Standard, Files, Process, Network and Concurrency surfaces. The validated
+The final publication-guard revision was rebuilt as
+`3.0.0-dev.9d847862`, SHA-256
+`64b1e54821aa10e7d95db19d6fa5c90cb275689f4f12a24e4a805f5e87a99383`.
+Its matching full SDK includes Standard, Files, Process, Network,
+Concurrency, experimental HTTP, TLS, HTTPS, and OpenSSL 3.5.9. The validated
 pair is preserved at
-`/home/softadastra/.local/share/vix/dev-stage-be1011fc`.
+`/home/softadastra/.local/share/vix/dev-stage-9d847862`.
+An unrelated system OpenSSL 3.0.13 could not configure the experimental
+components; the existing qualified private OpenSSL 3.5.9 installation was
+read, not modified, and copied into the new stage. A relocated full-SDK
+CMake consumer resolved Vix's experimental components and OpenSSL headers and
+libraries exclusively from the relocated prefix. The final staged CLI passed
+standalone Vix Standard, native project and external CMake smoke tests.
 
 Nine-run Release medians from isolated consumers, in milliseconds: version
 3.74; help 3.74; unchanged plain-source Run 6.94; unchanged plain-source Build
