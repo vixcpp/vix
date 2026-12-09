@@ -6,8 +6,8 @@ Internal engineering record, 2026-12-09. This records tested behavior and the re
 
 | Item | At start | Implementation result |
 |---|---|---|
-| Canonical `next` | `497fdd8ef341f9aec3bb8775bc96fa6429b48927` | `46f53a6946a582984697648b1311e35d99ac1a3d` for implementation, before this record-only commit |
-| CLI submodule | `cdaa8978dce9bc7a0ffa41af99d24e2c22132fc6` | `e43720f` |
+| Canonical `next` | `497fdd8ef341f9aec3bb8775bc96fa6429b48927` | `5f4f18ccf67bfbe1014ac8af41902afb97a62dab` for implementation, before this record-only commit |
+| CLI submodule | `cdaa8978dce9bc7a0ffa41af99d24e2c22132fc6` | `2e19eba` |
 | Engine submodule | `e0b711abe29dd711f2936a339ec1effac8609beb` | unchanged |
 
 The starting CLI worktree already had edits to `CLI.cpp`, Build, Run, Dev and contract tests, plus a private `.vix/` directory. The implementation integrated the CLI edits and left `.vix/` untracked. HTTP/TLS files and the owner's `/usr/local` installation were not edited. All development builds used `/tmp/vix-toolchain-*`.
@@ -24,7 +24,7 @@ The exact two context IDs reported by the owner were reproduced in an isolated n
 
 ## Implemented CLI and presentation work
 
-CLI commits: `2a04d3a` (SDK target and `-w`), `bb3965f` (version, `-o`, `-p`), `113285e` (direct `.cpp` routing and precise `-c`, `-l`, `-m`, `-r` aliases), and `e43720f` (verified Build presentation and redirected color handling). The canonical pointer was advanced locally; no push or hosted CI was triggered.
+CLI commits: `2a04d3a` (SDK target and `-w`), `bb3965f` (version, `-o`, `-p`), `113285e` (direct `.cpp` routing and precise `-c`, `-l`, `-m`, `-r` aliases), `e43720f` (verified Build presentation and redirected color handling), and `2e19eba` (compiler invocation identity). The canonical pointer was advanced locally; no push or hosted CI was triggered.
 
 `vix main.cpp` now inserts the source into the existing `run` command arguments. Built-in commands remain authoritative, and unknown commands still reach managed plugin dispatch. Only `.cpp` paths enter the direct form; directories and arbitrary binary paths do not. `vix run`, `vix run app`, `vix run main.cpp` and `vix build main.cpp` remain available. `--` remains the application argument boundary. `-v` remains global version; package `--version` stays command specific.
 
@@ -43,6 +43,8 @@ Native Build now parses actual successful Ninja progress lines with the existing
 ```
 
 The Style helpers now omit ANSI color on redirected output and with `NO_COLOR`. The global help and successful native Build checks passed. Other direct ANSI constant uses throughout the CLI need a separate audit before claiming complete terminal consistency. Version output is one line, `vix <build identity>`.
+
+Compiler selection was checked with GCC and Clang++ in the same isolated native project: Clang++ created a third build context and compiled separately. The audit then found that `clang` and `clang++` symlinks can resolve to the same binary, while compiler behavior can depend on the invoked filename. `NativeDevelopmentRuntime` had canonicalized the symlink target in its context identity, which could reuse a context configured for the other driver name. It now records the absolute invoked path while still checking the executable's stat and version. A regression with two symlinked compiler invocation paths confirmed two contexts and two compilations. This preserves compiler selection when `CXX` changes; `CC` remains relevant only where the selected backend configures C sources.
 
 ## Current build ownership and architecture decision
 
@@ -64,7 +66,7 @@ The copied baseline's umbrella failure exposed CMake source locations and a lega
 
 The Release CLI was built in `/tmp/vix-toolchain-cli-release`; the SDK in `/tmp/vix-toolchain-sdk-build`. Focused Global, direct execution, Run core, Build core, Build diagnostic parity, advanced options (with leak detection disabled in the test environment), and Tests command contracts passed. The complete CLI contract script was run once. It initially reported six failures: an outdated direct-source coverage gate (corrected and passed), three LeakSanitizer failures in this ptrace environment, the advanced Run test (passed with `ASAN_OPTIONS=detect_leaks=0`), and a native CTest output assertion (isolated from sanitizer instrumentation and passed). The native Test runtime explicitly sets `ASAN_OPTIONS=detect_leaks=1`, so this ptrace environment still prevents its default instrumented CTest check. Sanitizer defaults were not weakened in product code.
 
-Preliminary `hyperfine -N` warm measurements used the copied installed baseline and a rebuilt Release CLI, not matched binaries from known identical source revisions. Startup `--version` had 25 runs each: medians 2.90 ms and 2.91 ms, population standard deviations about 0.67 and 0.70 ms. Warm native Build had 12 runs each in two campaigns: baseline/current medians 55.72/26.30 ms, then 28.49/44.16 ms; variation was high and the direction reversed. Warm plain-source Run had 15 runs each: baseline/current medians 45.85/99.19 ms, also with differing binary provenance and notable variation. These numbers do **not** support a speedup or regression claim. Cold build, equivalent direct-compiler, SDK-version-change, header-change, multi-target, Git-dependency and peak-resource comparisons remain unmeasured. The owner's 1.58–1.82 s cold and 23–81 ms warm observations remain human measurements, not controlled benchmarks. Profiling is required before optimization.
+The compiler-invocation regression and native clean-state regression both passed after the presentation change. Preliminary `hyperfine -N` warm measurements used the copied installed baseline and a rebuilt Release CLI, not matched binaries from known identical source revisions. Startup `--version` had 25 runs each: medians 2.90 ms and 2.91 ms, population standard deviations about 0.67 and 0.70 ms. Warm native Build had 12 runs each in two campaigns: baseline/current medians 55.72/26.30 ms, then 28.49/44.16 ms; variation was high and the direction reversed. Warm plain-source Run had 15 runs each: baseline/current medians 45.85/99.19 ms, also with differing binary provenance and notable variation. These numbers do **not** support a speedup or regression claim. Cold build, equivalent direct-compiler, SDK-version-change, header-change, multi-target, Git-dependency and peak-resource comparisons remain unmeasured. The owner's 1.58–1.82 s cold and 23–81 ms warm observations remain human measurements, not controlled benchmarks. Profiling is required before optimization.
 
 ## Remaining owner decisions and qualification
 
