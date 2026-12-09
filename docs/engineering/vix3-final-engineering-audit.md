@@ -1,6 +1,6 @@
 # Vix 3 final engineering audit before qualification
 
-Status: development audit on canonical `next`; **not release qualification**. The audit began at canonical `d3c3e4c2798c67b9aa81c8471f1cdb1ce85e3018`, CLI `4cc3928d146d73d3bef811aa9cdcbd5a6974c79e`. Two independently reproduced CLI contract defects were corrected in this audit; the final validated revisions and suite results are recorded at the end. No hosted CI, push, Registry deployment or release was performed.
+Status: development audit on canonical `next`; **not release qualification**. The audit began at canonical `d3c3e4c2798c67b9aa81c8471f1cdb1ce85e3018`, CLI `4cc3928d146d73d3bef811aa9cdcbd5a6974c79e`. Two independently reproduced CLI contract defects and one broken example were corrected in this audit; final validated revisions and suite results are recorded at the end. No hosted CI, push, Registry deployment or release was performed.
 
 ## Executive result
 
@@ -10,6 +10,7 @@ Confirmed P1 corrections:
 
 1. Build progress used unconditional ANSI sequences in redirected output and ignored `NO_COLOR`. The style layer now emits color only to a supported stdout terminal and honors `NO_COLOR`.
 2. `run` still dispatched retired remote/container target URI forms into shell-backed legacy handlers. The public parser now rejects those forms before resolution or process launch. URL-like values after `--` remain plugin/application arguments.
+3. `examples/network/tcp_client.cpp` contained a stray `trash:` label, which failed the strict unused-label warning policy. It was removed; all 15 example translation units pass C++20 syntax checks with `-Wall -Wextra -Werror`.
 
 No P0 defect was confirmed in the scope audited. No production defect was established for the historical Network stalls, Git alias collision, deferred Windows upgrade, sanitizer resource constraints, or the strict TLS shutdown behavior; these are unresolved qualification issues, bounded limitations, or owner decisions as classified below.
 
@@ -139,7 +140,18 @@ Observed minor documentation inconsistency: section 8 of the CLI contract repeat
 - **Impact:** P1 public grammar violation; potential unintended helper execution. This was not evidence of an exploitable shell injection; legacy argument quoting was present, but retaining uncontracted execution semantics was still incorrect.
 - **Correction:** Public run normalization rejects the five URI prefixes as retired arguments before target resolution. The obsolete URI target classification, `run_container_target()`, its `std::system()` calls and the now-unused `<cstdlib>` include were removed. No new command or option was introduced.
 - **Regression coverage:** Strengthened `RunExecutionPathsContractTest.sh`; complete CLI suite below.
-- **Remaining verification:** Run the fake-helper test against the final built CLI. The contract is platform-independent, but Windows native execution of the updated parser is pending the final general matrix.
+- **Remaining verification:** The fake-helper and `--`-forwarding cases passed in the complete 109-test CLI suite. Windows native execution of the updated parser remains pending the final general matrix.
+
+### P1 — Network TCP client example failed strict C++20 compilation (corrected)
+
+- **Component/source:** `examples/network/tcp_client.cpp:27` at audit baseline.
+- **Observed:** An unrelated `trash:` label preceded the valid `Provider::create()` result handling. GCC with `-Wall -Wextra -Werror` rejected it as `-Wunused-label`; examples are not part of a registered build target, so the defect had escaped the ordinary CTest inventory.
+- **Expected:** The maintained example source should compile against the current Network API under project warning policy.
+- **Evidence/reproduction:** The first audit syntax pass failed only this file with `label ‘trash’ defined but not used`; after removing the label, all 15 examples passed `-fsyntax-only` with C++20, `-Wall -Wextra -Werror`, and include paths from the existing canonical Debug compile database.
+- **Impact:** P1 example correctness/maintainability issue; the sample could not be compiled as written.
+- **Correction:** Removed the stray label only; no API usage changed.
+- **Regression coverage:** The manual syntax-only compilation covered all example translation units; examples currently have no registered CMake target.
+- **Remaining verification:** Network client/server runtime interaction requires two running programs and was not executed here; the API compilation itself passed.
 
 No other independently reproducible P0/P1 defect was established during this bounded source and contract audit. This is not a proof that no defect exists in unexecuted platform paths.
 
@@ -218,7 +230,8 @@ None confirmed in this audit. Existing explicit credential validation, digest/si
 | Finding | Status | Source/evidence | Correction or next action |
 |---|---|---|---|
 | Build progress color policy violated redirected/NO_COLOR behavior | Corrected in this audit | `modules/cli/src/build/BuildStyle.cpp`; captured-stream regression | Current update applies stream/terminal/NO_COLOR policy. Run complete CLI suite. Windows console capability requires native verification. |
-| Retired remote/container URIs still reached legacy `system()` handler | Corrected in this audit | `RunCommand.cpp::normalize_public_run_arguments` -> `resolve_target` -> `run_container_target`; section 13 contradicted by reachable code | Reject in public normalization; fake docker/ssh/curl fixtures prove no invocation and preserve `--` child-argument ownership. Run complete CLI suite. |
+| Retired remote/container URIs still reached legacy shell handlers | Corrected in this audit | Baseline `RunCommand.cpp::resolve_target` / `run_container_target`; section 13 contradicted by reachable code | Reject in public normalization and remove the `std::system()` route; fake docker/ssh/curl fixtures prove no invocation and preserve `--` child-argument ownership. |
+| TCP client example failed strict compile because of stray label | Corrected in this audit | `examples/network/tcp_client.cpp:27`, warning-as-error compile | Removed stray label; all 15 examples pass C++20 syntax check with strict warnings. |
 | Windows managed Vix upgrade/activation | **Implementation blocker, not a reproduced defect in supported Windows behavior** | Distribution code explicitly returns unsupported; no native launcher/activation implementation | Implement and natively qualify before claiming Windows managed self-upgrade. Existing plugin support does not close this gap. |
 
 ### P2 — nonblocking maintenance, reliability or usability
@@ -229,6 +242,7 @@ None confirmed in this audit. Existing explicit credential validation, digest/si
 | Same-basename Git root alias collisions | Controlled local two-repository fixture safely fails; explicit existing aliases work | Owner decide deterministic disambiguation without changing stored aliases; tests for old-lock compatibility and graph determinism. |
 | Acquisition and evidence limitations | Git/Engine records: no hard repository disk quota or universal whole-operation bound; backend report files may grow; sinks can block; abnormal cleanup best-effort | Retain accurate contract; any future hard limits require provider-enforced storage/process mechanism and complete failure/recovery tests. |
 | CLI contract has duplicate `vix test` canonical form and stale prose/research references | `docs/VIX_CLI_CONTRACT.md` section 8 | Editorial cleanup in a separate owner-approved documentation pass; no runtime impact. |
+| `VIX_BUILD_EXAMPLES` is declared but unused | Root `CMakeLists.txt:159` calls it “Build umbrella examples”; source search finds no conditional use or example target registration | P2 build configuration mismatch. Decide whether to wire example targets or remove the misleading option in a separate build-scope change; no build behavior change made in this audit. |
 | Shell completion parity | Bash/Zsh omit a top-level `help` candidate that Fish lists; `vix help <topic>` remains accepted | Decide whether infrastructure topic completion is desired; test all generated completion lists against dispatcher plus explicitly documented exceptions. |
 | curl HTTPS 204 client-close observation | Historical TLS report records response received followed by strict server `peer_closed`; newer client versions may differ | Preserve strict TLS close semantics; owner decides desired HTTP response-completion/API meaning and adds cross-client native tests before any change. |
 
@@ -262,10 +276,10 @@ For the eventual owner-authorized general qualification: run exact revision Debu
 
 ## 11. Verification and final commits
 
-The complete CLI test build used the existing `.vix/builds/phase6-cli` CMake configuration with tests enabled, GCC 13.3.0, C++20 warnings-as-errors and `/usr/bin/python3` 3.12.3. The final incremental build succeeded. Complete registered CTest suite: **109/109 passed**, zero skipped, zero failed, **221.59 seconds**, using permitted host execution. This includes the strengthened Build progress regression, retired-URI/helper non-invocation and `--` forwarding regression, complete CLI command contracts, diagnostics, dependency workflows, managed plugins, signed distribution/plugin-preservation integration and SDK discovery.
+The complete CLI test build used the existing `.vix/builds/phase6-cli` CMake configuration with tests enabled, GCC 13.3.0, C++20 warnings-as-errors and `/usr/bin/python3` 3.12.3. The final incremental build succeeded. Complete registered CTest suite: **109/109 passed**, zero skipped, zero failed, **221.59 seconds**, using permitted host execution. This includes the strengthened Build progress regression, retired-URI/helper non-invocation and `--` forwarding regression, complete CLI command contracts, diagnostics, dependency workflows, managed plugins, signed distribution/plugin-preservation integration and SDK discovery. Separately, all **15/15** example translation units passed syntax-only compilation with GCC 13.3.0, C++20, `-Wall -Wextra -Werror`, and include paths harvested from the existing canonical Debug compilation database. The pre-fix TCP client example failed on an unused label; the post-fix full example pass succeeded.
 
 The first sandboxed full-suite attempt is retained as a blocked environment run, not a product qualification: 15/109 tests failed amid LeakSanitizer's explicit ptrace restriction, denied loopback sockets, and Git child/capture failures; the added URL argument test also had an over-specific working-directory assertion. That assertion was corrected to check only forwarded argv. The rerun outside those restrictions passed all 109 registered tests, including the genuine sanitizer and loopback fixtures. No assertion was weakened to hide a product failure.
 
 The root's complete applicable Domain suite and installed/relocated SDK evidence are reused because no Standard, Domain or Engine source changed. The detailed Phase 6 record has local Linux canonical Debug, Release and ASan/UBSan/LSan suites at 46/46; hosted run 61 records 18/18 jobs with the platform-specific scope described above. These are revision-scoped prior results, not fresh tests of the CLI correction. The complete CLI suite itself executed sanitizer and process fixtures; no separate sanitizer-instrumented CLI rebuild was triggered by these changes, so no new whole-CLI sanitizer configuration is claimed.
 
-Formatting follows the existing two-space Allman source style; no unrelated reformat was made. CLI `git diff --check` and shell `bash -n` checks passed before commit. Validated CLI implementation commit: `cdaa8978dce9bc7a0ffa41af99d24e2c22132fc6`. Engine remains `e0b711abe29dd711f2936a339ec1effac8609beb`; all other module revisions in the inventory are unchanged. The canonical audit report is committed locally on `next` after this CLI gitlink update. Root `.vix/` evidence is Git-ignored; CLI `.vix/` private artifacts remain untracked in the submodule and untouched. No hosted result is claimed for the audit correction.
+Formatting follows the existing two-space Allman source style; no unrelated reformat was made. CLI/root `git diff --check`, shell `bash -n`, and the example C++20 syntax checks passed. Validated CLI implementation commit: `cdaa8978dce9bc7a0ffa41af99d24e2c22132fc6`. Engine remains `e0b711abe29dd711f2936a339ec1effac8609beb`; all other module revisions in the inventory are unchanged. The canonical audit report and example correction are committed locally on `next` after this CLI gitlink update. Root `.vix/` evidence is Git-ignored; CLI `.vix/` private artifacts remain untracked in the submodule and untouched. No hosted result is claimed for the audit correction.

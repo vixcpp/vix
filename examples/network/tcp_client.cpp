@@ -24,7 +24,6 @@ int main()
     std::cerr << "Provider creation failed: " << created.error().message() << '\n';
     return 1;
   }
-trash: /// controlled_wait.cpp
   auto provider = created.take();
 
   auto address = Address::parse("127.0.0.1");
