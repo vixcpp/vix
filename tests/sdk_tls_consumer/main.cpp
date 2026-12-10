@@ -3,6 +3,7 @@
 #include <vix/tls/TlsChannel.hpp>
 #include <vix/tls/TlsConfig.hpp>
 #include <vix/network/Address.hpp>
+#include <vix/network/Errors.hpp>
 #include <vix/network/Provider.hpp>
 #include <vix/network/TcpListener.hpp>
 
@@ -304,11 +305,21 @@ int main()
   client_task.wait_and_destroy();
   server_task.wait_and_destroy();
   assert(listener->close());
-  auto shutdown = provider.shutdown();
-  if (!shutdown)
-    std::cerr << "TLS SDK provider shutdown failed: "
-              << shutdown.error().identity().domain() << ':'
-              << shutdown.error().identity().code() << " "
-              << shutdown.error().message() << '\n';
-  assert(shutdown);
+  listener.reset();
+  for (int attempt = 0; attempt < 1000; ++attempt)
+  {
+    auto shutdown = provider.shutdown();
+    if (shutdown) return 0;
+    if (shutdown.error().identity() != vix::network::provider_in_use ||
+        attempt == 999)
+    {
+      std::cerr << "TLS SDK provider shutdown failed: "
+                << shutdown.error().identity().domain() << ':'
+                << shutdown.error().identity().code() << " "
+                << shutdown.error().message() << '\n';
+      assert(shutdown);
+      return 1;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
 }
