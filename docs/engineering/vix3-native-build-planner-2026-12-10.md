@@ -4,7 +4,7 @@ Internal engineering record. This is a private development path, not a productio
 
 ## Revisions and scope
 
-Starting root `f4954549d355f185e6d3ece156baf4d5f800ec33`, CLI `0ae5b4e92058c4aafb8f02d1e1b936534fb02222`, Engine `120e73505a09ebb3d08c20829c196efdf0a7f635`. Resulting revisions are recorded with the local commits and final turn report. The existing CLI `.vix/` and root compilation database were preserved. HTTP/TLS and the owner's Cgride repository were untouched.
+Starting root `f4954549d355f185e6d3ece156baf4d5f800ec33`, CLI `0ae5b4e92058c4aafb8f02d1e1b936534fb02222`, Engine `120e73505a09ebb3d08c20829c196efdf0a7f635`. Resulting CLI `1860d06879824221195d7dac1cfd8591633f5302`, Engine `52213eaa0a9d410db08bdd8aa00b1d9ad9591478`; the exact resulting root revision is in the final turn report. The existing CLI `.vix/` and root compilation database were preserved. HTTP/TLS and the owner's Cgride repository were untouched.
 
 ## Implemented experimental path
 
@@ -30,4 +30,4 @@ No equivalent A/B/C benchmark is claimed for this increment. The planner's real 
 
 ## Verification and installation
 
-The independent Engine suite passed 21/21 with no sanitizer or ccache overrides. The final CLI suite result and any installation change are recorded in the final turn report. The active user-local development distribution at this point is `vix 3.0.0-dev.f738bed7`, resolved from `/home/softadastra/.local/share/vix/dev-stage-f738bed7/bin/vix`, SHA-256 `69bc2eec7a574abae02a9895c47bfb9c12dd1825557bb69ddf41c243f1bffa45`. The private planner has not been activated as the production default.
+The independent Engine suite passed 21/21 and the complete CLI suite passed 112/112 in 114.18 seconds, with no sanitizer or ccache overrides. One earlier parallel CLI run exposed an Engine process-observation failure caused by tracing compiler descendants; a five-test stressed group and the complete suite passed after keeping ptrace away from cold compilation in the fixture. Engine now reports incomplete pipe evidence explicitly. The active user-local development distribution remains `vix 3.0.0-dev.f738bed7`, resolved from `/home/softadastra/.local/share/vix/dev-stage-f738bed7/bin/vix`, SHA-256 `69bc2eec7a574abae02a9895c47bfb9c12dd1825557bb69ddf41c243f1bffa45`. No new distribution was staged or activated because the native planner milestone has not reached its required package and SDK equivalence boundary. The private planner has not been activated as the production default.
