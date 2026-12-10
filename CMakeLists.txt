@@ -428,6 +428,36 @@ install(FILES
   "${CMAKE_CURRENT_BINARY_DIR}/VixConfigVersion.cmake"
   DESTINATION "${VIX_INSTALL_CMAKEDIR}"
 )
+if (VIX_ENABLE_INSTALL AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  execute_process(COMMAND git rev-parse HEAD
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    OUTPUT_VARIABLE VIX_NATIVE_SDK_DISTRIBUTION
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    RESULT_VARIABLE _vix_native_revision_result)
+  string(LENGTH "${VIX_NATIVE_SDK_DISTRIBUTION}" _vix_native_revision_length)
+  if (NOT _vix_native_revision_result EQUAL 0 OR
+      NOT _vix_native_revision_length EQUAL 40 OR
+      NOT VIX_NATIVE_SDK_DISTRIBUTION MATCHES "^[0-9a-f]+$")
+    message(FATAL_ERROR "Native SDK metadata requires a committed canonical distribution identity")
+  endif()
+  set(VIX_NATIVE_SDK_PYTHON "${Python3_EXECUTABLE}")
+  set(VIX_NATIVE_SDK_GENERATOR "${CMAKE_SOURCE_DIR}/cmake/GenerateNativeSdkUsage.py")
+  set(VIX_NATIVE_SDK_BUILD "${CMAKE_BINARY_DIR}")
+  string(CONFIGURE [[
+execute_process(COMMAND "@VIX_NATIVE_SDK_PYTHON@" "@VIX_NATIVE_SDK_GENERATOR@"
+  --prefix "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}"
+  --sdk-build "@VIX_NATIVE_SDK_BUILD@"
+  --distribution "@VIX_NATIVE_SDK_DISTRIBUTION@"
+  --output "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share/vix/native-sdk-usage.json"
+  RESULT_VARIABLE _vix_native_metadata_result
+  ERROR_VARIABLE _vix_native_metadata_error)
+if (NOT _vix_native_metadata_result EQUAL 0)
+  message(FATAL_ERROR "Native SDK metadata generation failed: ${_vix_native_metadata_error}")
+endif()
+]] _vix_native_sdk_install_code @ONLY)
+  install(CODE "${_vix_native_sdk_install_code}")
+endif()
 if (VIX_BUILD_TESTS)
   set(_vix_package_toolchain_file "${CMAKE_TOOLCHAIN_FILE}")
   if (NOT _vix_package_toolchain_file STREQUAL "")
