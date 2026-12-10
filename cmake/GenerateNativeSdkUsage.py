@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
 
@@ -39,6 +40,30 @@ def compiler_value(build: Path, name: str) -> str:
         raise ValueError("SDK build has no C++ compiler identity")
     match = re.search(r'^set\(' + re.escape(name) + r' "([^"]*)"\)', files[-1].read_text(), re.M)
     return match.group(1) if match else ""
+
+
+def libstdcxx_abi(cache: Path) -> str:
+    """Record the libstdc++ dual ABI selected by the SDK build configuration."""
+    compiler = cache_value(cache, "CMAKE_CXX_COMPILER")
+    build_type = cache_value(cache, "CMAKE_BUILD_TYPE").upper()
+    flags = cache_value(cache, "CMAKE_CXX_FLAGS")
+    if build_type:
+        flags += " " + cache_value(cache, f"CMAKE_CXX_FLAGS_{build_type}")
+    if not compiler:
+        raise ValueError("SDK build has no C++ compiler command")
+    command = [compiler, *shlex.split(cache_value(cache, "CMAKE_CXX_COMPILER_ARG1")),
+               *shlex.split(flags), "-dM", "-E", "-x", "c++", "-"]
+    probe = subprocess.run(command, input="#include <string>\n", text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           env={**os.environ, "LC_ALL": "C"}, check=False)
+    if probe.returncode != 0:
+        raise ValueError(f"SDK libstdc++ ABI probe failed: {probe.stderr.strip()}")
+    if not re.search(r"^#define __GLIBCXX__ ", probe.stdout, re.M):
+        raise ValueError("native SDK metadata currently requires libstdc++")
+    match = re.search(r"^#define _GLIBCXX_USE_CXX11_ABI ([01])$", probe.stdout, re.M)
+    if not match:
+        raise ValueError("SDK libstdc++ dual ABI could not be identified")
+    return match.group(1)
 
 
 def relative(prefix: Path, raw: str) -> str:
@@ -157,7 +182,7 @@ def main() -> None:
                             "sha256": hashlib.sha256((prefix / path).read_bytes()).hexdigest(),
                             "runtime": path if Path(path).suffix != ".a" else None}
     metadata = {
-        "format": 1, "distribution": args.distribution,
+        "format": 2, "distribution": args.distribution,
         "platform": cache_value(cache, "CMAKE_SYSTEM_NAME") or os.uname().sysname,
         "architecture": cache_value(cache, "CMAKE_SYSTEM_PROCESSOR") or os.uname().machine,
         "compiler_id": compiler_value(build, "CMAKE_CXX_COMPILER_ID"),
@@ -165,6 +190,8 @@ def main() -> None:
         "compiler_target": compiler_value(build, "CMAKE_CXX_COMPILER_TARGET"),
         "binary_abi": compiler_value(build, "CMAKE_CXX_COMPILER_ABI"),
         "library_architecture": compiler_value(build, "CMAKE_CXX_LIBRARY_ARCHITECTURE"),
+        "cxx_standard_library": "libstdc++",
+        "libstdcxx_abi": libstdcxx_abi(cache),
         "components": components, "managed": managed,
     }
     output = args.output.resolve()
