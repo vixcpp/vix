@@ -25,6 +25,8 @@ See [rule inventory](rule-inventory.md), [presentation and evidence contract](pr
 | [R2001](R2001.md) | `runtime.undefined_signed_overflow` | Signed integer overflow |
 | [R2002](R2002.md) | `runtime.division_by_zero` | Division by zero |
 | [R3001](R3001.md) | `runtime.thread_data_race` | Data race |
+| [R3002](R3002.md) | `runtime.mutex_unlock_without_ownership` | Mutex unlock without ownership |
+| [R3003](R3003.md) | `runtime.lock_order_inversion` | Lock-order inversion |
 | [R4001](R4001.md) | `runtime.program_aborted` | Program aborted |
 | [R4002](R4002.md) | `runtime.segmentation_fault` | Segmentation fault |
 | [B0000](B0000.md) | `build.unrecognized` | Build diagnostic |

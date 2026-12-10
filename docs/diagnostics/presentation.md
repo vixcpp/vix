@@ -18,4 +18,4 @@ Parser, finding and retained-evidence limits report incompleteness. Inspection l
 
 The registered `vix_cli_diagnostic_catalog_examples_tests` compares actual renderer output against tracked plain and ANSI golden files under `modules/cli/tests/golden/`. Its `--dump-plain` and `--dump-color` modes are private test-fixture controls, not public Vix options. Each case is a constructed semantic diagnostic, clearly distinguished from real compiler or sanitizer execution. Native/external/direct-source and genuine sanitizer fixtures retain independent end-to-end coverage.
 
-The complete [catalog](README.md) documents attribution, examples, correction guidance and limitations for all 27 proposed codes. The [129-component inventory](rule-inventory.md) explains why specialized interpreters do not each receive a separate number.
+The complete [catalog](README.md) documents attribution, examples, correction guidance and limitations for all 34 proposed codes. The [129-component inventory](rule-inventory.md) explains why specialized interpreters do not each receive a separate number.
