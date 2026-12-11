@@ -13,6 +13,10 @@ See [rule inventory](rule-inventory.md), [presentation and evidence contract](pr
 | [C2001](C2001.md) | `compiler.syntax` | Compiler syntax error |
 | [C2002](C2002.md) | `compiler.type_mismatch` | Type mismatch |
 | [C3001](C3001.md) | `compiler.no_matching_overload` | No matching overload |
+| [C4001](C4001.md) | `compiler.template_argument_kind` | Template argument kind mismatch |
+| [C4002](C4002.md) | `compiler.dependent_typename_missing` | Missing dependent typename |
+| [C4003](C4003.md) | `compiler.template_substitution_rejected` | Template candidate rejected by substitution |
+| [C4004](C4004.md) | `compiler.dependent_member_type_invalid` | Invalid instantiated dependent member type |
 | [C5001](C5001.md) | `compiler.unused_warning` | Unused definition warning |
 | [C1002](C1002.md) | `compiler.undeclared_name` | Undeclared name |
 | [L0000](L0000.md) | `linker.unrecognized` | Linker diagnostic |
