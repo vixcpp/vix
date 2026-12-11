@@ -130,10 +130,9 @@ are not a release artifact.
 Release Vix CTest passed 75/75, Debug passed 73/73, and ASan/UBSan passed
 73/73. Isolated Rix Release and fully instrumented TSan integration each
 passed 45 observations; the TSan contract test also passed. An 80-run focused
-Rix recovery stress completed without a stuck accept. These runs use an
-isolated candidate SDK, so native package and installed SDK verification
-remain separate gates. Streaming is a later milestone. This candidate is not
-yet the active Vix distribution.
+Rix recovery stress completed without a stuck accept. These runs used an
+isolated candidate SDK; the later installed SDK verification is recorded below.
+Streaming was completed in the following milestone.
 
 ## Rix Server Core campaign addendum — public streaming candidate
 
@@ -161,8 +160,7 @@ response through 4 KiB spans; oversize response-head preparation was rejected
 without consuming the session. The Rix candidate resource workflow completed
 three 16 MiB upload samples per protocol without a whole-body server buffer.
 This is Linux local qualification, not a public HTTP API freeze or universal
-thread-safety proof. The complete SDK has not yet been installed for this
-candidate.
+thread-safety proof. The subsequent installed SDK qualification appears below.
 
 Unqualified: production use of `Expect: 100-continue`, HTTP/1.0 persistence,
 upgrade/tunnel semantics, outgoing trailers, broader malformed-message fuzzing,
@@ -170,3 +168,28 @@ platform coverage outside Linux x86-64, and behavior under arbitrary
 application-owned allocations. Unsupported expectations, upgrades and
 successful CONNECT tunnels close a persistent session instead of allowing
 ambiguous reuse. The established one-shot APIs remain available.
+
+## Installed Server Core qualification (2026-12-11)
+
+The committed implementation root `8a39632` was built as an optimized Release
+CLI and complete eight-component SDK in the versioned user-local prefix
+`dev-stage-8a39632`. Its format-2 native SDK metadata records the exact root
+revision, GNU 13.3.0 and integrated HTTP, TLS and HTTPS components. All eight
+component archive hashes and both managed OpenSSL 3.5.9 library hashes matched
+the metadata. The Release SDK suite passed 75/75; settled Debug and
+ASan/UBSan suites passed 73/73 each. Isolated Rix Release and consistently
+instrumented TSan workflows passed 59 observations each.
+
+Rix built native HTTP and HTTPS Release targets through this staged CLI with
+CMake and Ninja blocked. Installed Rix `vix test` passed, its external-client
+workflow passed 24 observations, and concurrent Release and development
+ASan+UBSan workflows passed 61 each. Relocated HTTP and HTTPS executables
+completed six repeated streaming resource runs with neither Vix nor a compiler
+on `PATH`. HTTP had no OpenSSL runtime dependency; HTTPS loaded the copied
+managed libraries through its relative runtime path. The detailed resource
+baseline and remaining protocol limits are in Rix's existing Server Core
+architecture record.
+
+The previous `dev-stage-010e267d` remains the rollback distribution. The
+installation identity `3.0.0-dev.8a39632` intentionally denotes the validated
+implementation commit; this documentation addendum follows that commit.
