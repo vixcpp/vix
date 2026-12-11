@@ -8,8 +8,10 @@
 #include <vix/network/TcpListener.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -47,6 +49,23 @@ namespace vix::http
     std::string reason{"OK"};
     std::vector<HeaderField> headers;
     std::vector<std::byte> body;
+    std::vector<HeaderField> trailers;
+  };
+
+  struct StreamRequestHead
+  {
+    std::string method;
+    std::string target;
+    std::string version;
+    std::vector<HeaderField> headers;
+    std::optional<std::uint64_t> content_length;
+    bool chunked{};
+  };
+
+  struct StreamBodyChunk
+  {
+    std::size_t bytes{};
+    bool end{};
     std::vector<HeaderField> trailers;
   };
 
@@ -138,6 +157,25 @@ namespace vix::http
     [[nodiscard]] vix::Result<vix::network::Operation<void>> send_response(
         const Response &, vix::network::OperationOptions = {},
         bool close_after_response = false);
+    // Streaming methods form a serial alternative to receive_request and
+    // send_response. The body span must outlive the read operation. Writes
+    // snapshot at most 16 KiB before returning their operation.
+    [[nodiscard]] vix::Result<vix::network::Operation<StreamRequestHead>>
+    receive_request_head(vix::network::OperationOptions = {},
+                         std::optional<vix::Deadline> idle_deadline = {});
+    [[nodiscard]] vix::Result<vix::network::Operation<StreamBodyChunk>>
+    read_request_body(std::span<std::byte>, vix::network::OperationOptions = {});
+    // A known length selects Content-Length; nullopt selects chunked framing.
+    // The Response supplies only status, reason, and headers.
+    [[nodiscard]] vix::Result<vix::network::Operation<void>>
+    begin_response(const Response &, std::optional<std::uint64_t> body_length,
+                   vix::network::OperationOptions = {},
+                   bool close_after_response = false);
+    [[nodiscard]] vix::Result<vix::network::Operation<void>>
+    write_response_body(std::span<const std::byte>,
+                        vix::network::OperationOptions = {});
+    [[nodiscard]] vix::Result<vix::network::Operation<void>>
+    finish_response(vix::network::OperationOptions = {});
     [[nodiscard]] bool ready_for_request() const noexcept;
     void close() noexcept;
 

@@ -319,6 +319,127 @@ namespace
     require(static_cast<bool>(listener.close()), "close persistent listener");
     require(static_cast<bool>(provider.shutdown()), "shutdown persistent provider");
   }
+
+  void streaming_large_http()
+  {
+    auto created = vix::network::Provider::create();
+    require(static_cast<bool>(created), "create streaming provider");
+    auto provider = created.take();
+    auto address = vix::network::Address::parse("127.0.0.1");
+    require(static_cast<bool>(address), "parse streaming address");
+    auto endpoint = vix::network::Endpoint::create(address.take(), 0);
+    require(static_cast<bool>(endpoint), "create streaming endpoint");
+    auto opened = provider.listen(endpoint.value());
+    require(static_cast<bool>(opened), "listen for streaming HTTP");
+    auto listener = opened.take();
+    auto local = listener.local_endpoint();
+    require(static_cast<bool>(local), "streaming local endpoint");
+    constexpr std::size_t body_size = 200000;
+    vix::http::ServerOptions options;
+    options.limits.request_body_bytes = 300000;
+    options.limits.response_body_bytes = 300000;
+    options.limits.total_decoded_message_bytes = 350000;
+    options.limits.serialized_message_bytes = 350000;
+
+    std::atomic<bool> server_ok{false};
+    std::thread server([&]
+    {
+      auto prepared = vix::http::accept_persistent(provider, listener, options);
+      if (!prepared) return;
+      auto accepted = vix::network::run(provider, prepared.take());
+      if (!accepted || accepted.value().status() != vix::CompletionStatus::Success) return;
+      auto session = accepted.take().take();
+      auto head_op = session.receive_request_head();
+      if (!head_op) return;
+      auto head = vix::network::run(provider, head_op.take());
+      if (!head || head.value().status() != vix::CompletionStatus::Success) return;
+      if (head.value().value().target != "/upload" ||
+          head.value().value().content_length != body_size) return;
+      std::size_t received_bytes = 0;
+      for (;;)
+      {
+        std::array<std::byte, 4096> chunk{};
+        auto read_op = session.read_request_body(chunk);
+        if (!read_op) return;
+        auto read = vix::network::run(provider, read_op.take());
+        if (!read || read.value().status() != vix::CompletionStatus::Success) return;
+        auto result = read.take().take();
+        if (result.end) break;
+        for (std::size_t index = 0; index < result.bytes; ++index)
+          if (chunk[index] != std::byte{'A'}) return;
+        received_bytes += result.bytes;
+      }
+      if (received_bytes != body_size) return;
+      vix::http::Response oversized_head;
+      oversized_head.headers.push_back({"X-Large", std::string(40000, 'x')});
+      auto rejected = session.begin_response(oversized_head, body_size);
+      if (rejected || rejected.error().identity() != vix::http::message_too_large)
+        return;
+      vix::http::Response response;
+      auto begin = session.begin_response(response, body_size, {}, true);
+      if (!begin) return;
+      auto begun = vix::network::run(provider, begin.take());
+      if (!begun || begun.value().status() != vix::CompletionStatus::Success) return;
+      std::array<std::byte, 4096> outgoing{};
+      outgoing.fill(std::byte{'B'});
+      for (std::size_t offset = 0; offset < body_size; offset += outgoing.size())
+      {
+        auto write = session.write_response_body(
+            std::span<const std::byte>{outgoing}.first(
+                std::min(outgoing.size(), body_size - offset)));
+        if (!write) return;
+        auto written = vix::network::run(provider, write.take());
+        if (!written || written.value().status() != vix::CompletionStatus::Success) return;
+      }
+      auto end = session.finish_response();
+      if (!end) return;
+      auto finished = vix::network::run(provider, end.take());
+      server_ok.store(finished && finished.value().status() ==
+                        vix::CompletionStatus::Success, std::memory_order_release);
+    });
+
+    auto connected = vix::network::run(provider, provider.connect(local.value()));
+    require(connected && connected.value().status() == vix::CompletionStatus::Success,
+            "connect streaming client");
+    auto client = connected.take().take();
+    std::string wire = "POST /upload HTTP/1.1\r\nHost: localhost\r\n"
+                       "Content-Length: 200000\r\n\r\n";
+    wire.append(body_size, 'A');
+    auto sent = vix::network::run(provider, client.send(bytes(wire)));
+    require(sent && sent.value().status() == vix::CompletionStatus::Success,
+            "send large streaming request");
+    std::string response;
+    while (response.size() < body_size + 100)
+    {
+      std::array<std::byte, 8192> input{};
+      vix::network::OperationOptions deadline;
+      deadline.deadline = vix::Deadline::try_after(
+          vix::MonotonicClock::now(), vix::Duration::seconds(2));
+      auto received = vix::network::run(provider, client.receive(input, deadline));
+      require(received && received.value().status() == vix::CompletionStatus::Success,
+              "receive streaming response");
+      const auto count = received.take().take();
+      if (!count) break;
+      for (std::size_t index = 0; index < count; ++index)
+        response.push_back(static_cast<char>(std::to_integer<unsigned char>(input[index])));
+      const auto separator = response.find("\r\n\r\n");
+      if (separator != std::string::npos &&
+          response.size() >= separator + 4 + body_size) break;
+    }
+    server.join();
+    require(server_ok.load(std::memory_order_acquire), "streaming server completed");
+    const auto separator = response.find("\r\n\r\n");
+    require(separator != std::string::npos, "streaming response head received");
+    require(response.find("Content-Length: 200000") != std::string::npos,
+            "streaming response uses fixed framing");
+    require(response.size() == separator + 4 + body_size,
+            "streaming response has exact body length");
+    require(response.find_first_not_of('B', separator + 4) == std::string::npos,
+            "streaming response body is intact");
+    require(static_cast<bool>(client.close()), "close streaming client");
+    require(static_cast<bool>(listener.close()), "close streaming listener");
+    require(static_cast<bool>(provider.shutdown()), "shutdown streaming provider");
+  }
 }
 
 int main()
@@ -327,4 +448,5 @@ int main()
   cooperative_client_exchange();
   preparation_rejects_invalid_request();
   persistent_pipelined_http();
+  streaming_large_http();
 }

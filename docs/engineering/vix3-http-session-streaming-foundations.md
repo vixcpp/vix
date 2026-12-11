@@ -134,3 +134,39 @@ Rix recovery stress completed without a stuck accept. These runs use an
 isolated candidate SDK, so native package and installed SDK verification
 remain separate gates. Streaming is a later milestone. This candidate is not
 yet the active Vix distribution.
+
+## Rix Server Core campaign addendum — public streaming candidate
+
+The persistent session now also offers a serial streaming alternative:
+`receive_request_head`, `read_request_body`, `begin_response`,
+`write_response_body`, and `finish_response`. The existing canonical
+`Http1Parser`, response-head serializer and chunk serializer own framing.
+A caller-supplied read span receives decoded bytes; writes snapshot at most
+16 KiB. A completed request body is required before a response begins, and
+a fixed-length response must transmit exactly its declared length before
+`finish_response` succeeds. An incomplete response retires the transport.
+The same session implementation drives HTTP and authenticated HTTPS. It does
+not add another parser, transport, event loop or scheduler. Buffered APIs
+retain their 64 KiB body ceiling. An explicit larger `Limits` value permits
+streaming larger bodies while parser staging remains capped at 128 KiB.
+
+Rix's isolated candidate exercised 200 KiB fixed and chunked transfers and
+same-connection reuse over both HTTP and HTTPS. Its Release and consistently
+instrumented TSan workflows passed 59 observations each, including send
+backpressure leading to a finite deadline, capacity recovery, malformed
+framing and subsequent healthy exchanges. The Vix Release suite passed
+75/75, Debug 73/73 and ASan/UBSan 73/73 after streaming changes. A direct
+Vix public API fixture transmitted and verified a 200 KiB request and
+response through 4 KiB spans; oversize response-head preparation was rejected
+without consuming the session. The Rix candidate resource workflow completed
+three 16 MiB upload samples per protocol without a whole-body server buffer.
+This is Linux local qualification, not a public HTTP API freeze or universal
+thread-safety proof. The complete SDK has not yet been installed for this
+candidate.
+
+Unqualified: production use of `Expect: 100-continue`, HTTP/1.0 persistence,
+upgrade/tunnel semantics, outgoing trailers, broader malformed-message fuzzing,
+platform coverage outside Linux x86-64, and behavior under arbitrary
+application-owned allocations. Unsupported expectations, upgrades and
+successful CONNECT tunnels close a persistent session instead of allowing
+ambiguous reuse. The established one-shot APIs remain available.
