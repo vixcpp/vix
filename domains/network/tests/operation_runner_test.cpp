@@ -111,6 +111,27 @@ namespace
     assert(reentrant_future.get());
     assert(second_connection.close());
 
+    // Repeatedly arm a listener while a connection is already readable.
+    // Registration may wait for the provider thread, whose readiness callback
+    // must still be free to acquire the listener's state mutex.
+    if (!cooperative)
+    {
+      for (unsigned iteration = 0; iteration < 64; ++iteration)
+      {
+        auto next_client = vix::network::run(
+            provider, provider.connect(endpoint.value()));
+        assert(next_client && next_client.value().status() ==
+                                  vix::CompletionStatus::Success);
+        auto next_peer = vix::network::run(provider, listener.accept());
+        assert(next_peer && next_peer.value().status() ==
+                                vix::CompletionStatus::Success);
+        auto client = next_client.take().take();
+        auto server = next_peer.take().take();
+        assert(client.close());
+        assert(server.close());
+      }
+    }
+
     assert(connection.close());
     assert(peer.close());
     assert(listener.close());

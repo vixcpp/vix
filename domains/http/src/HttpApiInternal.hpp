@@ -26,7 +26,8 @@ namespace vix::http::detail
   [[nodiscard]] vix::Result<std::vector<std::byte>> snapshot_request(
       const vix::http::Request &, const vix::http::Limits &);
   [[nodiscard]] vix::Result<std::vector<std::byte>> snapshot_response(
-      const vix::http::Response &, const vix::http::Limits &, bool response_to_head);
+      const vix::http::Response &, const vix::http::Limits &, bool response_to_head,
+      bool keep_alive = false);
   [[nodiscard]] std::vector<vix::http::HeaderField> public_headers(
       const std::vector<vix::http::detail::HeaderField> &);
 }

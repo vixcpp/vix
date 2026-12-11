@@ -4,8 +4,12 @@
 #include <vix/network/Endpoint.hpp>
 #include <vix/network/Provider.hpp>
 #include <vix/network/TcpListener.hpp>
+#include <vix/Deadline.hpp>
+#include <vix/Duration.hpp>
+#include <vix/MonotonicClock.hpp>
 
 #include <atomic>
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -237,6 +241,84 @@ namespace
             "missing HTTP/1.1 Host rejected before connection start");
     require(static_cast<bool>(provider.shutdown()), "shutdown validation provider");
   }
+
+  void persistent_pipelined_http()
+  {
+    auto created = vix::network::Provider::create();
+    require(static_cast<bool>(created), "create persistent provider");
+    auto provider = created.take();
+    auto address = vix::network::Address::parse("127.0.0.1");
+    require(static_cast<bool>(address), "parse persistent address");
+    auto endpoint = vix::network::Endpoint::create(address.take(), 0);
+    require(static_cast<bool>(endpoint), "create persistent endpoint");
+    auto opened = provider.listen(endpoint.value());
+    require(static_cast<bool>(opened), "listen for persistent HTTP");
+    auto listener = opened.take();
+    auto local = listener.local_endpoint();
+    require(static_cast<bool>(local), "persistent local endpoint");
+    const auto peer = local.take();
+
+    std::atomic<bool> server_ok{false};
+    std::thread server([&]
+    {
+      auto prepared = vix::http::accept_persistent(provider, listener);
+      if (!prepared) return;
+      auto accepted = vix::network::run(provider, prepared.take());
+      if (!accepted || accepted.value().status() != vix::CompletionStatus::Success) return;
+      auto session = accepted.take().take();
+      for (int index = 0; index < 2; ++index)
+      {
+        auto receiving = session.receive_request();
+        if (!receiving) return;
+        auto received = vix::network::run(provider, receiving.take());
+        if (!received || received.value().status() != vix::CompletionStatus::Success) return;
+        auto request = received.take().take();
+        if (request.target != (index == 0 ? "/one" : "/two")) return;
+        vix::http::Response response;
+        response.body = bytes(index == 0 ? "one" : "two");
+        auto sending = session.send_response(response, {}, index == 1);
+        if (!sending) return;
+        auto sent = vix::network::run(provider, sending.take());
+        if (!sent || sent.value().status() != vix::CompletionStatus::Success) return;
+        if (session.ready_for_request() != (index == 0)) return;
+      }
+      server_ok.store(true, std::memory_order_release);
+    });
+
+    auto connected = vix::network::run(provider, provider.connect(peer));
+    require(connected && connected.value().status() == vix::CompletionStatus::Success,
+            "connect persistent client");
+    auto client = connected.take().take();
+    auto pipelined = bytes("GET /one HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                           "GET /two HTTP/1.1\r\nHost: localhost\r\n"
+                           "Connection: close\r\n\r\n");
+    auto sent = vix::network::run(provider, client.send(pipelined));
+    require(sent && sent.value().status() == vix::CompletionStatus::Success,
+            "send pipelined requests");
+    std::string responses;
+    for (int step = 0; step < 20 && responses.find("two") == std::string::npos; ++step)
+    {
+      std::array<std::byte, 4096> input{};
+      vix::network::OperationOptions options;
+      options.deadline = vix::Deadline::try_after(
+          vix::MonotonicClock::now(), vix::Duration::seconds(2));
+      auto received = vix::network::run(provider, client.receive(input, options));
+      require(received && received.value().status() == vix::CompletionStatus::Success,
+              "receive persistent responses");
+      const auto count = received.take().take();
+      for (std::size_t index = 0; index < count; ++index)
+        responses.push_back(static_cast<char>(std::to_integer<unsigned char>(input[index])));
+    }
+    server.join();
+    require(server_ok.load(std::memory_order_acquire), "persistent server completed");
+    require(responses.find("oneHTTP/1.1 200 OK") != std::string::npos,
+            "first response precedes second");
+    require(responses.find("two") != std::string::npos,
+            "second response received");
+    require(static_cast<bool>(client.close()), "close persistent client");
+    require(static_cast<bool>(listener.close()), "close persistent listener");
+    require(static_cast<bool>(provider.shutdown()), "shutdown persistent provider");
+  }
 }
 
 int main()
@@ -244,4 +326,5 @@ int main()
   client_server_exchange();
   cooperative_client_exchange();
   preparation_rejects_invalid_request();
+  persistent_pipelined_http();
 }

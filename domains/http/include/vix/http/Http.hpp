@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -76,7 +77,13 @@ namespace vix::http
     Limits limits{};
   };
 
-  namespace detail { class SessionState; struct SessionAccess; }
+  namespace detail
+  {
+    class SessionState;
+    struct SessionAccess;
+    class PersistentSessionState;
+    struct PersistentSessionAccess;
+  }
 
   // A one-request, one-response protocol session. It owns the accepted
   // transport until close(), destruction, or terminal protocol failure. The
@@ -108,6 +115,38 @@ namespace vix::http
         vix::network::Provider &, vix::network::TcpListener &, ServerOptions);
   };
 
+  // A serial HTTP/1.1 server connection. One request is fully received before
+  // its response begins; the next request begins only after that response
+  // completes. Buffered bytes after a message remain owned by this session.
+  // A malformed, incomplete, cancelled, or failed exchange retires it.
+  // Individual receive/send operations have a finite 30-second default.
+  class PersistentServerSession final
+  {
+  public:
+    PersistentServerSession(PersistentServerSession &&) noexcept;
+    PersistentServerSession &operator=(PersistentServerSession &&) noexcept;
+    PersistentServerSession(const PersistentServerSession &) = delete;
+    PersistentServerSession &operator=(const PersistentServerSession &) = delete;
+    ~PersistentServerSession();
+
+    // The optional idle deadline only applies until the first request byte.
+    // The operation deadline continues to bound the full request.
+    [[nodiscard]] vix::Result<vix::network::Operation<Request>> receive_request(
+        vix::network::OperationOptions = {},
+        std::optional<vix::Deadline> idle_deadline = {});
+    // close_after_response permits an application to cap connection reuse.
+    [[nodiscard]] vix::Result<vix::network::Operation<void>> send_response(
+        const Response &, vix::network::OperationOptions = {},
+        bool close_after_response = false);
+    [[nodiscard]] bool ready_for_request() const noexcept;
+    void close() noexcept;
+
+  private:
+    explicit PersistentServerSession(std::shared_ptr<detail::PersistentSessionState>) noexcept;
+    std::shared_ptr<detail::PersistentSessionState> state_;
+    friend struct detail::PersistentSessionAccess;
+  };
+
   // Synchronously snapshots and validates request before returning an
   // operation. The operation owns the snapshot and connection through one
   // bounded exchange. Cancellation completes as Cancelled; deadline expiry,
@@ -125,4 +164,10 @@ namespace vix::http
   [[nodiscard]] vix::Result<vix::network::Operation<ServerSession>> accept(
       vix::network::Provider &, vix::network::TcpListener &,
       ServerOptions = {});
+
+  // Accepts one connection and transfers its Network transport lease to a
+  // serial persistent session. Existing accept() remains one-exchange.
+  [[nodiscard]] vix::Result<vix::network::Operation<PersistentServerSession>>
+  accept_persistent(vix::network::Provider &, vix::network::TcpListener &,
+                    ServerOptions = {});
 }

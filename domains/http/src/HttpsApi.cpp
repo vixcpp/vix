@@ -6,6 +6,7 @@
 #include "HttpTlsAccess.hpp"
 #include "PrivateExchange.hpp"
 #include "PrivateTlsExchange.hpp"
+#include "PersistentSessionInternal.hpp"
 
 #include <vix/MonotonicClock.hpp>
 #include <vix/network/Errors.hpp>
@@ -49,10 +50,58 @@ namespace vix::http::detail
     static vix::http::HttpsServerSession make(
         std::shared_ptr<HttpsSessionState> state)
     { return vix::http::HttpsServerSession{std::move(state)}; }
+
+    static vix::tls::TlsChannel take_channel(vix::http::HttpsServerSession &&session)
+    {
+      std::lock_guard lock(session.state_->mutex);
+      session.state_->closed = true;
+      return std::move(session.state_->channel);
+    }
   };
 
   namespace
   {
+    class TlsPersistentTransport final : public PersistentTransport
+    {
+    public:
+      explicit TlsPersistentTransport(vix::tls::TlsChannel owned)
+          : channel_(std::move(owned)) {}
+
+      vix::Result<vix::network::Operation<std::size_t>> receive(
+          std::span<std::byte> bytes, vix::network::OperationOptions options) override
+      { return channel_.receive(bytes, std::move(options)); }
+
+      vix::Result<vix::network::Operation<void>> send(
+          std::span<const std::byte> bytes, vix::network::OperationOptions options) override
+      { return channel_.send(bytes, std::move(options)); }
+
+      std::optional<vix::network::Operation<void>> finish(
+          vix::network::OperationOptions options) override
+      {
+        return vix::tls::detail::HttpTlsAccess::shutdown_after_response(
+            channel_, std::move(options));
+      }
+
+      bool clean_peer_close(const vix::Error &error) const noexcept override
+      { return error.identity() == vix::tls::peer_closed; }
+
+      void close() noexcept override { channel_.close(); }
+
+    private:
+      vix::tls::TlsChannel channel_;
+    };
+
+    struct PersistentHandshakeState
+    {
+      PersistentHandshakeState(vix::network::Operation<vix::http::HttpsServerSession> prepared,
+                               std::shared_ptr<vix::network::detail::ProviderCore> owner,
+                               vix::http::Limits configured)
+          : child(std::move(prepared)), provider(std::move(owner)), limits(configured) {}
+      vix::network::Operation<vix::http::HttpsServerSession> child;
+      std::shared_ptr<vix::network::detail::ProviderCore> provider;
+      vix::http::Limits limits;
+    };
+
     constexpr auto exchange_lifetime = vix::Duration::seconds(30);
     constexpr std::size_t maximum_body = 65536;
     constexpr std::size_t maximum_tls_write = 16384;
@@ -68,6 +117,40 @@ namespace vix::http::detail
         void unhandled_exception() const noexcept { std::terminate(); }
       };
     };
+
+    Detached drive_persistent_handshake(
+        std::shared_ptr<PersistentHandshakeState> state,
+        std::shared_ptr<vix::network::detail::OperationRecord<
+            vix::http::PersistentServerSession>> parent)
+    {
+      try
+      {
+        auto negotiated = co_await std::move(state->child);
+        if (negotiated.status() == vix::CompletionStatus::Cancelled)
+        {
+          parent->complete(vix::Completion<vix::http::PersistentServerSession>::cancelled());
+          co_return;
+        }
+        if (negotiated.status() != vix::CompletionStatus::Success)
+        {
+          parent->complete(vix::Completion<vix::http::PersistentServerSession>{
+              negotiated.error()});
+          co_return;
+        }
+        auto transport = std::make_unique<TlsPersistentTransport>(
+            HttpsSessionAccess::take_channel(negotiated.take()));
+        auto session = PersistentSessionAccess::make(
+            state->provider, std::move(transport), state->limits);
+        parent->complete(vix::Completion<vix::http::PersistentServerSession>{
+            std::move(session)});
+      }
+      catch (...)
+      {
+        parent->complete(vix::Completion<vix::http::PersistentServerSession>{vix::Error{
+            vix::network::resource_exhausted,
+            "cannot create persistent HTTPS session"}});
+      }
+    }
 
     struct ProviderHandoff
     {
@@ -760,6 +843,34 @@ namespace vix::http
     {
       return vix::Error{vix::network::resource_exhausted,
                         "cannot allocate HTTPS accept operation"};
+    }
+  }
+
+  vix::Result<vix::network::Operation<PersistentServerSession>>
+  https_handshake_persistent(
+      vix::network::Provider &provider, vix::network::TcpConnection &&connection,
+      const vix::tls::TlsServerConfig &tls, ServerOptions options)
+  {
+    auto core = vix::network::detail::NetworkAccess::core_for_http(provider);
+    if (!core)
+      return vix::Error{vix::network::provider_stopped,
+                        "Network provider is unavailable"};
+    const auto limits = options.limits;
+    auto prepared = https_handshake(
+        provider, std::move(connection), tls, std::move(options));
+    if (!prepared) return prepared.error();
+    try
+    {
+      auto state = std::make_shared<detail::PersistentHandshakeState>(
+          prepared.take(), core, limits);
+      return vix::network::detail::OperationFactory<PersistentServerSession>::make(
+          core, [state](auto parent)
+          { (void)detail::drive_persistent_handshake(state, parent); });
+    }
+    catch (...)
+    {
+      return vix::Error{vix::network::resource_exhausted,
+                        "cannot allocate persistent HTTPS handshake"};
     }
   }
 }

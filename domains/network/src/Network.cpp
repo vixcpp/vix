@@ -770,6 +770,8 @@ namespace vix::network::detail
       { record->complete(vix::Completion<TcpConnection>{vix::Error{operation_in_progress, "cooperative listener is thread-affine"}}); return; }
       bool closed = false;
       bool arm_failed = false;
+      std::uint64_t generation{};
+      NativeSocket fd{invalid_socket};
       {
         std::lock_guard lock(self->mutex_);
         closed = self->closed_;
@@ -780,21 +782,40 @@ namespace vix::network::detail
           self->accept_active_ = true;
           self->accept_result_published_ = false;
           self->accept_record_ = record;
-          const auto generation = ++self->accept_generation_;
+          generation = ++self->accept_generation_;
+          fd = self->fd_;
           record->set_terminal_cleanup([self] { self->release_accept(); });
-          auto weak = self->weak_from_this();
-          self->descriptor_ = self->provider_->register_descriptor(
-              self->fd_, ReadinessHandler{[weak, generation](std::uint32_t)
-                                          { if (auto listener = weak.lock()) { listener->progress_accept(generation); return true; } return false; }},
-              {});
-          arm_failed = !self->descriptor_;
-          if (!arm_failed)
-            record->bind_descriptor_direction(self->descriptor_, true);
         }
       }
       if (closed)
       {
         record->complete(vix::Completion<TcpConnection>{vix::Error{peer_closed, "listener is closed"}});
+        return;
+      }
+      // register_descriptor may rendezvous with the provider thread. That
+      // thread can concurrently progress this listener and needs mutex_.
+      auto weak = self->weak_from_this();
+      const auto descriptor = self->provider_->register_descriptor(
+          fd, ReadinessHandler{[weak, generation](std::uint32_t)
+                               { if (auto listener = weak.lock()) { listener->progress_accept(generation); return true; } return false; }},
+          {});
+      bool retire_descriptor = false;
+      {
+        std::lock_guard lock(self->mutex_);
+        if (generation != self->accept_generation_ || !self->accept_active_ ||
+            self->accept_result_published_ || self->closed_)
+          retire_descriptor = true;
+        else
+        {
+          self->descriptor_ = descriptor;
+          arm_failed = !descriptor;
+          if (!arm_failed)
+            record->bind_descriptor_direction(descriptor, true);
+        }
+      }
+      if (retire_descriptor)
+      {
+        if (descriptor) self->provider_->retire(descriptor);
         return;
       }
       if (arm_failed)
@@ -805,8 +826,6 @@ namespace vix::network::detail
       record->observe_cancellation(options.cancellation);
       if (options.deadline)
         record->observe_deadline(*options.deadline);
-      std::uint64_t generation{};
-      { std::lock_guard lock(self->mutex_); generation = self->accept_generation_; }
       if (!self->provider_->post([self, generation] { self->progress_accept(generation); }))
         record->complete(vix::Completion<TcpConnection>{vix::Error{provider_stopped, "provider is stopped"}});
     });

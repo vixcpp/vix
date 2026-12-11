@@ -3,6 +3,7 @@
 #include "Engine.hpp"
 #include "Http1.hpp"
 #include "HttpApiInternal.hpp"
+#include "PersistentSessionInternal.hpp"
 #include "PrivateExchange.hpp"
 
 #include <vix/MonotonicClock.hpp>
@@ -13,7 +14,9 @@
 #include <cctype>
 #include <coroutine>
 #include <exception>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 namespace vix::http::detail
@@ -61,10 +64,73 @@ namespace vix::http::detail
   {
     static ServerSession make(std::shared_ptr<SessionState> state)
     { return ServerSession{std::move(state)}; }
+
+    static vix::network::detail::TcpTransportLease take_transport(ServerSession &&session)
+    {
+      std::lock_guard lock(session.state_->mutex);
+      session.state_->closed = true;
+      return std::move(session.state_->lease);
+    }
   };
 
   namespace
   {
+    class TcpPersistentTransport final : public PersistentTransport
+    {
+    public:
+      explicit TcpPersistentTransport(vix::network::detail::TcpTransportLease owned)
+          : lease_(std::move(owned)) {}
+
+      vix::Result<vix::network::Operation<std::size_t>> receive(
+          std::span<std::byte> bytes, vix::network::OperationOptions options) override
+      {
+        std::lock_guard lock(mutex_);
+        if (closed_)
+          return vix::Error{vix::network::peer_closed, "persistent transport is closed"};
+        return lease_.receive(bytes, std::move(options));
+      }
+
+      vix::Result<vix::network::Operation<void>> send(
+          std::span<const std::byte> bytes, vix::network::OperationOptions options) override
+      {
+        std::lock_guard lock(mutex_);
+        if (closed_)
+          return vix::Error{vix::network::peer_closed, "persistent transport is closed"};
+        return lease_.send(bytes, std::move(options));
+      }
+
+      std::optional<vix::network::Operation<void>> finish(
+          vix::network::OperationOptions) override
+      { return std::nullopt; }
+
+      bool clean_peer_close(const vix::Error &error) const noexcept override
+      { return error.identity() == vix::network::peer_closed; }
+
+      void close() noexcept override
+      {
+        std::lock_guard lock(mutex_);
+        if (closed_) return;
+        closed_ = true;
+        lease_.close();
+      }
+
+    private:
+      std::mutex mutex_;
+      bool closed_{};
+      vix::network::detail::TcpTransportLease lease_;
+    };
+
+    struct PersistentAcceptState
+    {
+      PersistentAcceptState(vix::network::Operation<ServerSession> accepted,
+                            std::shared_ptr<vix::network::detail::ProviderCore> owner,
+                            vix::http::Limits configured)
+          : child(std::move(accepted)), provider(std::move(owner)), limits(configured) {}
+      vix::network::Operation<ServerSession> child;
+      std::shared_ptr<vix::network::detail::ProviderCore> provider;
+      vix::http::Limits limits;
+    };
+
     constexpr vix::Duration exchange_lifetime = vix::Duration::seconds(30);
     constexpr std::size_t max_body = 65536;
     constexpr std::size_t max_wire_message = 131072;
@@ -80,6 +146,37 @@ namespace vix::http::detail
         void unhandled_exception() const noexcept { std::terminate(); }
       };
     };
+
+    Detached drive_persistent_accept(
+        std::shared_ptr<PersistentAcceptState> state,
+        std::shared_ptr<vix::network::detail::OperationRecord<PersistentServerSession>> parent)
+    {
+      try
+      {
+        auto accepted = co_await std::move(state->child);
+        if (accepted.status() == vix::CompletionStatus::Cancelled)
+        {
+          parent->complete(vix::Completion<PersistentServerSession>::cancelled());
+          co_return;
+        }
+        if (accepted.status() != vix::CompletionStatus::Success)
+        {
+          parent->complete(vix::Completion<PersistentServerSession>{accepted.error()});
+          co_return;
+        }
+        auto transport = std::make_unique<TcpPersistentTransport>(
+            SessionAccess::take_transport(accepted.take()));
+        auto session = PersistentSessionAccess::make(
+            state->provider, std::move(transport), state->limits);
+        parent->complete(vix::Completion<PersistentServerSession>{std::move(session)});
+      }
+      catch (...)
+      {
+        parent->complete(vix::Completion<PersistentServerSession>{vix::Error{
+            vix::network::resource_exhausted,
+            "cannot create persistent HTTP session"}});
+      }
+    }
 
     struct ProviderHandoff
     {
@@ -236,7 +333,8 @@ namespace vix::http::detail
 
     vix::Result<std::vector<std::byte>> serialize_response(const Response &response,
                                                            const vix::http::Limits &limits,
-                                                           bool response_to_head)
+                                                           bool response_to_head,
+                                                           bool keep_alive)
     {
       if (response.version != "HTTP/1.1")
         return vix::Error{unsupported_message, "only HTTP/1.1 response serialization is supported"};
@@ -252,7 +350,7 @@ namespace vix::http::detail
       {
         if (!to_private(response.headers, fields, limits))
           return vix::Error{message_too_large, "response headers exceed configured parser limits"};
-        fields.push_back({"Connection", "close"});
+        if (!keep_alive) fields.push_back({"Connection", "close"});
         const bool status_forbids_body =
             (response.status_code >= 100 && response.status_code < 200) ||
             response.status_code == 204 || response.status_code == 205 ||
@@ -633,9 +731,9 @@ namespace vix::http::detail
 
   vix::Result<std::vector<std::byte>> snapshot_response(
       const vix::http::Response &response, const vix::http::Limits &limits,
-      bool response_to_head)
+      bool response_to_head, bool keep_alive)
   {
-    return serialize_response(response, limits, response_to_head);
+    return serialize_response(response, limits, response_to_head, keep_alive);
   }
 
   std::vector<vix::http::HeaderField> public_headers(
@@ -771,6 +869,32 @@ namespace vix::http
     {
       return vix::Error{vix::network::resource_exhausted,
                         "cannot allocate HTTP accept operation"};
+    }
+  }
+
+  vix::Result<vix::network::Operation<PersistentServerSession>> accept_persistent(
+      vix::network::Provider &provider, vix::network::TcpListener &listener,
+      ServerOptions options)
+  {
+    auto core = vix::network::detail::NetworkAccess::core_for_http(provider);
+    if (!core)
+      return vix::Error{vix::network::provider_stopped,
+                        "Network provider is unavailable"};
+    const auto limits = options.limits;
+    auto prepared = accept(provider, listener, std::move(options));
+    if (!prepared) return prepared.error();
+    try
+    {
+      auto state = std::make_shared<detail::PersistentAcceptState>(
+          prepared.take(), core, limits);
+      return vix::network::detail::OperationFactory<PersistentServerSession>::make(
+          core, [state](auto parent)
+          { (void)detail::drive_persistent_accept(state, parent); });
+    }
+    catch (...)
+    {
+      return vix::Error{vix::network::resource_exhausted,
+                        "cannot allocate persistent accept operation"};
     }
   }
 } // namespace vix::http

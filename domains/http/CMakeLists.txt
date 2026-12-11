@@ -2,7 +2,8 @@ if (VIX_BUILD_HTTP_EXPERIMENTAL)
   add_library(vix_http_experimental STATIC
     src/Http1.cpp
     src/PrivateExchange.cpp
-    src/HttpApi.cpp)
+    src/HttpApi.cpp
+    src/PersistentSession.cpp)
   add_library(vix::http_experimental ALIAS vix_http_experimental)
   if (VIX_PREPARE_STABLE_TLS_HTTP)
     add_library(vix::http ALIAS vix_http_experimental)

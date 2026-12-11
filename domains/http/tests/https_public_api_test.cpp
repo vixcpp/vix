@@ -8,6 +8,7 @@
 #include <vix/Duration.hpp>
 #include <vix/MonotonicClock.hpp>
 #include <vix/tls/Errors.hpp>
+#include <vix/tls/TlsChannel.hpp>
 
 #include "../../../tests/support/TemporaryFile.hpp"
 
@@ -18,6 +19,7 @@
 #include <openssl/x509v3.h>
 
 #include <atomic>
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
@@ -519,6 +521,99 @@ namespace
     require(static_cast<bool>(listener.close()));
     require(static_cast<bool>(provider.shutdown()));
   }
+
+  void persistent_pipelined_https()
+  {
+    Credentials credentials;
+    auto tls_server = server_config(credentials);
+    auto tls_client = client_config(credentials, "localhost");
+    auto created = vix::network::Provider::create();
+    require(static_cast<bool>(created));
+    auto provider = created.take();
+    auto address = vix::network::Address::parse("127.0.0.1");
+    require(static_cast<bool>(address));
+    auto endpoint = vix::network::Endpoint::create(address.take(), 0);
+    require(static_cast<bool>(endpoint));
+    auto opened = provider.listen(endpoint.value());
+    require(static_cast<bool>(opened));
+    auto listener = opened.take();
+    auto local = listener.local_endpoint();
+    require(static_cast<bool>(local));
+    const auto peer = local.take();
+
+    std::atomic<bool> server_ok{false};
+    std::thread server([&]
+    {
+      auto accepting = vix::network::run(provider, listener.accept());
+      if (!accepting || accepting.value().status() != vix::CompletionStatus::Success) return;
+      auto connection = accepting.take().take();
+      auto prepared = vix::http::https_handshake_persistent(
+          provider, std::move(connection), tls_server);
+      if (!prepared) return;
+      auto accepted = vix::network::run(provider, prepared.take());
+      if (!accepted || accepted.value().status() != vix::CompletionStatus::Success) return;
+      auto session = accepted.take().take();
+      for (int index = 0; index < 2; ++index)
+      {
+        auto receiving = session.receive_request();
+        if (!receiving) return;
+        auto received = vix::network::run(provider, receiving.take());
+        if (!received || received.value().status() != vix::CompletionStatus::Success) return;
+        auto request = received.take().take();
+        if (request.target != (index == 0 ? "/one" : "/two")) return;
+        vix::http::Response response;
+        response.body = bytes(index == 0 ? "one" : "two");
+        auto sending = session.send_response(response, {}, index == 1);
+        if (!sending) return;
+        auto sent = vix::network::run(provider, sending.take());
+        if (!sent || sent.value().status() != vix::CompletionStatus::Success) return;
+        if (session.ready_for_request() != (index == 0)) return;
+      }
+      server_ok.store(true, std::memory_order_release);
+    });
+
+    auto connected = vix::network::run(provider, provider.connect(peer));
+    require(connected && connected.value().status() == vix::CompletionStatus::Success);
+    auto channel_result = vix::tls::TlsChannel::create_client(
+        connected.take().take(), tls_client);
+    require(static_cast<bool>(channel_result));
+    auto channel = channel_result.take();
+    auto handshake = vix::network::run(provider, channel.handshake());
+    require(handshake && handshake.value().status() == vix::CompletionStatus::Success);
+    auto pipelined = bytes("GET /one HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                           "GET /two HTTP/1.1\r\nHost: localhost\r\n"
+                           "Connection: close\r\n\r\n");
+    auto sent = vix::network::run(provider, channel.send(pipelined));
+    require(sent && sent.value().status() == vix::CompletionStatus::Success);
+    std::string responses;
+    for (int step = 0; step < 20 && responses.find("two") == std::string::npos; ++step)
+    {
+      std::array<std::byte, 4096> input{};
+      vix::network::OperationOptions options;
+      options.deadline = vix::Deadline::try_after(
+          vix::MonotonicClock::now(), vix::Duration::seconds(2));
+      auto received = vix::network::run(provider, channel.receive(input, options));
+      require(received && received.value().status() == vix::CompletionStatus::Success);
+      const auto count = received.take().take();
+      for (std::size_t index = 0; index < count; ++index)
+        responses.push_back(static_cast<char>(std::to_integer<unsigned char>(input[index])));
+    }
+    server.join();
+    require(server_ok.load(std::memory_order_acquire));
+    require(responses.find("oneHTTP/1.1 200 OK") != std::string::npos);
+    require(responses.find("two") != std::string::npos);
+    channel.close();
+    require(static_cast<bool>(listener.close()));
+    bool retired = false;
+    for (int attempt = 0; attempt < 100; ++attempt)
+    {
+      auto closed = provider.shutdown();
+      if (closed) { retired = true; break; }
+      require(closed.error().identity() == vix::network::provider_in_use);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    require(retired);
+  }
 }
 
 int main()
@@ -526,4 +621,5 @@ int main()
   authenticated_exchange_and_identity_failure();
   cooperative_https_exchange();
   independent_server_handshakes();
+  persistent_pipelined_https();
 }

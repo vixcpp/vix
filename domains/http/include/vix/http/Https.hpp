@@ -57,4 +57,12 @@ namespace vix::http
   [[nodiscard]] vix::Result<vix::network::Operation<HttpsServerSession>> https_accept(
       vix::network::Provider &, vix::network::TcpListener &,
       const vix::tls::TlsServerConfig &, ServerOptions = {});
+
+  // Negotiate an already accepted connection, then transfer its authenticated
+  // TLS channel to a serial persistent HTTP/1.1 session.
+  [[nodiscard]] vix::Result<vix::network::Operation<PersistentServerSession>>
+  https_handshake_persistent(vix::network::Provider &,
+                             vix::network::TcpConnection &&,
+                             const vix::tls::TlsServerConfig &,
+                             ServerOptions = {});
 }

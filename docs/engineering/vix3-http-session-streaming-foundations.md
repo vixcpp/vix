@@ -99,3 +99,38 @@ The scripts require local loopback access and the provisioned OpenSSL fixture us
 5. Run native Linux ARM64, macOS and Windows qualification after the API is approved. Existing SDK aliases are opt-in preparation only. No stable TLS/HTTP release claim follows from these Linux fixtures.
 
 Rix can use these future protocol capabilities without Vix acquiring routing or framework responsibilities. No Rix implementation, public HTTP streaming API, Rust comparison, push, hosted CI, or release publication occurred in this task.
+
+## Rix Server Core campaign addendum — persistent sessions (2026-12-11)
+
+The earlier sections are the historical research baseline. The current `next`
+candidate adds `http::PersistentServerSession`, `accept_persistent`, and
+`https_handshake_persistent` while retaining the one-exchange APIs. HTTP and
+HTTPS use one shared persistent parser/response driver and their existing
+Network lease and TLS channel respectively. The parser preserves staged bytes
+between exchanges; responses are serial, so pipelined requests cannot receive
+out-of-order responses. The caller can cap reuse with
+`send_response(..., close_after_response=true)`. HTTP/1.1 is required;
+unsupported upgrades and CONNECT tunnels close the session. Malformed or
+incomplete messages, cancellation, transport failure, and failed sends also
+retire it. Buffered bodies retain the existing 64 KiB public limit. An
+optional idle deadline applies only until the first byte of the next request;
+the ordinary operation deadline bounds the full request. The one-exchange
+APIs and their deadlines remain unchanged.
+
+The initial candidate exposed a Network listener lock inversion: starting an
+accept on an application thread held `TcpListenerState::mutex_` while waiting
+for descriptor registration on the provider thread, which could already be
+inside a readiness callback waiting for that mutex. GDB captured both waits.
+Descriptor registration now runs without the listener lock, and a generation
+check retires a registration that races with terminal accept completion.
+A focused Network accept loop and the Rix oversized-request recovery stress
+cover this sequence. The original GDB and stress outputs remain in `/tmp` and
+are not a release artifact.
+
+Release Vix CTest passed 75/75, Debug passed 73/73, and ASan/UBSan passed
+73/73. Isolated Rix Release and fully instrumented TSan integration each
+passed 45 observations; the TSan contract test also passed. An 80-run focused
+Rix recovery stress completed without a stuck accept. These runs use an
+isolated candidate SDK, so native package and installed SDK verification
+remain separate gates. Streaming is a later milestone. This candidate is not
+yet the active Vix distribution.
