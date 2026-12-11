@@ -222,6 +222,7 @@ int main(int argc, char **argv)
   auto first_listener_result = collision_provider.listen(loopback()); assert(first_listener_result); auto first_listener = first_listener_result.take();
   auto first_endpoint = first_listener.local_endpoint(); assert(first_endpoint);
   auto collision = collision_provider.listen(first_endpoint.value()); assert(!collision && collision.error().identity() == address_in_use);
+  assert(collision.error().message().find(std::to_string(first_endpoint.value().port())) != std::string::npos);
   assert(first_listener.close()); assert(collision_provider.shutdown());
 
   // Refusal is reported through the same Standard error contract on every

@@ -460,11 +460,13 @@ namespace vix::http::detail
             retire(session);
             if (received.status() == vix::CompletionStatus::Cancelled)
               parent->complete(vix::Completion<StreamRequestHead>::cancelled());
+            else if (session->transport->clean_peer_close(received.error()))
+              parent->complete(vix::Completion<StreamRequestHead>{vix::Error{
+                  state->started ? invalid_message : vix::network::peer_closed,
+                  state->started ? "peer closed during request head"
+                                 : "peer closed an idle HTTP session"}});
             else
-              parent->complete(vix::Completion<StreamRequestHead>{
-                  session->transport->clean_peer_close(received.error()) && state->started
-                      ? vix::Error{invalid_message, "peer closed during request head"}
-                      : received.error()});
+              parent->complete(vix::Completion<StreamRequestHead>{received.error()});
             co_return;
           }
           const auto count = received.take();

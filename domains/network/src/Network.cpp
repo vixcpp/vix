@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <optional>
 #include <limits>
+#include <system_error>
 #include <utility>
 
 namespace vix::network::detail
@@ -982,15 +983,22 @@ namespace vix::network
     {
       const int error = detail::last_socket_error();
       (void)detail::close_native_socket(socket);
-      if (detail::socket_error_address_in_use(error))
-        return vix::Error{address_in_use, "bind"};
-      return detail::connect_error(error, "bind");
+      const auto identity = detail::socket_error_address_in_use(error)
+          ? address_in_use : detail::connect_error(error, "bind").identity();
+      return vix::Error{identity, "bind " + endpoint.address().display() + ":" +
+          std::to_string(endpoint.port()) + " failed: " +
+          std::error_code(error, std::system_category()).message() +
+          " (OS error " + std::to_string(error) + ")"};
     }
     if (detail::listen_socket(socket, static_cast<int>(options.backlog)) != 0)
     {
       const int error = detail::last_socket_error();
       (void)detail::close_native_socket(socket);
-      return detail::connect_error(error, "listen");
+      return vix::Error{detail::connect_error(error, "listen").identity(),
+          "listen " + endpoint.address().display() + ":" +
+          std::to_string(endpoint.port()) + " failed: " +
+          std::error_code(error, std::system_category()).message() +
+          " (OS error " + std::to_string(error) + ")"};
     }
     auto local = detail::local_socket_address(socket);
     if (!local)
