@@ -278,6 +278,7 @@ namespace vix::network::detail
     // Private HTTP parent operations need the same provider lifetime as their
     // Network children. This does not expose ProviderCore outside Engine.hpp.
     static std::shared_ptr<ProviderCore> core_for_http(const Provider &);
+    static std::shared_ptr<ProviderCore> provider_for_tcp_connection(const TcpConnection &) noexcept;
     static int native_fd_for_test(const TcpConnection &) noexcept;
     struct TransportCountersForTest
     {

@@ -1050,6 +1050,8 @@ namespace vix::network::detail
   }
   std::shared_ptr<ProviderCore> NetworkAccess::core_for_test(const Provider &provider) { return std::static_pointer_cast<ProviderCore>(provider.core_); }
   std::shared_ptr<ProviderCore> NetworkAccess::core_for_http(const Provider &provider) { return std::static_pointer_cast<ProviderCore>(provider.core_); }
+  std::shared_ptr<ProviderCore> NetworkAccess::provider_for_tcp_connection(const TcpConnection &connection) noexcept
+  { return connection.state_ ? connection.state_->provider_ : nullptr; }
   int NetworkAccess::native_fd_for_test(const TcpConnection &connection) noexcept { return connection.state_ ? connection.state_->native_fd_for_test() : -1; }
   void NetworkAccess::hold_transport_progression_for_test(const TcpConnection &connection, bool hold) noexcept
   {

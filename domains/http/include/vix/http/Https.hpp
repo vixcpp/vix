@@ -40,8 +40,20 @@ namespace vix::http
       vix::network::Provider &, const vix::network::Endpoint &, const Request &,
       const vix::tls::TlsClientConfig &, ExchangeOptions = {});
 
-  // Accepts one TCP connection, completes the authenticated TLS server
-  // handshake, then returns a one-request/one-response HTTP session.
+  // Takes ownership of an already accepted TCP connection and negotiates TLS
+  // independently of the listener. The connection must belong to provider.
+  // Ownership transfers when an operation is returned successfully. On a
+  // preparation error the caller retains the connection. Once transferred,
+  // the moved-from connection must not be reused. Failure, cancellation, and
+  // deadline expiry retire the transport. The returned session is authenticated
+  // and supports one request and one response. The earlier of the caller's
+  // deadline and 30 seconds bounds negotiation and subsequent session I/O.
+  [[nodiscard]] vix::Result<vix::network::Operation<HttpsServerSession>> https_handshake(
+      vix::network::Provider &, vix::network::TcpConnection &&,
+      const vix::tls::TlsServerConfig &, ServerOptions = {});
+
+  // Accepts one TCP connection, then uses the same handshake operation to
+  // return an authenticated one-request/one-response HTTP session.
   [[nodiscard]] vix::Result<vix::network::Operation<HttpsServerSession>> https_accept(
       vix::network::Provider &, vix::network::TcpListener &,
       const vix::tls::TlsServerConfig &, ServerOptions = {});

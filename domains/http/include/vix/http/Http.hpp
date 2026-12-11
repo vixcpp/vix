@@ -18,6 +18,7 @@ namespace vix::http
   inline constexpr auto message_too_large = vix::ErrorIdentity::define<"vix.http">(11);
   inline constexpr auto invalid_session_state = vix::ErrorIdentity::define<"vix.http">(12);
   inline constexpr auto unsupported_message = vix::ErrorIdentity::define<"vix.http">(13);
+  inline constexpr auto invalid_transport_provider = vix::ErrorIdentity::define<"vix.http">(14);
 
   struct HeaderField
   {

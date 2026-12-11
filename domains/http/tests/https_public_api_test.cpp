@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <iostream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -360,10 +361,169 @@ namespace
     require(server_ok);
     require(static_cast<bool>(provider.shutdown()));
   }
+
+  void independent_server_handshakes()
+  {
+    Credentials credentials;
+    auto tls_server = server_config(credentials);
+    auto tls_client = client_config(credentials, "localhost");
+    auto created = vix::network::Provider::create();
+    require(static_cast<bool>(created));
+    auto provider = created.take();
+    auto address = vix::network::Address::parse("127.0.0.1");
+    require(static_cast<bool>(address));
+    auto endpoint = vix::network::Endpoint::create(address.take(), 0);
+    require(static_cast<bool>(endpoint));
+    auto listening = provider.listen(endpoint.value());
+    require(static_cast<bool>(listening));
+    auto listener = listening.take();
+    auto local = listener.local_endpoint();
+    require(static_cast<bool>(local));
+    auto peer = local.take();
+
+    auto stalled_connect = vix::network::run(provider, provider.connect(peer));
+    require(stalled_connect &&
+            stalled_connect.value().status() == vix::CompletionStatus::Success);
+    auto stalled_client = stalled_connect.take().take();
+    auto first_accept = vix::network::run(provider, listener.accept());
+    require(first_accept && first_accept.value().status() == vix::CompletionStatus::Success);
+    auto first_connection = first_accept.take().take();
+    vix::CancellationSource stop_stalled;
+    vix::http::ServerOptions first_options;
+    first_options.operation.cancellation = stop_stalled.token();
+    auto first_handshake = vix::http::https_handshake(
+        provider, std::move(first_connection), tls_server, first_options);
+    require(static_cast<bool>(first_handshake));
+    auto invalid_reuse = vix::http::https_handshake(
+        provider, std::move(first_connection), tls_server);
+    require(!invalid_reuse &&
+            invalid_reuse.error().identity() == vix::network::peer_closed);
+    std::atomic<bool> stalled_done{false};
+    std::atomic<bool> stalled_cancelled{false};
+    std::thread stalled([&, operation = first_handshake.take()]() mutable
+    {
+      auto result = vix::network::run(provider, std::move(operation));
+      stalled_cancelled.store(result &&
+          result.value().status() == vix::CompletionStatus::Cancelled);
+      stalled_done.store(true, std::memory_order_release);
+    });
+
+    std::atomic<bool> client_ok{false};
+    std::thread responsive([&]
+    {
+      vix::http::Request request;
+      request.target = "/independent";
+      request.headers.push_back({"Host", "localhost"});
+      auto operation = vix::http::https_exchange(provider, peer, request, tls_client);
+      if (!operation) return;
+      auto observed = vix::network::run(provider, operation.take());
+      client_ok.store(observed &&
+          observed.value().status() == vix::CompletionStatus::Success &&
+          string_of(observed.value().value().body) == "independent");
+    });
+    const auto begin = std::chrono::steady_clock::now();
+    auto second_accept = vix::network::run(provider, listener.accept());
+    require(second_accept && second_accept.value().status() == vix::CompletionStatus::Success);
+    auto second_handshake = vix::http::https_handshake(
+        provider, second_accept.take().take(), tls_server);
+    require(static_cast<bool>(second_handshake));
+    auto negotiated = vix::network::run(provider, second_handshake.take());
+    require(negotiated && negotiated.value().status() == vix::CompletionStatus::Success);
+    auto session = negotiated.take().take();
+    auto request_operation = session.receive_request();
+    require(static_cast<bool>(request_operation));
+    auto received = vix::network::run(provider, request_operation.take());
+    require(received && received.value().status() == vix::CompletionStatus::Success);
+    require(received.value().value().target == "/independent");
+    vix::http::Response response;
+    response.body = bytes("independent");
+    auto send = session.send_response(response);
+    require(static_cast<bool>(send));
+    auto sent = vix::network::run(provider, send.take());
+    require(sent && sent.value().status() == vix::CompletionStatus::Success);
+    session.close();
+    responsive.join();
+    require(client_ok.load());
+    require(!stalled_done.load(std::memory_order_acquire));
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - begin).count();
+    std::cout << "independent responsive exchange: " << elapsed << " ms\n";
+    auto premature_shutdown = provider.shutdown();
+    require(!premature_shutdown &&
+            premature_shutdown.error().identity() == vix::network::provider_in_use);
+    require(stop_stalled.request_cancel());
+    stalled.join();
+    require(stalled_cancelled.load());
+    require(static_cast<bool>(stalled_client.close()));
+
+    // An incomplete peer has a finite handshake lifetime and cannot retain
+    // a connection after its deadline. The listener remains usable afterward.
+    auto timed_connect = vix::network::run(provider, provider.connect(peer));
+    require(timed_connect && timed_connect.value().status() == vix::CompletionStatus::Success);
+    auto timed_client = timed_connect.take().take();
+    auto timed_accept = vix::network::run(provider, listener.accept());
+    require(timed_accept && timed_accept.value().status() == vix::CompletionStatus::Success);
+    vix::http::ServerOptions timed_options;
+    timed_options.operation.deadline = vix::Deadline::try_after(
+        vix::MonotonicClock::now(), vix::Duration::milliseconds(100));
+    auto timed_handshake = vix::http::https_handshake(
+        provider, timed_accept.take().take(), tls_server, timed_options);
+    require(static_cast<bool>(timed_handshake));
+    auto expired = vix::network::run(provider, timed_handshake.take());
+    require(expired && expired.value().status() == vix::CompletionStatus::Failure);
+    require(static_cast<bool>(timed_client.close()));
+
+    for (int index = 0; index != 6; ++index)
+    {
+      auto connecting = vix::network::run(provider, provider.connect(peer));
+      require(connecting && connecting.value().status() == vix::CompletionStatus::Success);
+      auto client = connecting.take().take();
+      auto accepting = vix::network::run(provider, listener.accept());
+      require(accepting && accepting.value().status() == vix::CompletionStatus::Success);
+      auto accepted_connection = accepting.take().take();
+      vix::http::ServerOptions options;
+      options.operation.deadline = vix::Deadline::try_after(
+          vix::MonotonicClock::now(), vix::Duration::milliseconds(500));
+      auto prepared = vix::http::https_handshake(
+          provider, std::move(accepted_connection), tls_server, options);
+      require(static_cast<bool>(prepared));
+      if (index % 2 == 0)
+      {
+        auto malformed = bytes("not a TLS client hello");
+        auto sending = vix::network::run(provider, client.send(malformed));
+        require(sending && sending.value().status() == vix::CompletionStatus::Success);
+        require(static_cast<bool>(client.shutdown_write()));
+      }
+      else
+        require(static_cast<bool>(client.close()));
+      auto failed = vix::network::run(provider, prepared.take());
+      require(failed && failed.value().status() == vix::CompletionStatus::Failure);
+      if (index % 2 == 0) require(static_cast<bool>(client.close()));
+    }
+
+    auto other_created = vix::network::Provider::create();
+    require(static_cast<bool>(other_created));
+    auto other_provider = other_created.take();
+    auto wrong_connect = vix::network::run(provider, provider.connect(peer));
+    require(wrong_connect && wrong_connect.value().status() == vix::CompletionStatus::Success);
+    auto wrong_client = wrong_connect.take().take();
+    auto wrong_accept = vix::network::run(provider, listener.accept());
+    require(wrong_accept && wrong_accept.value().status() == vix::CompletionStatus::Success);
+    auto wrong_connection = wrong_accept.take().take();
+    auto rejected = vix::http::https_handshake(
+        other_provider, std::move(wrong_connection), tls_server);
+    require(!rejected && rejected.error().identity() == vix::http::invalid_transport_provider);
+    require(static_cast<bool>(wrong_connection.close()));
+    require(static_cast<bool>(wrong_client.close()));
+    require(static_cast<bool>(other_provider.shutdown()));
+    require(static_cast<bool>(listener.close()));
+    require(static_cast<bool>(provider.shutdown()));
+  }
 }
 
 int main()
 {
   authenticated_exchange_and_identity_failure();
   cooperative_https_exchange();
+  independent_server_handshakes();
 }

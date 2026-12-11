@@ -17,6 +17,7 @@
 #include <coroutine>
 #include <exception>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 namespace vix::http::detail
@@ -208,6 +209,107 @@ namespace vix::http::detail
       vix::network::OperationOptions options;
     };
 
+    struct HandshakeState
+    {
+      HandshakeState(std::shared_ptr<vix::network::detail::ProviderCore> owner,
+                     vix::tls::TlsServerConfig server_config,
+                     vix::http::Limits configured_limits,
+                     vix::network::OperationOptions operation_options)
+          : provider(std::move(owner)),
+            config(std::move(server_config)), limits(configured_limits),
+            options(std::move(operation_options)) {}
+      std::optional<vix::network::TcpConnection> connection;
+      std::shared_ptr<vix::network::detail::ProviderCore> provider;
+      vix::tls::TlsServerConfig config;
+      vix::http::Limits limits;
+      vix::network::OperationOptions options;
+    };
+
+    Detached drive_https_handshake(
+        std::shared_ptr<HandshakeState> state,
+        std::shared_ptr<vix::network::detail::OperationRecord<
+            vix::http::HttpsServerSession>> parent)
+    {
+      try
+      {
+        if (!(co_await ProviderHandoff{state->provider}))
+        {
+          complete(parent, vix::Completion<vix::http::HttpsServerSession>{vix::Error{
+              vix::network::provider_stopped,
+              "Network provider stopped before HTTPS server handshake"}});
+          co_return;
+        }
+        auto channel = vix::tls::TlsChannel::create_server(
+            std::move(*state->connection), state->config);
+        if (!channel)
+        {
+          complete(parent, vix::Completion<vix::http::HttpsServerSession>{channel.error()});
+          co_return;
+        }
+        auto handshake = co_await channel.value().handshake(state->options);
+        if (handshake.status() != vix::CompletionStatus::Success)
+        {
+          if (handshake.status() == vix::CompletionStatus::Cancelled)
+            complete(parent, vix::Completion<vix::http::HttpsServerSession>::cancelled());
+          else
+            complete(parent, vix::Completion<vix::http::HttpsServerSession>{handshake.error()});
+          co_return;
+        }
+        auto session = std::make_shared<HttpsSessionState>(
+            channel.take(), state->provider, state->limits, state->options);
+        complete(parent, vix::Completion<vix::http::HttpsServerSession>{
+            HttpsSessionAccess::make(std::move(session))});
+      }
+      catch (...)
+      {
+        complete(parent, vix::Completion<vix::http::HttpsServerSession>{vix::Error{
+            vix::network::io_failure, "exception while negotiating HTTPS session"}});
+      }
+    }
+
+    vix::Result<vix::network::Operation<vix::http::HttpsServerSession>>
+    make_https_handshake_operation(
+        std::shared_ptr<vix::network::detail::ProviderCore> core,
+        vix::network::TcpConnection &&connection,
+        const vix::tls::TlsServerConfig &tls, vix::http::ServerOptions options)
+    {
+      if (!core)
+        return vix::Error{vix::network::provider_stopped,
+                          "Network provider is unavailable"};
+      const auto connection_provider =
+          vix::network::detail::NetworkAccess::provider_for_tcp_connection(connection);
+      if (!connection_provider)
+        return vix::Error{vix::network::peer_closed, "TCP connection is closed"};
+      if (connection_provider != core)
+        return vix::Error{vix::http::invalid_transport_provider,
+                          "TCP connection belongs to a different Network provider"};
+      if (core->cooperative() && !core->on_owner_thread())
+        return vix::Error{vix::network::operation_in_progress,
+                          "cooperative TCP connection is thread-affine"};
+      const auto default_deadline = vix::Deadline::try_after(
+          vix::MonotonicClock::now(), exchange_lifetime);
+      if (!default_deadline)
+        return vix::Error{vix::network::resource_exhausted,
+                          "cannot establish finite HTTPS session deadline"};
+      options.operation.deadline = vix::Deadline::earliest(
+          options.operation.deadline, default_deadline);
+      try
+      {
+        auto state = std::make_shared<HandshakeState>(
+            core, tls, options.limits, options.operation);
+        auto operation = vix::network::detail::OperationFactory<vix::http::HttpsServerSession>::make(
+            core, [state](auto parent)
+            { (void)drive_https_handshake(state, parent); });
+        state->connection.emplace(std::move(connection));
+        return operation;
+      }
+      catch (...)
+      {
+        return vix::Error{vix::network::resource_exhausted,
+                          "cannot allocate HTTPS handshake operation"};
+      }
+    }
+
     Detached drive_https_accept(
         std::shared_ptr<AcceptState> state,
         std::shared_ptr<vix::network::detail::OperationRecord<
@@ -224,32 +326,26 @@ namespace vix::http::detail
             complete(parent, vix::Completion<vix::http::HttpsServerSession>{accepted.error()});
           co_return;
         }
-        auto channel = vix::tls::TlsChannel::create_server(accepted.take(), state->config);
-        if (!channel)
+        vix::http::ServerOptions options;
+        options.operation = state->options;
+        options.limits = state->limits;
+        auto prepared = make_https_handshake_operation(
+            state->provider, accepted.take(), state->config, std::move(options));
+        if (!prepared)
         {
-          complete(parent, vix::Completion<vix::http::HttpsServerSession>{channel.error()});
+          complete(parent, vix::Completion<vix::http::HttpsServerSession>{prepared.error()});
           co_return;
         }
-        if (!(co_await ProviderHandoff{state->provider}))
+        auto terminal = co_await prepared.take();
+        if (terminal.status() != vix::CompletionStatus::Success)
         {
-          complete(parent, vix::Completion<vix::http::HttpsServerSession>{vix::Error{
-              vix::network::provider_stopped,
-              "Network provider stopped before HTTPS server handshake"}});
-          co_return;
-        }
-        auto handshake = co_await channel.value().handshake(state->options);
-        if (handshake.status() != vix::CompletionStatus::Success)
-        {
-          if (handshake.status() == vix::CompletionStatus::Cancelled)
+          if (terminal.status() == vix::CompletionStatus::Cancelled)
             complete(parent, vix::Completion<vix::http::HttpsServerSession>::cancelled());
           else
-            complete(parent, vix::Completion<vix::http::HttpsServerSession>{handshake.error()});
+            complete(parent, vix::Completion<vix::http::HttpsServerSession>{terminal.error()});
           co_return;
         }
-        auto session = std::make_shared<HttpsSessionState>(
-            channel.take(), state->provider, state->limits, state->options);
-        complete(parent, vix::Completion<vix::http::HttpsServerSession>{
-            HttpsSessionAccess::make(std::move(session))});
+        complete(parent, std::move(terminal));
       }
       catch (...)
       {
@@ -624,6 +720,15 @@ namespace vix::http
       return vix::Error{vix::network::resource_exhausted,
                         "cannot allocate HTTPS client operation"};
     }
+  }
+
+  vix::Result<vix::network::Operation<HttpsServerSession>> https_handshake(
+      vix::network::Provider &provider, vix::network::TcpConnection &&connection,
+      const vix::tls::TlsServerConfig &tls, ServerOptions options)
+  {
+    return detail::make_https_handshake_operation(
+        vix::network::detail::NetworkAccess::core_for_http(provider),
+        std::move(connection), tls, std::move(options));
   }
 
   vix::Result<vix::network::Operation<HttpsServerSession>> https_accept(
