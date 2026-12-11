@@ -67,6 +67,12 @@ The platform has two connected parts:
 | **Process**     | Launching native processes, waiting for completion, and handling process output. |
 | **Network**     | TCP connections, listeners, and network operations with explicit lifetimes.      |
 | **Concurrency** | Work execution, notifications, and cooperative cancellation.                     |
+| **TLS**         | Authenticated secure channels over Network connections.                           |
+| **HTTP**        | Bounded HTTP/1.1 client and server exchanges.                                      |
+
+HTTPS composes the HTTP and TLS Domains. These Domains are integrated into the
+Vix 3 SDK; individual capabilities and platform support retain their documented
+qualification boundaries.
 
 For example, reading a file uses the same explicit error-handling approach as other Vix operations:
 
@@ -165,7 +171,7 @@ Vix is not trying to replace everything around C++. Its purpose is to make the p
 
 **Vix 3 is a new, incompatible generation.** It is not a drop-in upgrade for applications built against the historical Vix2 framework. Vix2 remains available as the [legacy v2.9.0 release](https://github.com/vixcpp/vix/releases/tag/v2.9.0), but the new platform follows a different programming model and a smaller, deliberate public API.
 
-Vix 3 does not currently provide the former `vix repl`, Vix Note, application-module scaffolding, or deployment commands. HTTP and TLS are not part of the stable Vix 3 Domain surface; the Network Domain currently exposes native TCP capabilities.
+Vix 3 does not currently provide the former `vix repl`, Vix Note, application-module scaffolding, or deployment commands. HTTP and TLS are official Vix 3 Domains alongside Files, Process, Network and Concurrency. Their current one-request HTTP/HTTPS exchanges do not imply general streaming, persistent sessions, or production qualification on every platform.
 
 ## Learn and follow development
 

@@ -21,7 +21,7 @@ execute_process(
   RESULT_VARIABLE _install_result
 )
 if (NOT _install_result EQUAL 0)
-  message(FATAL_ERROR "Experimental TLS SDK installation failed")
+  message(FATAL_ERROR "TLS SDK installation failed")
 endif()
 
 set(_config_dir "${_prefix}/lib/cmake/Vix")

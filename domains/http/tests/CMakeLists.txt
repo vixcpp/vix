@@ -61,7 +61,7 @@ if (VIX_HAS_NETWORK AND NOT CMAKE_SYSTEM_NAME STREQUAL "WASI")
 endif()
 
 # Private HTTPS composition proof. It is opt-in with both the private HTTP
-# tests and explicitly experimental TLS; it is never installed or exported.
+# tests and TLS; it is never installed or exported.
 if (VIX_HAS_NETWORK AND TARGET vix_tls_experimental AND NOT WIN32 AND
     NOT CMAKE_SYSTEM_NAME STREQUAL "WASI")
   find_package(Threads REQUIRED)

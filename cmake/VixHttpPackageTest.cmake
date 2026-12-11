@@ -26,7 +26,7 @@ execute_process(
     --config "${VIX_CONFIGURATION}"
   RESULT_VARIABLE _install_result)
 if (NOT _install_result EQUAL 0)
-  message(FATAL_ERROR "Experimental HTTP SDK installation failed")
+  message(FATAL_ERROR "HTTP SDK installation failed")
 endif()
 file(RENAME "${_prefix}" "${_relocated}")
 

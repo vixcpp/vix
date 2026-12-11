@@ -14,7 +14,7 @@ namespace vix::http::detail
     void *context{};
   };
 
-  // Private opt-in HTTPS composition proof. TlsChannel is consumed and retains
+  // Private HTTPS composition path. TlsChannel is consumed and retains
   // exclusive ownership of its Network TCP lease for the whole exchange.
   [[nodiscard]] vix::Result<vix::network::Operation<ExchangeResponse>>
   start_private_tls_exchange(vix::tls::TlsChannel &&,

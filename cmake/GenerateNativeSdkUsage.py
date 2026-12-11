@@ -16,15 +16,17 @@ import subprocess
 import tempfile
 
 
+# `integrated` records official SDK Domain membership, not production or
+# multiplatform qualification. CMake identifiers retain their legacy spelling.
 COMPONENTS = (
     ("Standard", "Standard", "vix::vix_standard", "stable"),
     ("Files", "Files", "vix::vix_files", "stable"),
     ("Process", "Process", "vix::vix_process", "stable"),
     ("Network", "Network", "vix::vix_network", "stable"),
     ("Concurrency", "Concurrency", "vix::vix_concurrency", "stable"),
-    ("TLS", "TLSExperimental", "vix::tls_experimental", "experimental"),
-    ("HTTP", "HTTPExperimental", "vix::http_experimental", "experimental"),
-    ("HTTPS", "HTTPSTLSExperimental", "vix::http_tls_experimental", "experimental"),
+    ("TLS", "TLSExperimental", "vix::tls_experimental", "integrated"),
+    ("HTTP", "HTTPExperimental", "vix::http_experimental", "integrated"),
+    ("HTTPS", "HTTPSTLSExperimental", "vix::http_tls_experimental", "integrated"),
 )
 EXTERNAL = {"Threads::Threads", "OpenSSL::SSL", "OpenSSL::Crypto"}
 

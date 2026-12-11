@@ -8,7 +8,7 @@
 
 namespace vix::tls::detail
 {
-  // Private cross-Domain seam for the experimental HTTP composition proof.
+  // Private cross-Domain seam for HTTPS composition.
   // It exposes only provider binding; TCP ownership and TLS state remain
   // encapsulated by TlsChannel/PrivateChannel.
   class HttpTlsAccess final

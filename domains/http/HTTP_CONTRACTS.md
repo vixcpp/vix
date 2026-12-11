@@ -1,6 +1,12 @@
 # Vix HTTP Domain — H0 Contracts and Simplicity Audit
 
-Current status (2026-10-19): the experimental Linux-only `vix::http_experimental`
+Current classification: HTTP and TLS are official integrated Vix 3 Domains;
+HTTPS composes them. The installed SDK metadata records this integration.
+One-request exchanges are validated on Linux, while streaming, persistence,
+and broader platform or production qualification remain outside this contract.
+The `Experimental` CMake identifiers below are retained for compatibility.
+
+Historical status (2026-10-19): the experimental Linux-only `vix::http_experimental`
 component installs `vix/http/Http.hpp`; the separately selected
 `vix::http_tls_experimental` integration installs `vix/http/Https.hpp` and
 requires the experimental TLS component/OpenSSL 3. HTTPS uses explicit TLS

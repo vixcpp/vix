@@ -44,7 +44,7 @@ namespace vix::tls::detail
     PrivateChannel &operator=(const PrivateChannel &) = delete;
     ~PrivateChannel();
 
-    // Experimental handshake operation only. The returned Network operation
+    // TLS handshake operation. The returned Network operation
     // intentionally retains Network's non-abandonable started-await contract.
     vix::network::Operation<void> handshake(vix::CancellationToken cancellation = {},
                                             std::optional<vix::Deadline> deadline = {});

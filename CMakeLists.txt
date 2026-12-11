@@ -161,14 +161,14 @@ option(VIX_BUILD_EXAMPLES          "Build umbrella examples in ./examples"      
 option(VIX_BUILD_TESTS             "Build Vix SDK package and domain tests"                       OFF)
 option(VIX_BUILD_NETWORK           "Build the Network domain when its provider is available"      ON)
 option(VIX_BUILD_HTTP_P1_TESTS      "Build private HTTP protocol and Network composition tests"   OFF)
-option(VIX_BUILD_HTTP_EXPERIMENTAL  "Build the experimental HTTP/1.1 Domain"                    OFF)
-option(VIX_INSTALL_HTTP_EXPERIMENTAL "Install/export the experimental HTTP package"               OFF)
-option(VIX_BUILD_HTTP_TLS_EXPERIMENTAL "Build optional experimental HTTP/TLS integration"         OFF)
-option(VIX_INSTALL_HTTP_TLS_EXPERIMENTAL "Install/export experimental HTTP/TLS integration"       OFF)
+option(VIX_BUILD_HTTP_EXPERIMENTAL  "Build the HTTP/1.1 Domain (legacy option name)"              OFF)
+option(VIX_INSTALL_HTTP_EXPERIMENTAL "Install/export the HTTP Domain (legacy option name)"         OFF)
+option(VIX_BUILD_HTTP_TLS_EXPERIMENTAL "Build HTTPS composition (legacy option name)"              OFF)
+option(VIX_INSTALL_HTTP_TLS_EXPERIMENTAL "Install/export HTTPS composition (legacy option name)"   OFF)
 option(VIX_BUILD_TLS_I0B_TESTS      "Build private TLS backend qualification tests"                 OFF)
-option(VIX_BUILD_TLS_EXPERIMENTAL   "Build the experimental TLS Domain"                           OFF)
-option(VIX_INSTALL_TLS_EXPERIMENTAL "Install/export the experimental TLS package component"       OFF)
-option(VIX_PREPARE_STABLE_TLS_HTTP "Prepare opt-in TLS, HTTP and HTTPS SDK component names"          OFF)
+option(VIX_BUILD_TLS_EXPERIMENTAL   "Build the TLS Domain (legacy option name)"                    OFF)
+option(VIX_INSTALL_TLS_EXPERIMENTAL "Install/export the TLS Domain (legacy option name)"           OFF)
+option(VIX_PREPARE_STABLE_TLS_HTTP "Expose alternate TLS, HTTP and HTTPS SDK component names"       OFF)
 
 if (VIX_ENABLE_SANITIZERS)
   if (CMAKE_SYSTEM_NAME STREQUAL "WASI" OR
@@ -239,14 +239,13 @@ else()
   set(VIX_HAS_NETWORK FALSE)
 endif()
 
-# TLS remains experimental and is not installed by default. Its current
-# runtime qualification is opt-in; ordinary Vix configurations do not
-# discover or link OpenSSL.
+# TLS is an integrated Domain with separately selected installation and
+# platform qualification. Ordinary configurations do not discover or link OpenSSL.
 if (VIX_BUILD_TLS_EXPERIMENTAL OR VIX_BUILD_TLS_I0B_TESTS)
   if (NOT VIX_HAS_NETWORK OR NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
-    message(FATAL_ERROR "Experimental TLS requires a qualified Linux, macOS, or Windows Network provider.")
+    message(FATAL_ERROR "TLS requires a qualified Linux, macOS, or Windows Network provider.")
   endif()
-  # OpenSSL 3.0 reached public EOL in September 2026. Keep the experimental
+  # OpenSSL 3.0 reached public EOL in September 2026. Keep the
   # backend on a maintained LTS line; patch updates remain the packager's
   # responsibility and should track the latest supported security release.
   find_package(OpenSSL 3.5.9...<3.6 REQUIRED COMPONENTS SSL Crypto)
@@ -311,18 +310,17 @@ else()
   set(VIX_HAS_TLS_EXPERIMENTAL FALSE)
 endif()
 
-# HTTP's private parser/protocol proofs remain independently opt-in. The
-# provisional public component is separately selected and has no TLS
-# or OpenSSL dependency.
+# HTTP's private parser/protocol tests remain independently selected. The
+# installed Domain component is separately selected and has no TLS or OpenSSL dependency.
 if (VIX_INSTALL_HTTP_EXPERIMENTAL AND NOT VIX_BUILD_HTTP_EXPERIMENTAL)
   message(FATAL_ERROR "VIX_INSTALL_HTTP_EXPERIMENTAL requires VIX_BUILD_HTTP_EXPERIMENTAL=ON.")
 endif()
 if (VIX_BUILD_HTTP_EXPERIMENTAL OR VIX_BUILD_HTTP_P1_TESTS)
   if (NOT VIX_HAS_NETWORK)
-    message(FATAL_ERROR "Experimental HTTP requires the Network Domain.")
+    message(FATAL_ERROR "HTTP requires the Network Domain.")
   endif()
   if (VIX_BUILD_HTTP_EXPERIMENTAL AND NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
-    message(FATAL_ERROR "Experimental HTTP requires a qualified Linux, macOS, or Windows Network provider.")
+    message(FATAL_ERROR "HTTP requires a qualified Linux, macOS, or Windows Network provider.")
   endif()
   if (VIX_INSTALL_HTTP_EXPERIMENTAL AND
       (NOT VIX_BUILD_HTTP_EXPERIMENTAL OR NOT VIX_ENABLE_INSTALL))
@@ -339,17 +337,17 @@ else()
   set(VIX_HAS_HTTP_EXPERIMENTAL FALSE)
 endif()
 
-# HTTPS is a separately selected experimental component layered on the
+# HTTPS is a separately selected integrated component layered on the
 # independently optional HTTP and TLS packages. It is never needed by HTTP-only
 # builds or consumers.
 if (VIX_BUILD_HTTP_TLS_EXPERIMENTAL)
   if (NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
-    message(FATAL_ERROR "Experimental HTTP/TLS requires a qualified Linux, macOS, or Windows Network provider.")
+    message(FATAL_ERROR "HTTPS requires a qualified Linux, macOS, or Windows Network provider.")
   endif()
   if (NOT VIX_BUILD_HTTP_EXPERIMENTAL OR NOT VIX_BUILD_TLS_EXPERIMENTAL OR
       NOT VIX_HAS_NETWORK)
     message(FATAL_ERROR
-      "VIX_BUILD_HTTP_TLS_EXPERIMENTAL requires HTTP, TLS, and Network experimental builds.")
+      "VIX_BUILD_HTTP_TLS_EXPERIMENTAL requires HTTP, TLS, and Network builds.")
   endif()
   if (VIX_INSTALL_HTTP_TLS_EXPERIMENTAL AND
       (NOT VIX_INSTALL_HTTP_EXPERIMENTAL OR NOT VIX_INSTALL_TLS_EXPERIMENTAL OR

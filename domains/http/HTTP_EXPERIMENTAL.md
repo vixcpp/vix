@@ -1,6 +1,9 @@
-# Experimental HTTP/1.1 API
+# HTTP/1.1 Domain capability contract
 
-This Linux-only opt-in API is provisional. Configure with
+HTTP is an official integrated Vix 3 Domain. Its current one-request client and
+server capability has a bounded contract and does not establish general
+production or multiplatform qualification. The CMake option and component
+names below retain their historical spelling for compatibility. Configure with
 `VIX_BUILD_HTTP_EXPERIMENTAL=ON` and `VIX_INSTALL_HTTP_EXPERIMENTAL=ON` to
 build and install the `HTTPExperimental` package component. It uses numeric
 Network endpoints, one connection per exchange/session, buffered messages

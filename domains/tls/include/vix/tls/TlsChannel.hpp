@@ -21,8 +21,8 @@ namespace vix::tls::detail
 
 namespace vix::tls
 {
-  // Experimental, opt-in secure stream. This header and target are not part
-  // of the stable installed SDK until TLS is qualified.
+  // TLS Domain secure stream. Current installation and platform qualification
+  // remain separately gated; the exported CMake target retains its legacy name.
   class TlsChannel final
   {
   public:

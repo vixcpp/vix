@@ -8,8 +8,8 @@ namespace vix::http
 {
   namespace detail { class HttpsSessionState; struct HttpsSessionAccess; }
 
-  // Opt-in experimental HTTPS operations. These declarations are installed
-  // only with the HTTPSTLSExperimental package component.
+  // HTTPS operations compose the HTTP and TLS Domains. These declarations are
+  // installed with the legacy-named HTTPSTLSExperimental package component.
   class HttpsServerSession final
   {
   public:

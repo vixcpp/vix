@@ -1,6 +1,12 @@
 # Vix TLS Domain — Normative Contract Proposal
 
-Status: provisional contracts plus an opt-in experimental OpenSSL 3
+Current classification: TLS is an official integrated Vix 3 Domain. The
+installed SDK records it as integrated; that classification does not establish
+production readiness or qualification on every platform. The one-channel
+capabilities and their limits are documented below. Legacy CMake option,
+component, and target names retain `experimental` for compatibility.
+
+Historical proposal status: provisional contracts plus an opt-in experimental OpenSSL 3
 implementation. Build-tree public headers expose client/server configuration,
 authenticated handshake, secure stream operations, abortive close, and
 graceful shutdown. A separately opted-in Linux package component may install
