@@ -244,10 +244,14 @@ namespace vix::http::detail
       const auto first_line_end = head.find("\r\n");
       const auto end = head.find("\r\n\r\n");
       if (first_line_end == std::string_view::npos || end == std::string_view::npos ||
-          end < first_line_end + 2 || end - first_line_end - 2 > limits.header_bytes)
+          end < first_line_end)
         return false;
+      // A response without header fields ends immediately after its start
+      // line. In that case the first CRLF is also the first half of CRLFCRLF.
+      const auto header_size = end == first_line_end ? 0 : end - first_line_end - 2;
+      if (header_size > limits.header_bytes) return false;
       std::size_t count = 0;
-      auto remaining = head.substr(first_line_end + 2, end - first_line_end - 2);
+      auto remaining = head.substr(first_line_end + 2, header_size);
       while (!remaining.empty())
       {
         ++count;

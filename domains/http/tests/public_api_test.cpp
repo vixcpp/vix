@@ -1,4 +1,5 @@
 #include <vix/http/Http.hpp>
+#include "../src/HttpApiInternal.hpp"
 
 #include <vix/network/Address.hpp>
 #include <vix/network/Endpoint.hpp>
@@ -444,6 +445,20 @@ namespace
 
 int main()
 {
+  for (const auto &[status, reason] :
+       {std::pair{204U, "No Content"}, std::pair{304U, "Not Modified"}})
+  {
+    vix::http::Response response;
+    response.status_code = status;
+    response.reason = reason;
+    auto encoded = vix::http::detail::snapshot_response(
+        response, vix::http::Limits{}, false, true);
+    require(static_cast<bool>(encoded), "serialize empty 204/304 response");
+    const std::string expected = "HTTP/1.1 " + std::to_string(status) +
+                                 " " + reason + "\r\n\r\n";
+    require(string_of(encoded.value()) == expected,
+            "empty 204/304 response has exact no-body framing");
+  }
   client_server_exchange();
   cooperative_client_exchange();
   preparation_rejects_invalid_request();

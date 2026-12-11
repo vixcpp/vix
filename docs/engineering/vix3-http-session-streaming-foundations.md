@@ -193,3 +193,15 @@ architecture record.
 The previous `dev-stage-010e267d` remains the rollback distribution. The
 installation identity `3.0.0-dev.8a39632` intentionally denotes the validated
 implementation commit; this documentation addendum follows that commit.
+
+## Empty buffered response correction for Rix App
+
+Rix's high-level response builder exposed a valid `204 No Content` response
+with no header fields that the Vix buffered serializer rejected as
+`response headers exceed configured limits`. The serializer's header-size
+check assumed the first CRLFCRLF must begin after a separate header line. For
+an empty header block it begins at the response start-line CRLF. The check now
+accepts that zero-field boundary without changing framing or body rules.
+Focused public-API regression checks exact 204 and 304 wire heads, including
+the absent Content-Length field. The existing HTTP and HTTPS exchange paths
+remain unchanged.
