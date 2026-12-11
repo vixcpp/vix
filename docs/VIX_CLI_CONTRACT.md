@@ -32,7 +32,7 @@ upgrade
 plugin
 ```
 
-Infrastructure syntax is `vix help <command>`, `-h/--help`, and `-v/--version`. Remove the historical top-level `vix file.cpp` shortcut. Single-file work is explicit: `vix build file.cpp` or `vix run file.cpp`.
+Infrastructure syntax is `vix help <command>`, `-h/--help`, and `-v/--version`. A top-level `vix file.cpp` invocation is equivalent to `vix run file.cpp`; `vix build file.cpp` publishes the executable.
 
 Explicitly installed executable names extend invocation as specified in the managed plugin section. No other commands, aliases, hidden routes, or top-level shortcuts are public.
 
@@ -119,22 +119,27 @@ Single-file-only options:
 --compiler-arg=<value>
 --linker-arg <value>
 --linker-arg=<value>
+-c, --compiler <args...>
+-l, --linker <args...>
 ```
 
-Each compiler/linker option is repeatable and passes exactly one argument to its named tool stage. Examples include include paths, definitions, language standard, pthread, library paths, and libraries. There is no raw `--` compiler-argument tail.
+Grouped options pass each following token to the named stage until another group, a recognized Vix option, or `--`. They are repeatable and preserve token order. Attached forms such as `-c=--quiet` forward a single token that collides with a Vix option. The historical `--compiler-arg` and `--linker-arg` forms remain supported for one token. There is no raw `--` compiler-argument tail.
 
 External-CMake-only advanced option:
 
 ```text
 --cmake <configure-argument>
 --cmake=<configure-argument>
+-m, --cmake <configure-arguments...>
 ```
 
-`--cmake` is repeatable and forwards exactly one CMake **configure** argument per occurrence. For example:
+`--cmake` is repeatable. Its separated form accepts a group of CMake **configure** arguments using the same boundary rule. Attached forms forward one token. For example:
 
 ```text
 vix build app --cmake=-DENABLE_TLS=ON --cmake=-DBUILD_TESTS=ON
 vix build --cmake=-DCMAKE_TOOLCHAIN_FILE=/opt/toolchains/arm.cmake
+vix build -m -DFOO=ON -DBAR=OFF
+vix build main.cpp -c -Wall -Wextra -l -pthread -lm
 ```
 
 CMake cache values follow normal CMake cache semantics and persist in the configured build tree until configuration changes or Vix-owned build state is cleaned. This option does not forward Ninja arguments, `cmake --build` arguments, or CTest arguments. Using it on a native Vix project or in single-source mode is an error.
@@ -300,6 +305,8 @@ vix add <git-url> --commit <full-commit-id>
 
 Registry bare-add discovers the highest verified stable release, records a compatible requirement, resolves, and writes the lock. Git bare-add discovers the remote default branch, records branch intent, and locks the exact commit. Git revision selectors are mutually exclusive. Registry and Git options cannot be mixed. There is no global installation semantic.
 
+When the project has exactly one executable target and the added native Vix package has exactly one export, `add` attaches that export privately to the target. Ambiguous targets or exports require an explicit `targets.package-uses` relationship. `add` reports the resolved revision and available exports.
+
 ### `vix remove`
 
 ```text
@@ -307,11 +314,11 @@ vix remove <publisher>/<package> [--registry <id>]
 vix remove <git-url>
 ```
 
-No revision selectors. It removes a root requirement by Registry identity or Git source.
+No revision selectors. It removes a root requirement by Registry identity or Git source. In a single executable project it also clears that package's target use.
 
 ### `vix update`
 
-Exactly `vix update`, with no arguments. It re-resolves the complete declared root dependency graph. Package-specific update is future research.
+Exactly `vix update`, with no arguments. It re-resolves the complete declared root dependency graph and reports changed and unchanged locked revisions. Package-specific update is future research.
 
 ### `vix install`
 
@@ -361,7 +368,7 @@ The runtime manifest's existing `san` values remain `off`, `ubsan`, and `asan_ub
 
 ### Platform and toolchain
 
-`--platform <triple>` belongs to build only. It does not imply cross-run semantics. There is no public generic `--toolchain`, `--sysroot`, `--linker`, or `--launcher` in format 1. Generic toolchain identity/resolution is not mature enough. External CMake users may use the CMake configure escape hatch for `CMAKE_TOOLCHAIN_FILE`; single-file users may use compiler/linker argument channels. A first-class Vix Toolchain CLI is future research.
+`--platform <triple>` belongs to build only. It does not imply cross-run semantics. There is no public generic `--toolchain`, `--sysroot`, or `--launcher` in format 1. `--linker` here is the single-source linker-argument group, not a toolchain selector. External CMake users may use the CMake configure escape hatch for `CMAKE_TOOLCHAIN_FILE`; single-file users may use compiler/linker argument channels. A first-class Vix Toolchain CLI is future research.
 
 ### Argument channels
 
@@ -370,10 +377,10 @@ The meanings are disjoint:
 | Channel | Syntax | Meaning |
 |---|---|---|
 | Vix options | Before terminal backend/runtime delimiter | Vix command controls |
-| CMake configure | Repeatable `--cmake <one-arg>` | One CMake configure argument |
+| CMake configure | `-m, --cmake <args...>` or attached single token | Exact CMake configure tokens |
 | CTest backend | Terminal `--ctest ...` | All remaining tokens belong to CTest |
-| Compiler | Repeatable `--compiler-arg <one-arg>` | One compiler argument, single-source only |
-| Linker | Repeatable `--linker-arg <one-arg>` | One linker argument, single-source only |
+| Compiler | `-c, --compiler <args...>` or attached single token | Exact compiler tokens, single-source only |
+| Linker | `-l, --linker <args...>` or attached single token | Exact linker tokens, single-source only |
 | Runtime program | `run`/`dev` `-- ...` | All remaining tokens belong to the program |
 
 No generic arbitrary-backend passthrough exists. In particular, bare `--` is never a compiler, linker, CMake, or CTest channel.
@@ -457,6 +464,9 @@ Advanced escape hatches are exactly:
 --ctest
 --compiler-arg
 --linker-arg
+-m, --cmake <args...>
+-c, --compiler <args...>
+-l, --linker <args...>
 ```
 
 Any implementation need that appears to require another public concept must be reported as a contract contradiction for review, not silently added to the CLI.
