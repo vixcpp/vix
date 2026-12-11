@@ -1,4 +1,5 @@
 include("${CMAKE_CURRENT_LIST_DIR}/VixTestExecutable.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/VixManagedOpenSslTestFixture.cmake")
 foreach(_required VIX_BINARY_DIR VIX_SOURCE_DIR)
   if (NOT DEFINED ${_required} OR "${${_required}}" STREQUAL "")
     message(FATAL_ERROR "${_required} is required")
@@ -14,6 +15,7 @@ set(_prefix "${_root}/prefix")
 set(_relocated "${_root}/relocated")
 set(_tls_build "${_root}/tls-consumer-build")
 set(_disabled_build "${_root}/disabled-consumer-build")
+vix_test_stage_managed_openssl("${_prefix}")
 
 execute_process(
   COMMAND "${CMAKE_COMMAND}" --install "${VIX_BINARY_DIR}" --prefix "${_prefix}"

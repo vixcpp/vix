@@ -1,4 +1,5 @@
 include("${CMAKE_CURRENT_LIST_DIR}/VixTestExecutable.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/VixManagedOpenSslTestFixture.cmake")
 if (NOT DEFINED VIX_BINARY_DIR OR NOT DEFINED VIX_SOURCE_DIR)
   message(FATAL_ERROR "VIX_BINARY_DIR and VIX_SOURCE_DIR are required")
 endif()
@@ -10,6 +11,7 @@ string(RANDOM LENGTH 10 ALPHABET 0123456789abcdef _run_id)
 set(_root "${VIX_BINARY_DIR}/http-pkg1-${_run_id}")
 set(_prefix "${_root}/prefix")
 set(_relocated "${_root}/relocated")
+vix_test_stage_managed_openssl("${_prefix}")
 set(_consumer_flags "-DCMAKE_BUILD_TYPE=${VIX_CONFIGURATION}")
 if (DEFINED VIX_SANITIZER_LINK_FLAGS AND NOT VIX_SANITIZER_LINK_FLAGS STREQUAL "")
   # Only the test consumers need the runtime for instrumented static archives.

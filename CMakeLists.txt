@@ -484,6 +484,7 @@ if (VIX_BUILD_TESTS)
       "-DVIX_TOOLCHAIN_FILE=${_vix_package_toolchain_file}"
       "-DVIX_SANITIZER_LINK_FLAGS=${_vix_package_sanitizer_link_flags}"
       "-DVIX_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
+      "-DVIX_OPENSSL_ROOT_DIR=${OPENSSL_ROOT_DIR}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VixSdkPackageTest.cmake"
   )
   if (VIX_INSTALL_TLS_EXPERIMENTAL)

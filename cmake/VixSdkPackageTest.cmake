@@ -1,4 +1,5 @@
 include("${CMAKE_CURRENT_LIST_DIR}/VixTestExecutable.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/VixManagedOpenSslTestFixture.cmake")
 if (NOT DEFINED VIX_BINARY_DIR OR NOT DEFINED VIX_SOURCE_DIR)
   message(FATAL_ERROR "VIX_BINARY_DIR and VIX_SOURCE_DIR are required")
 endif()
@@ -49,6 +50,7 @@ set(_prefix "${VIX_BINARY_DIR}/sdk-package-prefix")
 set(_relocated_prefix "${VIX_BINARY_DIR}/sdk-package-relocated-prefix")
 set(_consumer_build "${VIX_BINARY_DIR}/sdk-package-consumer-build")
 file(REMOVE_RECURSE "${_prefix}" "${_relocated_prefix}" "${_consumer_build}")
+vix_test_stage_managed_openssl("${_prefix}")
 execute_process(
   COMMAND "${CMAKE_COMMAND}" --install "${VIX_BINARY_DIR}" --prefix "${_prefix}"
     ${_configuration_args}
