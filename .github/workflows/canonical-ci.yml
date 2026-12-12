@@ -53,7 +53,7 @@ jobs:
             | sha256sum --check --status
           tar -xf "$archive" -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/openssl-3.5.9"
-          ./config no-shared no-tests --prefix="$RUNNER_TEMP/openssl-install" --libdir=lib
+          ./config shared no-tests --prefix="$RUNNER_TEMP/openssl-install" --libdir=lib64
           make -j2
           make install_sw
           "$RUNNER_TEMP/openssl-install/bin/openssl" version
@@ -92,7 +92,7 @@ jobs:
           -DVIX_INSTALL_TLS_EXPERIMENTAL=ON
           -DVIX_INSTALL_HTTP_TLS_EXPERIMENTAL=ON
           -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
-          -DOPENSSL_USE_STATIC_LIBS=TRUE
+          -DOPENSSL_USE_STATIC_LIBS=FALSE
           -DVIX_ENABLE_WARNINGS=ON
       - name: Build experimental domains and canonical architecture
         run: |
@@ -202,11 +202,14 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP"
           prefix="$RUNNER_TEMP/openssl-install"
           cd "$RUNNER_TEMP/openssl-3.5.9"
-          ./config no-shared no-tests --prefix="$prefix" --libdir=lib
+          libdir=lib
+          if [[ "$RUNNER_OS" == Linux ]]; then libdir=lib64; fi
+          ./config shared no-tests --prefix="$prefix" --libdir="$libdir"
           make -j2
           make install_sw
           "$prefix/bin/openssl" version
           echo "OPENSSL_ROOT_DIR=$prefix" >> "$GITHUB_ENV"
+          echo "VIX_CI_OPENSSL_STATIC=FALSE" >> "$GITHUB_ENV"
       - name: Provision verified OpenSSL 3.5.9 with MSVC
         if: runner.os == 'Windows'
         shell: pwsh
@@ -230,6 +233,7 @@ jobs:
           & (Join-Path $prefix 'bin/openssl.exe') version
           $cmakePrefix = $prefix -replace '\\', '/'
           Add-Content $env:GITHUB_ENV "OPENSSL_ROOT_DIR=$cmakePrefix"
+          Add-Content $env:GITHUB_ENV 'VIX_CI_OPENSSL_STATIC=TRUE'
       - name: Provision zlib for the native MSVC CLI build
         if: runner.os == 'Windows'
         shell: pwsh
@@ -307,7 +311,7 @@ jobs:
           -DVIX_INSTALL_TLS_EXPERIMENTAL=ON
           -DVIX_INSTALL_HTTP_TLS_EXPERIMENTAL=ON
           -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
-          -DOPENSSL_USE_STATIC_LIBS=TRUE
+          -DOPENSSL_USE_STATIC_LIBS="$VIX_CI_OPENSSL_STATIC"
           -DVIX_ENABLE_WARNINGS=ON
       - name: Build and test Debug TLS/HTTP configuration
         shell: bash
@@ -335,7 +339,7 @@ jobs:
             -DVIX_BUILD_TLS_I0B_TESTS=ON -DVIX_BUILD_HTTP_TLS_EXPERIMENTAL=ON \
             -DVIX_ENABLE_INSTALL=ON -DVIX_INSTALL_HTTP_EXPERIMENTAL=ON \
             -DVIX_INSTALL_TLS_EXPERIMENTAL=ON -DVIX_INSTALL_HTTP_TLS_EXPERIMENTAL=ON \
-            -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DOPENSSL_USE_STATIC_LIBS=TRUE \
+            -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DOPENSSL_USE_STATIC_LIBS="$VIX_CI_OPENSSL_STATIC" \
             -DVIX_ENABLE_WARNINGS=ON
           cmake --build tls-release-build --config Release --parallel 2
           ctest --test-dir tls-release-build -C Release --output-on-failure --parallel 2 --timeout 180
