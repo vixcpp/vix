@@ -39,11 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           pinned="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
-          if git -C modules/cli fetch --no-tags origin "refs/heads/$GITHUB_REF_NAME" &&
-             git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD; then
-            exit 0
-          fi
-          git -C modules/cli fetch --no-tags origin refs/heads/integration/phase6-native-qualification
+          git -C modules/cli fetch --no-tags origin refs/heads/main
           git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
       - name: Provision verified OpenSSL 3.5.9
         shell: bash
@@ -168,11 +164,7 @@ jobs:
         run: |
           set -euo pipefail
           pinned="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
-          if git -C modules/cli fetch --no-tags origin "refs/heads/$GITHUB_REF_NAME" &&
-             git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD; then
-            exit 0
-          fi
-          git -C modules/cli fetch --no-tags origin refs/heads/integration/phase6-native-qualification
+          git -C modules/cli fetch --no-tags origin refs/heads/main
           git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
@@ -567,6 +559,20 @@ jobs:
             build-essential cmake ninja-build pkg-config git \
             libssl-dev zlib1g-dev libsqlite3-dev libbrotli-dev \
             libspdlog-dev libfmt-dev libcurl4-openssl-dev nlohmann-json3-dev
+      - name: Stage the matching native SDK for CLI contracts
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cmake -S . -B cli-sdk-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVIX_BUILD_TESTS=OFF \
+            -DVIX_BUILD_EXAMPLES=OFF \
+            -DVIX_ENABLE_INSTALL=ON
+          cmake --build cli-sdk-build --target vix_canonical_architecture --parallel 2
+          cmake --install cli-sdk-build --prefix "$RUNNER_TEMP/vix-cli-sdk"
+          test -f "$RUNNER_TEMP/vix-cli-sdk/include/vix/Print.hpp"
+          echo "VIX_SELECTED_SDK_PREFIX=$RUNNER_TEMP/vix-cli-sdk" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$RUNNER_TEMP/vix-cli-sdk" >> "$GITHUB_ENV"
       - name: Configure current CLI with its registered tests
         run: >-
           cmake -S modules/cli -B cli-build -G Ninja
@@ -625,6 +631,7 @@ jobs:
           docker run --rm --platform '${{ matrix.docker_platform }}' \
             -v "$GITHUB_WORKSPACE:/src" -w /src alpine:3.21.3 sh -euxc '
               apk add --no-cache build-base cmake ninja linux-headers git python3
+              git config --global --add safe.directory /src
               cmake -S . -B musl-build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
                 -DVIX_BUILD_TESTS=ON -DVIX_BUILD_EXAMPLES=OFF \
                 -DVIX_BUILD_NETWORK=ON -DVIX_ENABLE_WARNINGS=ON
