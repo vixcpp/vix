@@ -19,7 +19,13 @@ if (DEFINED VIX_SANITIZER_LINK_FLAGS AND NOT VIX_SANITIZER_LINK_FLAGS STREQUAL "
     "-DCMAKE_CXX_FLAGS=${VIX_SANITIZER_LINK_FLAGS}"
     "-DCMAKE_EXE_LINKER_FLAGS=${VIX_SANITIZER_LINK_FLAGS}")
 endif()
-if (DEFINED VIX_OPENSSL_ROOT_DIR AND NOT VIX_OPENSSL_ROOT_DIR STREQUAL "")
+if (EXISTS "${_prefix}/lib64/libssl.so.3" AND
+    EXISTS "${_prefix}/lib64/libcrypto.so.3")
+  # Qualify the managed payload after relocating the SDK, rather than
+  # resolving the original CI provisioning prefix again.
+  list(APPEND _consumer_flags "-DOPENSSL_ROOT_DIR=${_relocated}")
+  set(_managed_runtime_lib "${_relocated}/lib64")
+elseif (DEFINED VIX_OPENSSL_ROOT_DIR AND NOT VIX_OPENSSL_ROOT_DIR STREQUAL "")
   list(APPEND _consumer_flags "-DOPENSSL_ROOT_DIR=${VIX_OPENSSL_ROOT_DIR}")
 endif()
 
@@ -72,11 +78,22 @@ if (VIX_EXPECT_HTTPS)
     message(FATAL_ERROR "Relocated HTTPS consumer build failed")
   endif()
   vix_test_executable(_https_consumer_executable "${_root}/https-build" vix_https_installed_consumer)
+  set(_https_run_command "${_https_consumer_executable}")
+  if (DEFINED _managed_runtime_lib)
+    set(_runtime_library_path "${_managed_runtime_lib}")
+    if (DEFINED ENV{LD_LIBRARY_PATH} AND NOT "$ENV{LD_LIBRARY_PATH}" STREQUAL "")
+      string(APPEND _runtime_library_path ":$ENV{LD_LIBRARY_PATH}")
+    endif()
+    set(_https_run_command "${CMAKE_COMMAND}" -E env
+      "LD_LIBRARY_PATH=${_runtime_library_path}" "${_https_consumer_executable}")
+  endif()
   execute_process(
-    COMMAND "${_https_consumer_executable}"
-    RESULT_VARIABLE _https_run)
+    COMMAND ${_https_run_command}
+    RESULT_VARIABLE _https_run
+    OUTPUT_VARIABLE _https_output
+    ERROR_VARIABLE _https_error)
   if (NOT _https_run EQUAL 0)
-    message(FATAL_ERROR "Relocated HTTPS consumer runtime failed")
+    message(FATAL_ERROR "Relocated HTTPS consumer runtime failed (${_https_run})\n${_https_output}${_https_error}")
   endif()
 endif()
 

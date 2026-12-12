@@ -53,14 +53,14 @@ jobs:
             | sha256sum --check --status
           tar -xf "$archive" -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/openssl-3.5.9"
-          ./config shared no-tests --prefix="$RUNNER_TEMP/openssl-install" --libdir=lib64
+          ./config shared no-tests --prefix="$RUNNER_TEMP/vix-install" --libdir=lib64
           make -j2
           make install_sw
-          openssl_lib="$RUNNER_TEMP/openssl-install/lib64"
+          openssl_lib="$RUNNER_TEMP/vix-install/lib64"
           LD_LIBRARY_PATH="$openssl_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-            "$RUNNER_TEMP/openssl-install/bin/openssl" version
+            "$RUNNER_TEMP/vix-install/bin/openssl" version
           echo "LD_LIBRARY_PATH=$openssl_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-          echo "OPENSSL_ROOT_DIR=$RUNNER_TEMP/openssl-install" >> "$GITHUB_ENV"
+          echo "OPENSSL_ROOT_DIR=$RUNNER_TEMP/vix-install" >> "$GITHUB_ENV"
       - name: Build native Vix CLI, installer, and release utility
         shell: bash
         run: |
@@ -127,10 +127,11 @@ jobs:
           relocated="$RUNNER_TEMP/vix-relocated"
           mv "$prefix" "$relocated"
           cmake -S tests/sdk_http_tls_consumer -B "$RUNNER_TEMP/http-tls-relocated" \
-            -DCMAKE_BUILD_TYPE=Debug -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
+            -DCMAKE_BUILD_TYPE=Debug -DOPENSSL_ROOT_DIR="$relocated" \
             -DVix_DIR="$relocated/lib/cmake/Vix"
           cmake --build "$RUNNER_TEMP/http-tls-relocated" --parallel 2
-          "$RUNNER_TEMP/http-tls-relocated/vix_https_installed_consumer"
+          LD_LIBRARY_PATH="$relocated/lib64" \
+            "$RUNNER_TEMP/http-tls-relocated/vix_https_installed_consumer"
 
   experimental-http-tls-native:
     name: Experimental Network/TLS/HTTP (${{ matrix.name }})
