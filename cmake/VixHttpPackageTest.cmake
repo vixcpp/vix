@@ -91,7 +91,8 @@ if (VIX_EXPECT_HTTPS)
     COMMAND ${_https_run_command}
     RESULT_VARIABLE _https_run
     OUTPUT_VARIABLE _https_output
-    ERROR_VARIABLE _https_error)
+    ERROR_VARIABLE _https_error
+    ECHO_ERROR_VARIABLE)
   if (NOT _https_run EQUAL 0)
     message(FATAL_ERROR "Relocated HTTPS consumer runtime failed (${_https_run})\n${_https_output}${_https_error}")
   endif()

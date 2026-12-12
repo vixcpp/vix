@@ -229,6 +229,7 @@ namespace
     require(static_cast<bool>(operation));
     request.body = bytes("mutated after operation creation");
     auto observed = vix::network::run(provider, operation.take());
+    std::cerr << "https API: authenticated primary exchange returned\n";
     require(observed && observed.value().status() == vix::CompletionStatus::Success);
     const auto response = observed.take().take();
     require(response.status_code == 200);
@@ -239,6 +240,7 @@ namespace
     auto failed_operation = vix::http::https_exchange(provider, peer, request, wrong_identity);
     require(static_cast<bool>(failed_operation));
     auto failed = vix::network::run(provider, failed_operation.take());
+    std::cerr << "https API: wrong-identity exchange returned\n";
     require(failed && failed.value().status() == vix::CompletionStatus::Failure);
     require(failed.value().error().identity() == vix::tls::peer_identity_mismatch);
 
@@ -247,6 +249,7 @@ namespace
         provider, peer, request, untrusted_config);
     require(static_cast<bool>(untrusted_operation));
     auto untrusted = vix::network::run(provider, untrusted_operation.take());
+    std::cerr << "https API: untrusted exchange returned\n";
     require(untrusted && untrusted.value().status() == vix::CompletionStatus::Failure);
     require(untrusted.value().error().identity() == vix::tls::authentication_failed);
 
@@ -266,9 +269,11 @@ namespace
         provider, peer, request, tls_client, expired_options);
     require(static_cast<bool>(expired_operation));
     auto expired = vix::network::run(provider, expired_operation.take());
+    std::cerr << "https API: expired exchange returned\n";
     require(expired && expired.value().status() == vix::CompletionStatus::Failure);
     require(expired.value().error().identity() == vix::network::timed_out);
     server.join();
+    std::cerr << "https API: authenticated server joined\n";
     require(server_exchange_ok.load(std::memory_order_acquire));
     require(server_saw_no_http_after_auth_failure.load(std::memory_order_acquire) == 2);
     require(static_cast<bool>(listener.close()));
@@ -357,9 +362,11 @@ namespace
     auto operation = vix::http::https_exchange(provider, endpoint.value(), request, tls_client);
     require(static_cast<bool>(operation));
     auto result = vix::network::run(provider, operation.take());
+    std::cerr << "https API: cooperative client exchange returned\n";
     require(result && result.value().status() == vix::CompletionStatus::Success);
     require(string_of(result.take().take().body) == "cooperative TLS");
     server.join();
+    std::cerr << "https API: cooperative server joined\n";
     require(server_ok);
     require(static_cast<bool>(provider.shutdown()));
   }
@@ -443,8 +450,10 @@ namespace
     require(static_cast<bool>(send));
     auto sent = vix::network::run(provider, send.take());
     require(sent && sent.value().status() == vix::CompletionStatus::Success);
+    std::cerr << "https API: independent responsive response sent\n";
     session.close();
     responsive.join();
+    std::cerr << "https API: independent responsive client joined\n";
     require(client_ok.load());
     require(!stalled_done.load(std::memory_order_acquire));
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -455,6 +464,7 @@ namespace
             premature_shutdown.error().identity() == vix::network::provider_in_use);
     require(stop_stalled.request_cancel());
     stalled.join();
+    std::cerr << "https API: independent stalled handshake cancelled\n";
     require(stalled_cancelled.load());
     require(static_cast<bool>(stalled_client.close()));
 
@@ -472,6 +482,7 @@ namespace
         provider, timed_accept.take().take(), tls_server, timed_options);
     require(static_cast<bool>(timed_handshake));
     auto expired = vix::network::run(provider, timed_handshake.take());
+    std::cerr << "https API: independent handshake deadline returned\n";
     require(expired && expired.value().status() == vix::CompletionStatus::Failure);
     require(static_cast<bool>(timed_client.close()));
 
@@ -500,6 +511,7 @@ namespace
         require(static_cast<bool>(client.close()));
       auto failed = vix::network::run(provider, prepared.take());
       require(failed && failed.value().status() == vix::CompletionStatus::Failure);
+      std::cerr << "https API: independent failed handshake " << index << " retired\n";
       if (index % 2 == 0) require(static_cast<bool>(client.close()));
     }
 
@@ -569,6 +581,7 @@ namespace
         if (!sent || sent.value().status() != vix::CompletionStatus::Success) return;
         if (session.ready_for_request() != (index == 0)) return;
       }
+      std::cerr << "https API: pipeline server finished\n";
       server_ok.store(true, std::memory_order_release);
     });
 
@@ -598,7 +611,9 @@ namespace
       for (std::size_t index = 0; index < count; ++index)
         responses.push_back(static_cast<char>(std::to_integer<unsigned char>(input[index])));
     }
+    std::cerr << "https API: pipeline client received responses\n";
     server.join();
+    std::cerr << "https API: pipeline server joined\n";
     require(server_ok.load(std::memory_order_acquire));
     require(responses.find("oneHTTP/1.1 200 OK") != std::string::npos);
     require(responses.find("two") != std::string::npos);
@@ -639,25 +654,30 @@ namespace
     {
       auto accepting = vix::network::run(provider, listener.accept());
       if (!accepting || accepting.value().status() != vix::CompletionStatus::Success) return;
+      std::cerr << "https API: idle-close server accepted\n";
       auto prepared = vix::http::https_handshake_persistent(
           provider, accepting.take().take(), tls_server);
       if (!prepared) return;
       auto accepted = vix::network::run(provider, prepared.take());
       if (!accepted || accepted.value().status() != vix::CompletionStatus::Success) return;
+      std::cerr << "https API: idle-close server authenticated\n";
       auto session = accepted.take().take();
       auto request_op = session.receive_request();
       if (!request_op) return;
       auto request = vix::network::run(provider, request_op.take());
       if (!request || request.value().status() != vix::CompletionStatus::Success) return;
+      std::cerr << "https API: idle-close server received request\n";
       vix::http::Response response;
       response.body = bytes("ok");
       auto sending = session.send_response(response);
       if (!sending) return;
       auto sent = vix::network::run(provider, sending.take());
       if (!sent || sent.value().status() != vix::CompletionStatus::Success) return;
+      std::cerr << "https API: idle-close server sent response\n";
       auto next_op = session.receive_request_head();
       if (!next_op) return;
       auto next = vix::network::run(provider, next_op.take());
+      std::cerr << "https API: idle-close server observed next result\n";
       server_ok.store(next && next.value().status() == vix::CompletionStatus::Failure &&
           next.value().error().identity() == vix::network::peer_closed,
           std::memory_order_release);
@@ -670,6 +690,7 @@ namespace
     auto channel = channel_result.take();
     auto handshake = vix::network::run(provider, channel.handshake());
     require(handshake && handshake.value().status() == vix::CompletionStatus::Success);
+    std::cerr << "https API: idle-close client authenticated\n";
     auto sent = vix::network::run(provider, channel.send(bytes(
         "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")));
     require(sent && sent.value().status() == vix::CompletionStatus::Success);
@@ -677,9 +698,12 @@ namespace
     auto received = vix::network::run(provider, channel.receive(input));
     require(received && received.value().status() == vix::CompletionStatus::Success);
     require(received.value().value() > 0);
+    std::cerr << "https API: idle-close client received response\n";
     auto closing = vix::network::run(provider, channel.shutdown());
+    std::cerr << "https API: idle-close client shutdown returned\n";
     require(static_cast<bool>(closing));
     server.join();
+    std::cerr << "https API: idle-close server joined\n";
     if (!server_ok.load(std::memory_order_acquire))
       std::cerr << "streaming_idle_authenticated_close: server did not observe normal close\n";
     require(server_ok.load(std::memory_order_acquire));
@@ -690,9 +714,15 @@ namespace
 
 int main()
 {
+  std::cerr << "https API: authenticated exchange\n";
   authenticated_exchange_and_identity_failure();
+  std::cerr << "https API: cooperative exchange\n";
   cooperative_https_exchange();
+  std::cerr << "https API: independent handshakes\n";
   independent_server_handshakes();
+  std::cerr << "https API: persistent pipeline\n";
   persistent_pipelined_https();
+  std::cerr << "https API: authenticated idle close\n";
   streaming_idle_authenticated_close();
+  std::cerr << "https API: complete\n";
 }
