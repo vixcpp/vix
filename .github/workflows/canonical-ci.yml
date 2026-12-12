@@ -56,7 +56,10 @@ jobs:
           ./config shared no-tests --prefix="$RUNNER_TEMP/openssl-install" --libdir=lib64
           make -j2
           make install_sw
-          "$RUNNER_TEMP/openssl-install/bin/openssl" version
+          openssl_lib="$RUNNER_TEMP/openssl-install/lib64"
+          LD_LIBRARY_PATH="$openssl_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            "$RUNNER_TEMP/openssl-install/bin/openssl" version
+          echo "LD_LIBRARY_PATH=$openssl_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
           echo "OPENSSL_ROOT_DIR=$RUNNER_TEMP/openssl-install" >> "$GITHUB_ENV"
       - name: Build native Vix CLI, installer, and release utility
         shell: bash
@@ -207,7 +210,14 @@ jobs:
           ./config shared no-tests --prefix="$prefix" --libdir="$libdir"
           make -j2
           make install_sw
-          "$prefix/bin/openssl" version
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            openssl_lib="$prefix/$libdir"
+            LD_LIBRARY_PATH="$openssl_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+              "$prefix/bin/openssl" version
+            echo "LD_LIBRARY_PATH=$openssl_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          else
+            "$prefix/bin/openssl" version
+          fi
           echo "OPENSSL_ROOT_DIR=$prefix" >> "$GITHUB_ENV"
           echo "VIX_CI_OPENSSL_STATIC=FALSE" >> "$GITHUB_ENV"
       - name: Provision verified OpenSSL 3.5.9 with MSVC
