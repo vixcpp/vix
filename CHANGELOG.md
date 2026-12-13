@@ -4,8 +4,14 @@ This file records changes to the current Vix platform. Earlier development histo
 
 ## Unreleased
 
-- Consolidated the root repository around the Standard, six Domains, the Toolchain, and their current validation infrastructure.
-- Moved maintained public documentation to [vixcpp.com/docs](https://vixcpp.com/docs) and preserved earlier records for review.
-- Prepared the official website and reproducible benchmark sources for public release qualification.
+## 3.0.0
 
-No official release is created by these changes. Versioned release notes will be added when a distribution is qualified and published.
+Vix 3.0.0 brings the Vix Standard, the Files, Process, Network, Concurrency, TLS, and HTTP Domains, and the native Toolchain into one versioned distribution.
+
+The Toolchain builds and runs standalone C++ sources and native `vix.toml` projects. It supports Git and Registry dependencies with reproducible lockfiles, testing and development workflows, and structured diagnostics. External CMake projects and explicitly required CMake-config packages retain their compatibility route.
+
+The initial official host archive targets Linux x86-64 GNU. Separately qualified target SDK archives cover Android arm64-v8a API 21, Android x86-64 API 21, and WASI Preview 2. Their platform toolchains are supplied separately. Windows and macOS source and SDK CI qualification does not imply a published host distribution for those systems.
+
+The release includes SHA-256 inventories, GitHub provenance attestations, and Ed25519-signed release metadata. Verify the archives and signing key using the official Downloads page before installation.
+
+Maintained public documentation is at [vixcpp.com/docs](https://vixcpp.com/docs). Earlier engineering records are archived in the website repository for review.

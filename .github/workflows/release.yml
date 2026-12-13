@@ -33,6 +33,9 @@ jobs:
       VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX: ${{ vars.VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX }}
       VIX_OFFICIAL_RELEASE_BASE_URL: ${{ vars.VIX_OFFICIAL_RELEASE_BASE_URL }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Download immutable release-qualified outputs
         uses: actions/download-artifact@v6
         with:
@@ -116,6 +119,20 @@ jobs:
           grep -Fx 'host = "x86_64-linux-gnu"' dist/release-manifest.toml
           grep -Fx 'target = "wasm32-wasip2"' dist/release-manifest.toml
           (cd dist && sha256sum --check SHA256SUMS)
+      - name: Prepare versioned release notes
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          test "$(grep -Fxc "## $version" CHANGELOG.md)" -eq 1
+          awk -v heading="## $version" '
+            $0 == heading { in_section=1; next }
+            in_section && /^## / { exit }
+            in_section { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+          test -s "$RUNNER_TEMP/release-notes.md"
       - name: Publish all qualified files atomically as a draft before promotion
         shell: bash
         env:
@@ -125,7 +142,7 @@ jobs:
           set -euo pipefail
           version="${RELEASE_TAG#v}"
           gh release create "$RELEASE_TAG" --draft --title "Vix $RELEASE_TAG" \
-            --notes "Current Vix release. Verify archive provenance before use."
+            --notes-file "$RUNNER_TEMP/release-notes.md"
           gh release upload "$RELEASE_TAG" \
             "dist/vix-x86_64-linux-gnu-${version}.tar.gz" \
             "dist/vix-installer-x86_64-linux-gnu-${version}.tar.gz" \
