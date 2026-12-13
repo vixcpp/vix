@@ -15,3 +15,40 @@
 [submodule "modules/error"]
   path = modules/error
   url = https://github.com/vixcpp/error.git
+
+# Current CLI build dependencies retained until the module no longer consumes them.
+[submodule "modules/core"]
+  path = modules/core
+  url = https://github.com/vixcpp/core.git
+
+[submodule "modules/crypto"]
+  path = modules/crypto
+  url = https://github.com/vixcpp/crypto.git
+
+[submodule "modules/requests"]
+  path = modules/requests
+  url = https://github.com/vixcpp/requests.git
+
+[submodule "modules/log"]
+  path = modules/log
+  url = https://github.com/vixcpp/log.git
+
+[submodule "modules/json"]
+  path = modules/json
+  url = https://github.com/vixcpp/json.git
+
+[submodule "modules/async"]
+  path = modules/async
+  url = https://github.com/vixcpp/async.git
+
+[submodule "modules/io"]
+  path = modules/io
+  url = https://github.com/vixcpp/io.git
+
+[submodule "modules/template"]
+  path = modules/template
+  url = https://github.com/vixcpp/template.git
+
+[submodule "modules/path"]
+  path = modules/path
+  url = https://github.com/vixcpp/path.git
