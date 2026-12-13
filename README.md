@@ -1,11 +1,4 @@
-<p align="center">
-  <img
-    src="https://res.cloudinary.com/dwjbed2xb/image/upload/v1792504375/logo_rm5ktl.svg" width="120"
-    alt="Vix logo"
-  />
-</p>
-
-<h1 align="center">Vix</h1>
+<h1 align="center">Vix.cpp</h1>
 
 <p align="center">
   <strong>A C++ programming platform.</strong>
