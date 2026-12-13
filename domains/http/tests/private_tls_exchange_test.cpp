@@ -829,6 +829,11 @@ namespace
 
 int main()
 {
+  assert(completed_response_allows_transport_close(vix::tls::peer_truncated));
+  assert(completed_response_allows_transport_close(vix::network::peer_closed));
+  assert(completed_response_allows_transport_close(vix::network::connection_reset));
+  assert(!completed_response_allows_transport_close(vix::tls::protocol_failure));
+  assert(!completed_response_allows_transport_close(vix::network::timed_out));
   if (const char *selected = std::getenv("VIX_HTTP_TLS_CASE"))
     selected_scenario_id = static_cast<unsigned>(std::strtoul(selected, nullptr, 10));
   assert(run_exchange(false, true));
