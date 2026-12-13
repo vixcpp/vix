@@ -8,6 +8,10 @@
 #include <exception>
 #include <new>
 #include <utility>
+#ifdef VIX_TLS_TEST_HOOKS
+#include <cstdio>
+#include <cstdlib>
+#endif
 
 namespace vix::tls::detail
 {
@@ -1062,6 +1066,21 @@ namespace vix::tls::detail
     {
       auto finish = [&](vix::Completion<void> result)
       {
+#ifdef VIX_TLS_TEST_HOOKS
+        if (std::getenv("VIX_TLS_SHUTDOWN_TRACE") != nullptr)
+        {
+          const auto engine = state->driver->shutdown_diagnostics_for_test();
+          std::fprintf(stderr,
+                       "TLS shutdown trace status=%d flags=%u ssl_result=%d "
+                       "ssl_error=%d ciphertext=%zu generated=%zu sent=%zu\n",
+                       static_cast<int>(result.status()),
+                       static_cast<unsigned>(engine.ssl_shutdown_flags),
+                       engine.last_ssl_result, engine.last_ssl_error,
+                       engine.last_ciphertext_bytes,
+                       state->shutdown_ciphertext_generated.load(std::memory_order_acquire),
+                       state->shutdown_ciphertext_sent.load(std::memory_order_acquire));
+        }
+#endif
         auto transport_result = finish_shutdown(state);
         if (result.status() == vix::CompletionStatus::Success && !transport_result)
         {
