@@ -53,6 +53,9 @@ jobs:
       - name: Install Linux CLI test dependencies
         if: runner.os == 'Linux'
         run: |
+          for source in /etc/apt/sources.list.d/*microsoft*; do
+            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
+          done
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config git \
@@ -420,6 +423,9 @@ jobs:
           ! grep -Eiq "$placeholder_pattern" "$RUNNER_TEMP/vix-provision/source.toml"
       - name: Install Linux SDK and CLI build dependencies
         run: |
+          for source in /etc/apt/sources.list.d/*microsoft*; do
+            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
+          done
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config git patchelf binutils \
@@ -744,6 +750,9 @@ jobs:
           test "$runtime_check_failed" -eq 0
       - name: Install SDK consumer build dependencies
         run: |
+          for source in /etc/apt/sources.list.d/*microsoft*; do
+            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
+          done
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake build-essential \
             pkg-config libssl-dev zlib1g-dev libsqlite3-dev libbrotli-dev \
