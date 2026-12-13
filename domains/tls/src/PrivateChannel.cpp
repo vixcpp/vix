@@ -251,7 +251,8 @@ namespace vix::tls::detail
     bool unauthenticated_transport_close(const vix::Error &error) noexcept
     {
       return error.identity() == vix::network::peer_closed ||
-             error.identity() == vix::network::connection_reset;
+             error.identity() == vix::network::connection_reset ||
+             error.identity() == vix::network::connection_aborted;
     }
 
     struct ParentFrame

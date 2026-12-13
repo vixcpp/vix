@@ -27,16 +27,23 @@
 #include <cstdlib>
 #include <mutex>
 #include <iostream>
+#include <source_location>
 #include <string>
 #include <string_view>
 #include <thread>
 
 namespace
 {
-  void require(bool condition)
+  void require(bool condition,
+               std::source_location where = std::source_location::current())
   {
     if (!condition)
-      std::abort();
+    {
+      std::fprintf(stderr, "HTTPS API assertion failed at %s:%u\n",
+                   where.file_name(), where.line());
+      std::fflush(stderr);
+      std::_Exit(EXIT_FAILURE);
+    }
   }
 
   std::vector<std::byte> bytes(std::string_view text)
