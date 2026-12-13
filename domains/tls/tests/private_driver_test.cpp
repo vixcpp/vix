@@ -572,7 +572,13 @@ namespace
       assert(accepted && accepted.value() == bytes.size());
     };
     auto client_shutdown = client->shutdown_step(client_wire);
+    // SSL_shutdown's first zero result means our alert was emitted, not that
+    // OpenSSL has attempted to read the peer's alert. The protocol driver
+    // must retry once before asking the transport for another read.
+    assert(client_shutdown.want == EngineWant::retry);
     deliver(client_shutdown, client_wire, *server);
+    client_shutdown = client->retry_shutdown(client_wire);
+    assert(client_shutdown.want == EngineWant::read);
     auto server_shutdown = server->shutdown_step(server_wire);
     deliver(server_shutdown, server_wire, *client);
     assert(client_shutdown.want != EngineWant::failure);

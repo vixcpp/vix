@@ -281,8 +281,14 @@ namespace vix::tls::detail
     }
     if (call == PendingCall::shutdown && result == 0)
     {
-      shutdown_pending_ = {true, EngineWant::read};
-      return {EngineWant::read, 0, backend_failure, ciphertext_size};
+      // The first SSL_shutdown call may only send our close_notify. It does
+      // not necessarily consume a peer alert already buffered in the BIO.
+      // Give OpenSSL its second call before requesting more TCP input: the
+      // transport may already have reached EOF after that buffered alert.
+      const auto next = shutdown_pending_.active
+                            ? EngineWant::read : EngineWant::retry;
+      shutdown_pending_ = {true, next};
+      return {next, 0, backend_failure, ciphertext_size};
     }
     if (result == 1)
     {
