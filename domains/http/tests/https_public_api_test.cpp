@@ -747,7 +747,22 @@ namespace
       std::cerr << "streaming_idle_authenticated_close: server did not observe normal close\n";
     require(server_ok.load(std::memory_order_acquire));
     require(static_cast<bool>(listener.close()));
-    require(static_cast<bool>(provider.shutdown()));
+    const auto retired_by = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    bool stopped = false;
+    do
+    {
+      auto attempt = provider.shutdown();
+      if (attempt)
+      {
+        stopped = true;
+        break;
+      }
+      require(attempt.error().identity() == vix::network::provider_in_use);
+      // Closing a persistent session from the server thread posts transport
+      // retirement to the provider; completion can precede that queue turn.
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } while (std::chrono::steady_clock::now() < retired_by);
+    require(stopped);
   }
 }
 
