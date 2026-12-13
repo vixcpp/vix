@@ -1072,13 +1072,15 @@ namespace vix::tls::detail
           const auto engine = state->driver->shutdown_diagnostics_for_test();
           std::fprintf(stderr,
                        "TLS shutdown trace status=%d flags=%u ssl_result=%d "
-                       "ssl_error=%d ciphertext=%zu generated=%zu sent=%zu\n",
+                       "ssl_error=%d ciphertext=%zu generated=%zu sent=%zu "
+                       "received_generations=%llu\n",
                        static_cast<int>(result.status()),
                        static_cast<unsigned>(engine.ssl_shutdown_flags),
                        engine.last_ssl_result, engine.last_ssl_error,
                        engine.last_ciphertext_bytes,
                        state->shutdown_ciphertext_generated.load(std::memory_order_acquire),
-                       state->shutdown_ciphertext_sent.load(std::memory_order_acquire));
+                       state->shutdown_ciphertext_sent.load(std::memory_order_acquire),
+                       static_cast<unsigned long long>(received_input_generation(state)));
         }
 #endif
         auto transport_result = finish_shutdown(state);
@@ -1213,6 +1215,24 @@ namespace vix::tls::detail
                     std::span<std::byte>{ciphertext}.first(
                         std::min(ciphertext.size(), max_drain_bytes - discarded)),
                     child_options(cancellation, drain_deadline));
+#ifdef VIX_TLS_TEST_HOOKS
+                if (std::getenv("VIX_TLS_SHUTDOWN_TRACE") != nullptr)
+                {
+                  if (drained.status() == vix::CompletionStatus::Failure)
+                  {
+                    const auto identity = drained.error().identity();
+                    const auto domain = identity.domain();
+                    std::fprintf(stderr, "TLS shutdown drain error=%.*s:%u\n",
+                                 static_cast<int>(domain.size()), domain.data(),
+                                 static_cast<unsigned>(identity.code()));
+                  }
+                  else
+                    std::fprintf(stderr, "TLS shutdown drain status=%d count=%zu\n",
+                                 static_cast<int>(drained.status()),
+                                 drained.status() == vix::CompletionStatus::Success
+                                     ? drained.value() : 0);
+                }
+#endif
                 if (drained.status() != vix::CompletionStatus::Success)
                   break;
                 const auto count = drained.take();
@@ -1279,6 +1299,10 @@ namespace vix::tls::detail
             co_return;
           }
           const auto count = received.take();
+#ifdef VIX_TLS_TEST_HOOKS
+          if (std::getenv("VIX_TLS_SHUTDOWN_TRACE") != nullptr)
+            std::fprintf(stderr, "TLS shutdown receive count=%zu\n", count);
+#endif
           if (count == 0)
           {
             finish(failure_completion<void>(peer_truncated,
