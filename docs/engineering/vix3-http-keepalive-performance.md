@@ -71,7 +71,9 @@ without introducing a new serializer or buffering unbounded responses.
 ## Qualification
 
 The Network regression checks TCP_NODELAY on a connected and an accepted real
-TCP socket. Rix's application integration checks 32 successive responses on
+TCP socket. It checks a nonzero boolean value because Darwin can return an
+internal enabled flag other than `1`. Rix's application integration checks 32
+successive responses on
 one HTTP/1.1 connection within a bound that fails the old 41 ms-per-response
 path, while its HTTPS and streaming integration retains exchange and cleanup
 coverage. The full local Vix Release CTest passed 75/75; Rix Release HTTP and

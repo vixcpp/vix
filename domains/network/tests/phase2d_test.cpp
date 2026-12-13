@@ -157,7 +157,8 @@ int main(int argc, char **argv)
   socklen_t option_size = sizeof no_delay;
   assert(::getsockopt(vix::network::detail::NetworkAccess::native_fd_for_test(connection),
                       IPPROTO_TCP, TCP_NODELAY, &no_delay, &option_size) == 0);
-  assert(no_delay == 1);
+  // Darwin can return a nonzero flag value other than the value passed in.
+  assert(no_delay != 0);
   const std::array<std::byte,3> inbound{std::byte{'i'},std::byte{'n'},std::byte{'!'}};
   assert(::write(peer, inbound.data(), inbound.size()) == static_cast<ssize_t>(inbound.size()));
   std::array<std::byte,3> received{};

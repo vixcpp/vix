@@ -156,7 +156,8 @@ static TcpConnection connect_loopback(TcpLoopbackFixture &fixture, Provider &pro
   socklen_t option_size = sizeof no_delay;
   assert(::getsockopt(NetworkAccess::native_fd_for_test(connection),
                       IPPROTO_TCP, TCP_NODELAY, &no_delay, &option_size) == 0);
-  assert(no_delay == 1);
+  // TCP_NODELAY is boolean; some systems return their internal flag value.
+  assert(no_delay != 0);
   return connection;
 }
 static void write_all(int fd, std::span<const std::byte> bytes)
