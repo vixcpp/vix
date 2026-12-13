@@ -197,7 +197,17 @@ namespace
       if (!response_op) return;
       response.body = bytes("mutated after operation start");
       auto sent = vix::network::run(provider, response_op.take());
-      std::cerr << "https API: authenticated server response returned\n";
+      std::cerr << "https API: authenticated server response returned result="
+                << static_cast<bool>(sent);
+      if (sent)
+      {
+        std::cerr << " status=" << static_cast<int>(sent.value().status());
+        if (sent.value().status() == vix::CompletionStatus::Failure)
+          std::cerr << " error=" << sent.value().error().identity().domain()
+                    << ':' << sent.value().error().identity().code()
+                    << ' ' << sent.value().error().message();
+      }
+      std::cerr << "\n";
       server_exchange_ok.store(
           sent && sent.value().status() == vix::CompletionStatus::Success,
           std::memory_order_release);
@@ -237,7 +247,17 @@ namespace
     require(static_cast<bool>(operation));
     request.body = bytes("mutated after operation creation");
     auto observed = vix::network::run(provider, operation.take());
-    std::cerr << "https API: authenticated primary exchange returned\n";
+    std::cerr << "https API: authenticated primary exchange returned result="
+              << static_cast<bool>(observed);
+    if (observed)
+    {
+      std::cerr << " status=" << static_cast<int>(observed.value().status());
+      if (observed.value().status() == vix::CompletionStatus::Failure)
+        std::cerr << " error=" << observed.value().error().identity().domain()
+                  << ':' << observed.value().error().identity().code()
+                  << ' ' << observed.value().error().message();
+    }
+    std::cerr << "\n";
     require(observed && observed.value().status() == vix::CompletionStatus::Success);
     const auto response = observed.take().take();
     std::cerr << "https API: authenticated client checking primary response\n";
