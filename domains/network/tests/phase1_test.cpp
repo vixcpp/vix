@@ -52,6 +52,40 @@ int main(){
   // They isolate the required Provider-destruction Fault policy from the test process.
   auto provider_death_probe=[](bool resource){auto child=fork();assert(child>=0);if(child==0){std::set_terminate([]{std::_Exit(42);});auto made=ProviderCore::create();if(!made)std::_Exit(43);auto provider=made.take();if(resource)provider->add_resource();else provider->add_operation();provider.reset();std::_Exit(44);}int status{};assert(waitpid(child,&status,0)==child);assert(WIFEXITED(status)&&WEXITSTATUS(status)==42);};
   provider_death_probe(false);provider_death_probe(true);
+  // A queued callback can own the final provider reference. Its destruction
+  // runs on the reactor and must retire the provider from another thread.
+  {
+    const auto child = fork();
+    assert(child >= 0);
+    if (child == 0)
+    {
+      std::set_terminate([] { std::_Exit(45); });
+      auto made = ProviderCore::create();
+      if (!made) std::_Exit(46);
+      auto provider = made.take();
+      std::atomic<bool> entered{false}, proceed{false}, released{false};
+      if (!provider->post([hold = provider, &entered, &proceed, &released]() mutable {
+        entered = true;
+        while (!proceed.load()) std::this_thread::yield();
+        hold.reset();
+        released = true;
+      })) std::_Exit(47);
+      const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      while (!entered.load() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      if (!entered.load()) std::_Exit(48);
+      provider.reset();
+      proceed = true;
+      while (!released.load() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      if (!released.load()) std::_Exit(49);
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      std::_Exit(0);
+    }
+    int status{};
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  }
   // Candidate public Provider and TcpConnection remain internal-only until
   // connect exists; CandidateAccess is deliberately a detail test hook.
   auto candidate_created=vix::network::Provider::create();assert(candidate_created);auto candidate_provider=candidate_created.take();auto moved_provider=std::move(candidate_provider);auto moved_from_shutdown=candidate_provider.shutdown();assert(!moved_from_shutdown&&moved_from_shutdown.error().identity()==vix::network::provider_stopped);auto candidate_core=CandidateAccess::core_for_test(moved_provider);assert(candidate_core->active_resources_for_test()==0);

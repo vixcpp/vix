@@ -368,14 +368,33 @@ namespace vix::network::detail
       return native_reactor.error();
     }
     std::shared_ptr<ProviderCore> p;
+    auto retire = [](ProviderCore *core) noexcept
+    {
+#if !defined(__wasi__)
+      // A queued reactor callback can hold the final strong reference. Its
+      // destructor must join the reactor from another thread, while keeping
+      // the core alive until that reactor turn has returned.
+      if (!core->impl_->cooperative && core->on_owner_thread())
+      {
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
-    try { p = std::shared_ptr<ProviderCore>(new ProviderCore(native_reactor.take(), cooperative)); }
+        try { Continuations::enqueue([core] { delete core; }); }
+        catch (...) { std::terminate(); }
+#else
+        Continuations::enqueue([core] { delete core; });
+#endif
+        return;
+      }
+#endif
+      delete core;
+    };
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+    try { p = std::shared_ptr<ProviderCore>(new ProviderCore(native_reactor.take(), cooperative), retire); }
     catch (...) {
       if (!cooperative) Continuations::release();
       return vix::Error{resource_exhausted, "cannot allocate network provider state"};
     }
 #else
-    p = std::shared_ptr<ProviderCore>(new ProviderCore(native_reactor.take(), cooperative));
+    p = std::shared_ptr<ProviderCore>(new ProviderCore(native_reactor.take(), cooperative), retire);
 #endif
     if (!cooperative)
       p->impl_->continuation_lease = true;
