@@ -3,7 +3,8 @@ name: Vix release qualification
 "on":
   push:
     branches:
-      - experimental/http-tls-integration
+      - next
+      - main
   workflow_call:
 
 permissions:
@@ -143,7 +144,7 @@ jobs:
             version="${GITHUB_REF_NAME#v}"
             archive_suffix=""
           else
-            test "$GITHUB_REF" = "refs/heads/experimental/http-tls-integration"
+            [[ "$GITHUB_REF" == "refs/heads/next" || "$GITHUB_REF" == "refs/heads/main" ]]
             version="$sdk_version"
             archive_suffix="-candidate-${GITHUB_SHA:0:12}"
           fi
@@ -352,7 +353,7 @@ jobs:
             candidate_identity="$GITHUB_REF_NAME"
             archive_suffix=""
           else
-            test "$GITHUB_REF" = "refs/heads/experimental/http-tls-integration"
+            [[ "$GITHUB_REF" == "refs/heads/next" || "$GITHUB_REF" == "refs/heads/main" ]]
             release_version="$sdk_version"
             candidate_identity="linux-x86_64-gnu-${GITHUB_SHA:0:12}"
             archive_suffix="-candidate-${GITHUB_SHA:0:12}"
@@ -702,11 +703,11 @@ jobs:
           tar -xzf "$host_archive" -C "$fresh"
           test -x "$fresh/bin/vix"
           cmp "$fresh/share/vix/release-build-info.toml" dist/release-build-info.toml
-          grep -Fx "cli_version = \"${GITHUB_REF_NAME#v}\"" dist/release-build-info.toml
-          grep -Fx "sdk = \"${GITHUB_REF_NAME#v}\"" dist/release-build-info.toml
+          grep -Fx "cli_version = \"$release_version\"" dist/release-build-info.toml
+          grep -Fx "sdk = \"$release_version\"" dist/release-build-info.toml
           env -u LD_LIBRARY_PATH "$fresh/bin/vix" --version | tee "$RUNNER_TEMP/vix-version.txt"
           sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$RUNNER_TEMP/vix-version.txt" \
-            | grep -F "version : ${GITHUB_REF_NAME#v}"
+            | grep -F "version : $release_version"
           env -u LD_LIBRARY_PATH "$fresh/bin/vix" help > "$RUNNER_TEMP/vix-help.txt"
           actual_commands="$(awk '
             /^(Project|Packages|System):$/ { section=1; next }
