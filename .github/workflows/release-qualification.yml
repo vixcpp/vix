@@ -716,7 +716,10 @@ jobs:
           ' "$RUNNER_TEMP/vix-help.txt" | paste -sd' ' -)"
           test "$actual_commands" = "new init build run test fmt dev add remove update install publish plugin upgrade"
           ! grep -R -F "$GITHUB_WORKSPACE" "$fresh/include" "$fresh/lib/cmake/Vix" "$fresh/share"
-          ! find "$fresh/include/vix" -type f \( -path '*/detail/*' -o -name '*Engine.hpp' -o -name '*Test.hpp' \) | grep -q .
+          # Public headers include a small number of installed detail headers.
+          # Reject internal Engine and test headers without breaking those
+          # required transitive includes.
+          ! find "$fresh/include/vix" -type f \( -name '*Engine.hpp' -o -name '*Test.hpp' \) | grep -q .
           ! find "$fresh" \( -name CMakeCache.txt -o -name build.ninja -o -name compile_commands.json \) -print | grep -q .
           ldd "$fresh/bin/vix" | tee "$RUNNER_TEMP/extracted-runtime.txt"
           ! grep -F 'not found' "$RUNNER_TEMP/extracted-runtime.txt"
