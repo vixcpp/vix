@@ -1,7 +1,6 @@
 <p align="center">
   <img
-    src="https://res.cloudinary.com/dwjbed2xb/image/upload/v1792504375/logo_rm5ktl.svg
-    width="120"
+    src="https://res.cloudinary.com/dwjbed2xb/image/upload/v1792504375/logo_rm5ktl.svg" width="120"
     alt="Vix logo"
   />
 </p>
