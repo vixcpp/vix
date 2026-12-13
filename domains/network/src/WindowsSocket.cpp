@@ -29,6 +29,13 @@ namespace vix::network::detail
       u_long nonblocking = 1;
       return ::ioctlsocket(socket, FIONBIO, &nonblocking) == 0;
     }
+    bool configure_tcp_latency(SOCKET socket) noexcept
+    {
+      const BOOL enabled = TRUE;
+      return ::setsockopt(socket, IPPROTO_TCP, TCP_NODELAY,
+                          reinterpret_cast<const char *>(&enabled),
+                          sizeof enabled) == 0;
+    }
   }
 
   NativeAddress make_native_address(AddressFamily family, const std::array<std::uint8_t, 16> &bytes,
@@ -110,7 +117,7 @@ namespace vix::network::detail
       native_error = ::WSAGetLastError();
       return invalid_socket;
     }
-    if (!configure_socket(socket))
+    if (!configure_socket(socket) || !configure_tcp_latency(socket))
     {
       native_error = ::WSAGetLastError();
       (void)::closesocket(socket);
@@ -123,7 +130,12 @@ namespace vix::network::detail
   { return ::bind(native_socket(socket), reinterpret_cast<const sockaddr *>(address.storage.data()), address.length); }
   int listen_socket(NativeSocket socket, int backlog) noexcept { return ::listen(native_socket(socket), backlog); }
   int connect_socket(NativeSocket socket, const NativeAddress &address) noexcept
-  { return ::connect(native_socket(socket), reinterpret_cast<const sockaddr *>(address.storage.data()), address.length); }
+  {
+    if (!configure_tcp_latency(native_socket(socket))) return SOCKET_ERROR;
+    return ::connect(native_socket(socket),
+                     reinterpret_cast<const sockaddr *>(address.storage.data()),
+                     address.length);
+  }
   int connection_error(NativeSocket socket, int &error) noexcept
   { int size = sizeof error; return ::getsockopt(native_socket(socket), SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&error), &size); }
   vix::Result<NativeAddress> local_socket_address(NativeSocket socket) noexcept

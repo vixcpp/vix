@@ -2,6 +2,9 @@
 #include <vix/network/Errors.hpp>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#if !defined(__wasi__)
+#include <netinet/tcp.h>
+#endif
 #include <sys/socket.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -19,6 +22,17 @@ namespace vix::network::detail
   namespace
   {
     int native_family(AddressFamily family) noexcept { return family == AddressFamily::ipv4 ? AF_INET : AF_INET6; }
+    bool configure_tcp_latency(int socket) noexcept
+    {
+#if defined(__wasi__)
+      (void)socket;
+      return true;
+#else
+      const int enabled = 1;
+      return ::setsockopt(socket, IPPROTO_TCP, TCP_NODELAY,
+                          &enabled, sizeof enabled) == 0;
+#endif
+    }
 #if !defined(__linux__)
     bool configure_socket(int socket) noexcept
     {
@@ -144,6 +158,12 @@ namespace vix::network::detail
       return invalid_socket;
     }
 #endif
+    if (!configure_tcp_latency(socket))
+    {
+      native_error = errno;
+      (void)::close(socket);
+      return invalid_socket;
+    }
     native_error = 0;
     return static_cast<NativeSocket>(socket);
   }
@@ -152,7 +172,12 @@ namespace vix::network::detail
   { return ::bind(static_cast<int>(socket), reinterpret_cast<const sockaddr *>(address.storage.data()), static_cast<socklen_t>(address.length)); }
   int listen_socket(NativeSocket socket, int backlog) noexcept { return ::listen(static_cast<int>(socket), backlog); }
   int connect_socket(NativeSocket socket, const NativeAddress &address) noexcept
-  { return ::connect(static_cast<int>(socket), reinterpret_cast<const sockaddr *>(address.storage.data()), static_cast<socklen_t>(address.length)); }
+  {
+    if (!configure_tcp_latency(static_cast<int>(socket))) return -1;
+    return ::connect(static_cast<int>(socket),
+                     reinterpret_cast<const sockaddr *>(address.storage.data()),
+                     static_cast<socklen_t>(address.length));
+  }
   int connection_error(NativeSocket socket, int &error) noexcept
   { socklen_t size = sizeof error; return ::getsockopt(static_cast<int>(socket), SOL_SOCKET, SO_ERROR, &error, &size); }
   vix::Result<NativeAddress> local_socket_address(NativeSocket socket) noexcept

@@ -4,9 +4,11 @@
 #include <vix/network/Provider.hpp>
 #include <vix/network/TcpConnection.hpp>
 #include <vix/network/TcpListener.hpp>
+#include "Engine.hpp"
 #include "CoroutineTask.hpp"
 #include <arpa/inet.h>
 #include <sys/socket.h>
+#include <netinet/tcp.h>
 #include <sys/wait.h>
 #include <spawn.h>
 #include <fcntl.h>
@@ -151,6 +153,11 @@ int main(int argc, char **argv)
   int peer = connect_peer(local.value());
   assert(done(accepted));
   auto connection = take_connection(accepted);
+  int no_delay = 0;
+  socklen_t option_size = sizeof no_delay;
+  assert(::getsockopt(vix::network::detail::NetworkAccess::native_fd_for_test(connection),
+                      IPPROTO_TCP, TCP_NODELAY, &no_delay, &option_size) == 0);
+  assert(no_delay == 1);
   const std::array<std::byte,3> inbound{std::byte{'i'},std::byte{'n'},std::byte{'!'}};
   assert(::write(peer, inbound.data(), inbound.size()) == static_cast<ssize_t>(inbound.size()));
   std::array<std::byte,3> received{};

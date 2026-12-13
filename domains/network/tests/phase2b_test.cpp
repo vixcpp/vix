@@ -6,6 +6,7 @@
 #include <vix/network/Provider.hpp>
 #include <vix/network/TcpConnection.hpp>
 #include <sys/socket.h>
+#include <netinet/tcp.h>
 #include <sys/wait.h>
 #include <spawn.h>
 #include <fcntl.h>
@@ -150,7 +151,13 @@ static TcpConnection connect_loopback(TcpLoopbackFixture &fixture, Provider &pro
   fixture.accept_peer();
   std::lock_guard lock(seen->mutex);
   assert(seen->value->status() == vix::CompletionStatus::Success);
-  return seen->value->take();
+  auto connection = seen->value->take();
+  int no_delay = 0;
+  socklen_t option_size = sizeof no_delay;
+  assert(::getsockopt(NetworkAccess::native_fd_for_test(connection),
+                      IPPROTO_TCP, TCP_NODELAY, &no_delay, &option_size) == 0);
+  assert(no_delay == 1);
+  return connection;
 }
 static void write_all(int fd, std::span<const std::byte> bytes)
 {
