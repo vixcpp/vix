@@ -580,6 +580,11 @@ namespace
     client_shutdown = client->retry_shutdown(client_wire);
     assert(client_shutdown.want == EngineWant::read);
     auto server_shutdown = server->shutdown_step(server_wire);
+    // The client's complete alert is already in the server BIO. A fresh
+    // transport read would observe a following TCP FIN before OpenSSL has
+    // inspected that authenticated record.
+    assert(server_shutdown.want == EngineWant::retry ||
+           server_shutdown.want == EngineWant::complete);
     deliver(server_shutdown, server_wire, *client);
     assert(client_shutdown.want != EngineWant::failure);
     assert(server_shutdown.want != EngineWant::failure);

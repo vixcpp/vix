@@ -8,10 +8,6 @@
 #include <exception>
 #include <new>
 #include <utility>
-#ifdef VIX_TLS_TEST_HOOKS
-#include <cstdio>
-#include <cstdlib>
-#endif
 
 namespace vix::tls::detail
 {
@@ -1066,23 +1062,6 @@ namespace vix::tls::detail
     {
       auto finish = [&](vix::Completion<void> result)
       {
-#ifdef VIX_TLS_TEST_HOOKS
-        if (std::getenv("VIX_TLS_SHUTDOWN_TRACE") != nullptr)
-        {
-          const auto engine = state->driver->shutdown_diagnostics_for_test();
-          std::fprintf(stderr,
-                       "TLS shutdown trace status=%d flags=%u ssl_result=%d "
-                       "ssl_error=%d ciphertext=%zu generated=%zu sent=%zu "
-                       "received_generations=%llu\n",
-                       static_cast<int>(result.status()),
-                       static_cast<unsigned>(engine.ssl_shutdown_flags),
-                       engine.last_ssl_result, engine.last_ssl_error,
-                       engine.last_ciphertext_bytes,
-                       state->shutdown_ciphertext_generated.load(std::memory_order_acquire),
-                       state->shutdown_ciphertext_sent.load(std::memory_order_acquire),
-                       static_cast<unsigned long long>(received_input_generation(state)));
-        }
-#endif
         auto transport_result = finish_shutdown(state);
         if (result.status() == vix::CompletionStatus::Success && !transport_result)
         {
@@ -1196,51 +1175,6 @@ namespace vix::tls::detail
           }
           if (progress.want == EngineWant::complete)
           {
-            if (await_peer_close_notify && state->lease &&
-                state->lease->shutdown_write())
-            {
-              // Closing a TCP socket with unread ciphertext can turn an
-              // already-sent close_notify into an abortive reset on the peer.
-              // The authenticated TLS exchange is complete here. Retire the
-              // TCP read half asynchronously, without waiting indefinitely
-              // for a peer that keeps its transport open after TLS shutdown.
-              const auto drain_deadline = vix::Deadline::earliest(
-                  options.deadline,
-                  vix::Deadline::after(vix::Duration::milliseconds(500)));
-              constexpr std::size_t max_drain_bytes = 64 * 1024;
-              std::size_t discarded = 0;
-              while (discarded < max_drain_bytes)
-              {
-                auto drained = co_await state->lease->receive(
-                    std::span<std::byte>{ciphertext}.first(
-                        std::min(ciphertext.size(), max_drain_bytes - discarded)),
-                    child_options(cancellation, drain_deadline));
-#ifdef VIX_TLS_TEST_HOOKS
-                if (std::getenv("VIX_TLS_SHUTDOWN_TRACE") != nullptr)
-                {
-                  if (drained.status() == vix::CompletionStatus::Failure)
-                  {
-                    const auto identity = drained.error().identity();
-                    const auto domain = identity.domain();
-                    std::fprintf(stderr, "TLS shutdown drain error=%.*s:%u\n",
-                                 static_cast<int>(domain.size()), domain.data(),
-                                 static_cast<unsigned>(identity.code()));
-                  }
-                  else
-                    std::fprintf(stderr, "TLS shutdown drain status=%d count=%zu\n",
-                                 static_cast<int>(drained.status()),
-                                 drained.status() == vix::CompletionStatus::Success
-                                     ? drained.value() : 0);
-                }
-#endif
-                if (drained.status() != vix::CompletionStatus::Success)
-                  break;
-                const auto count = drained.take();
-                if (count == 0)
-                  break;
-                discarded += count;
-              }
-            }
             finish(vix::Completion<void>{vix::Result<void>::success()});
             co_return;
           }
@@ -1299,10 +1233,6 @@ namespace vix::tls::detail
             co_return;
           }
           const auto count = received.take();
-#ifdef VIX_TLS_TEST_HOOKS
-          if (std::getenv("VIX_TLS_SHUTDOWN_TRACE") != nullptr)
-            std::fprintf(stderr, "TLS shutdown receive count=%zu\n", count);
-#endif
           if (count == 0)
           {
             finish(failure_completion<void>(peer_truncated,

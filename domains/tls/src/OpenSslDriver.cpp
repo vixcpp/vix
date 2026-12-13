@@ -285,7 +285,7 @@ namespace vix::tls::detail
       // not necessarily consume a peer alert already buffered in the BIO.
       // Give OpenSSL its second call before requesting more TCP input: the
       // transport may already have reached EOF after that buffered alert.
-      const auto next = shutdown_pending_.active
+      const auto next = retrying_shutdown_zero_return
                             ? EngineWant::read : EngineWant::retry;
       shutdown_pending_ = {true, next};
       return {next, 0, backend_failure, ciphertext_size};

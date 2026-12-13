@@ -91,7 +91,7 @@ if (NOT _tls_build_result EQUAL 0)
 endif()
 vix_test_executable(_tls_consumer_executable "${_tls_build}" vix_tls_package_consumer)
 execute_process(
-  COMMAND "${CMAKE_COMMAND}" -E env VIX_TLS_SHUTDOWN_TRACE=1 "${_tls_consumer_executable}"
+  COMMAND "${_tls_consumer_executable}"
   RESULT_VARIABLE _tls_run
 )
 if (NOT _tls_run EQUAL 0)
