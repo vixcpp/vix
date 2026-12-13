@@ -1,0 +1,283 @@
+name: Focused diagnostics qualification
+"on":
+  push:
+    branches: [integration/diagnostics-qualification]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  network-stall:
+    needs: diagnostic-scope
+    if: github.event_name == 'workflow_dispatch' || needs.diagnostic-scope.outputs.network_changed == 'true'
+    name: Network phase2d (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: linux-x86_64-asan-ubsan, os: ubuntu-24.04, sanitize: true}
+          - {name: macos-arm64, os: macos-15, sanitize: false}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Configure targeted Network test
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(-DCMAKE_BUILD_TYPE=Debug)
+          if [[ '${{ matrix.sanitize }}' == true ]]; then
+            flags+=("-DCMAKE_CXX_FLAGS=-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined" "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined")
+          fi
+          cmake -S . -B network-investigation -DCMAKE_BUILD_TYPE=Debug -DVIX_BUILD_TESTS=ON -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_NETWORK=ON -DVIX_ENABLE_WARNINGS=ON "${flags[@]}"
+          cmake --build network-investigation --parallel 2 --target vix_network_phase2d_test
+      - name: Observe instrumented phases with unchanged timeout
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctest --test-dir network-investigation -V -R '^vix_network_phase2d_test$' --repeat until-fail:10 --timeout 180
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: network-${{ matrix.name }}
+          path: network-investigation/Testing/Temporary/
+
+  diagnostic-scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.scope.outputs.changed }}
+      network_changed: ${{ steps.scope.outputs.network_changed }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        shell: bash
+        run: |
+          if git diff --quiet HEAD^ HEAD -- modules/cli modules/engine .github/workflows/diagnostics-qualification.yml; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+          if git diff --quiet HEAD^ HEAD -- domains/network standard CMakeLists.txt; then
+            echo 'network_changed=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'network_changed=true' >> "$GITHUB_OUTPUT"
+          fi
+  diagnostics-native:
+    needs: diagnostic-scope
+    if: github.event_name == 'workflow_dispatch' || needs.diagnostic-scope.outputs.changed == 'true'
+    name: Diagnostics and process observation (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64-glibc
+            runner: ubuntu-24.04
+          - name: linux-arm64-glibc
+            runner: ubuntu-24.04-arm
+          - name: macos-x86_64
+            runner: macos-15-intel
+          - name: macos-arm64
+            runner: macos-15
+          - name: windows-x86_64-msvc
+            runner: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify pinned CLI commit is reachable from its remote
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
+          if git -C modules/cli fetch --no-tags origin "refs/heads/$GITHUB_REF_NAME" &&
+             git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD; then
+            exit 0
+          fi
+          git -C modules/cli fetch --no-tags origin refs/heads/integration/phase6-native-qualification
+          git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
+      - name: Qualify POSIX pre-exec transport before dependency provisioning
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Werror -I modules/cli/include modules/cli/tests/ChildSetupTests.cpp -o child-setup-test
+          ./child-setup-test
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: Qualify Windows process ownership before CLI dependency provisioning
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S modules/engine -B diagnostics-engine -DVIX_ENGINE_BUILD_TESTS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Engine configure failed' }
+          cmake --build diagnostics-engine --config Release --parallel 2 --target vix_engine_process_tests vix_engine_process_observation_tests
+          if ($LASTEXITCODE -ne 0) { throw 'Engine build failed' }
+          ctest --test-dir diagnostics-engine -C Release --output-on-failure -R '^vix_engine_process(_observation)?_tests$'
+          if ($LASTEXITCODE -ne 0) { throw 'Engine process qualification failed' }
+          # Compile the existing private adapter fixture without provisioning
+          # unrelated CLI HTTP dependencies. Full CLI execution follows below.
+          cl /nologo /std:c++20 /EHsc /W4 /WX /O2 /MD /I modules/cli/include /I modules/engine/include /I modules/env/include modules/cli/tests/WindowsRuntimeControlTests.cpp modules/cli/src/commands/run/RunProcess.cpp modules/cli/src/diagnostics/Diagnostic.cpp modules/cli/src/diagnostics/Catalog.cpp modules/cli/src/diagnostics/Presentation.cpp /Fe:diagnostics-engine/runtime-control.exe /link diagnostics-engine/Release/vix_engine.lib
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime control adapter compile failed' }
+          & diagnostics-engine/runtime-control.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime control adapter failed' }
+      - name: Install Windows OpenSSL build prerequisites
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install strawberryperl nasm --yes --no-progress
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            $nasm = Get-ChildItem -Path "$env:ProgramFiles/NASM", "$env:ChocolateyInstall/lib/nasm" `
+              -Filter nasm.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $nasm) { throw 'NASM was installed by Chocolatey but nasm.exe could not be located' }
+            $nasmPath = $nasm.FullName
+          } else {
+            $nasmPath = (Get-Command nasm).Source
+          }
+          $nasmBin = Join-Path $env:RUNNER_TEMP 'nasm-bin'
+          New-Item -ItemType Directory -Force $nasmBin | Out-Null
+          Copy-Item -Force $nasmPath (Join-Path $nasmBin 'nasm.exe')
+          Add-Content $env:GITHUB_PATH $nasmBin
+          & (Join-Path $nasmBin 'nasm.exe') -v
+      - name: Provision verified OpenSSL 3.5.9 on POSIX
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/openssl-3.5.9.tar.gz"
+          curl --fail --location --silent --show-error \
+            https://www.openssl.org/source/openssl-3.5.9.tar.gz --output "$archive"
+          echo '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a  '"$archive" \
+            | shasum -a 256 --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          prefix="$RUNNER_TEMP/openssl-install"
+          cd "$RUNNER_TEMP/openssl-3.5.9"
+          ./config no-shared no-tests --prefix="$prefix" --libdir=lib
+          make -j2
+          make install_sw
+          "$prefix/bin/openssl" version
+          echo "OPENSSL_ROOT_DIR=$prefix" >> "$GITHUB_ENV"
+      - name: Provision verified OpenSSL 3.5.9 with MSVC
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'openssl-3.5.9.tar.gz'
+          Invoke-WebRequest -Uri 'https://www.openssl.org/source/openssl-3.5.9.tar.gz' -OutFile $archive
+          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+          if ($hash -ne '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a') { throw "Unexpected OpenSSL source hash: $hash" }
+          tar -xzf $archive -C $env:RUNNER_TEMP
+          $source = Join-Path $env:RUNNER_TEMP 'openssl-3.5.9'
+          $prefix = Join-Path $env:RUNNER_TEMP 'openssl-install'
+          Push-Location $source
+          perl Configure VC-WIN64A no-shared no-tests "--prefix=$prefix" --libdir=lib
+          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL Configure failed' }
+          nmake
+          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL build failed' }
+          nmake install_sw
+          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL install failed' }
+          Pop-Location
+          & (Join-Path $prefix 'bin/openssl.exe') version
+          $cmakePrefix = $prefix -replace '\\', '/'
+          Add-Content $env:GITHUB_ENV "OPENSSL_ROOT_DIR=$cmakePrefix"
+      - name: Provision zlib for the native MSVC CLI build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vcpkg = (Get-Command vcpkg -ErrorAction Stop).Source
+          $vcpkgRoot = Split-Path $vcpkg
+          $env:VCPKG_ROOT = $vcpkgRoot
+          & $vcpkg install --classic zlib:x64-windows --disable-metrics --vcpkg-root $vcpkgRoot
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg zlib provisioning failed' }
+          $toolchain = Join-Path $vcpkgRoot 'scripts/buildsystems/vcpkg.cmake'
+          if (-not (Test-Path $toolchain)) { throw "vcpkg toolchain not found: $toolchain" }
+          $cmakeToolchain = $toolchain -replace '\\', '/'
+          Add-Content $env:GITHUB_ENV "VIX_VCPKG_TOOLCHAIN=$cmakeToolchain"
+      - name: Build native Vix CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -S modules/cli -B cli-build -DCMAKE_BUILD_TYPE=Release \
+              -DVIX_CLI_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_TESTS=OFF \
+              -DVIX_REQUESTS_BUILD_EXAMPLES=OFF -DVIX_CORE_WITH_UI=OFF \
+              -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
+              -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
+              -DCMAKE_TOOLCHAIN_FILE="$VIX_VCPKG_TOOLCHAIN" -DVCPKG_TARGET_TRIPLET=x64-windows
+          else
+            cmake -S modules/cli -B cli-build -DCMAKE_BUILD_TYPE=Release \
+              -DVIX_CLI_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_TESTS=OFF \
+              -DVIX_REQUESTS_BUILD_EXAMPLES=OFF -DVIX_CORE_WITH_UI=OFF \
+              -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
+              -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
+          fi
+          cmake --build cli-build --config Release --target vix_cli --parallel 2
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cli=cli-build/vix.exe; installer=cli-build/Release/vix-installer.exe; release=cli-build/Release/vix-release-tool.exe
+          else
+            cli=cli-build/vix; installer=cli-build/vix-installer; release=cli-build/vix-release-tool
+          fi
+          "$cli" --version
+          "$cli" --help >/dev/null
+      - name: Qualify real Windows native and script runtime streams
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cmake -S modules/cli -B cli-build -DVIX_CLI_BUILD_TESTS=ON
+          cmake --build cli-build --config Release --parallel 2 --target vix_cli_windows_runtime_control_tests
+          ctest --test-dir cli-build -C Release --output-on-failure -R '^vix_cli_windows_runtime_(observation|control_tests)$'
+
+      - name: Qualify internal diagnostic foundations on native runners
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S modules/cli -B cli-build -DVIX_CLI_BUILD_TESTS=ON
+          cmake --build cli-build --config Release --parallel 2 --target \
+            vix_cli_diagnostic_foundations_tests \
+            vix_cli_diagnostic_catalog_examples_tests \
+            vix_cli_runtime_diagnostics_tests \
+            vix_cli_sanitizer_evidence_tests \
+            vix_cli_clang_gcc_parser_tests \
+            vix_cli_native_package_command_runtime_tests \
+            vix_cli_native_development_runtime_tests \
+            vix_cli_cmake_build_errors_tests vix_cli_backend_capture_tests \
+            vix_cli_native_new_project_tests vix_cli_project_mutation_tests \
+            vix_cli_dev_command_forwarding_tests
+          ctest --test-dir cli-build -C Release --output-on-failure \
+            -R '^vix_cli_(diagnostic_foundations|diagnostic_catalog_examples|sanitizer_evidence|clang_gcc_parser|native_package_command_runtime|native_development_runtime|cmake_build_errors|runtime_diagnostics|backend_capture|native_new_project|project_mutation|dev_command_forwarding)_tests$|^vix_cli_(diagnostic_presentation_boundary|diagnostic_catalog_coverage|argument_diagnostics)$'
+          cmake -S modules/engine -B diagnostics-engine \
+            -DCMAKE_BUILD_TYPE=Release -DVIX_ENGINE_BUILD_TESTS=ON \
+            -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_FALLBACK="$PWD/cli-build/_deps/nlohmann_json_fallback-src"
+          cmake --build diagnostics-engine --config Release --parallel 2 --target \
+            vix_engine_process_tests vix_engine_process_observation_tests
+          ctest --test-dir diagnostics-engine -C Release --output-on-failure \
+            -R '^vix_engine_process(_observation)?_tests$'
+      - name: Qualify header-only Error dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S modules/error -B diagnostics-error -DCMAKE_BUILD_TYPE=Release -DVIX_ERROR_BUILD_TESTS=ON
+          cmake --build diagnostics-error --config Release --parallel 2
+          ctest --test-dir diagnostics-error -C Release --output-on-failure
+      - name: Qualify private POSIX pre-exec evidence
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cmake --build cli-build --config Release --parallel 2 --target vix_cli_child_setup_tests
+          ctest --test-dir cli-build -C Release --output-on-failure -R '^vix_cli_child_setup_tests$'
+      - name: Qualify real direct-source and native runtime reports on POSIX
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          ctest --test-dir cli-build -C Release --output-on-failure -R '^vix_cli_(run_sanitized_output|run_execution_paths_contract|build_diagnostic_parity_contract|tests_command_contract)$'

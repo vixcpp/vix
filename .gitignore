@@ -67,7 +67,13 @@ hello_server
 # Keep only CMake package config template
 cmake/*
 !cmake/VixConfig.cmake.in
+!cmake/VixCanonicalConfig.cmake.in
+!cmake/VixSdkPackageTest.cmake
+!cmake/VixTlsPackageTest.cmake
+!cmake/VixTestExecutable.cmake
 !cmake/VixVendoredDeps.cmake
+!cmake/AssembleVixDistribution.cmake
+!cmake/WriteVixTargetSdkMetadata.cmake
 *.bak
 db.sql
 revoir.md
@@ -91,3 +97,6 @@ registry/
 scripts/publish-engine-issues.sh
 issues/
 notes/
+
+# Preserve an owner-local historical audit outside the maintained docs.
+docs/registry/VIX_PACKAGES_ARCHITECTURE_AUDIT.md

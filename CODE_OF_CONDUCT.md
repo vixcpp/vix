@@ -1,12 +1,12 @@
 # Code of Conduct
 
-# Vix.cpp Community Code of Conduct
+# Vix Community Code of Conduct
 
 ## Our Pledge
 
-We as contributors, maintainers, and community members pledge to make participation in the Vix.cpp project a respectful, welcoming, and productive experience for everyone.
+We as contributors, maintainers, and community members pledge to make participation in the Vix project a respectful, welcoming, and productive experience for everyone.
 
-Vix.cpp is an open source project built around collaboration, technical excellence, learning, and long-term engineering quality.
+Vix is an open source project built around collaboration, technical excellence, learning, and long-term engineering quality.
 
 We are committed to providing a community environment that is free from harassment, intimidation, discrimination, personal attacks, or abusive behavior.
 
@@ -41,7 +41,7 @@ Examples of unacceptable behavior include:
 
 ## Technical Discussions
 
-Vix.cpp is a technical project. Disagreement is normal and often useful.
+Vix is a technical project. Disagreement is normal and often useful.
 
 However, technical disagreement must remain respectful.
 
@@ -93,7 +93,7 @@ Maintainers should apply this Code of Conduct fairly and consistently.
 
 ## Contributor Responsibilities
 
-All contributors are expected to follow this Code of Conduct when participating in the Vix.cpp project.
+All contributors are expected to follow this Code of Conduct when participating in the Vix project.
 
 This applies to:
 
@@ -178,7 +178,7 @@ For severe, abusive, threatening, or repeated harmful behavior, maintainers may 
 
 ## Scope
 
-This Code of Conduct applies within all official Vix.cpp project spaces.
+This Code of Conduct applies within all official Vix project spaces.
 
 It may also apply outside official spaces when a person's behavior directly affects the project, its contributors, its users, or its community.
 
@@ -186,7 +186,7 @@ It may also apply outside official spaces when a person's behavior directly affe
 
 ## Good Faith Participation
 
-The Vix.cpp project welcomes:
+The Vix project welcomes:
 
 - questions,
 - bug reports,
@@ -207,7 +207,7 @@ Bad faith behavior, harassment, or abuse is not.
 
 ## Project Values
 
-Vix.cpp values:
+Vix values:
 
 - technical honesty,
 - careful engineering,
@@ -226,4 +226,4 @@ The goal is to build a serious C++ runtime while keeping the community healthy a
 
 ## License
 
-This Code of Conduct is provided as part of the Vix.cpp project documentation.
+This Code of Conduct is provided as part of the Vix project documentation.

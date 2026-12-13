@@ -1,0 +1,8 @@
+function(vix_test_executable output build_directory target_name)
+  if (WIN32)
+    set(_executable "${build_directory}/${VIX_CONFIGURATION}/${target_name}.exe")
+  else()
+    set(_executable "${build_directory}/${target_name}${CMAKE_EXECUTABLE_SUFFIX}")
+  endif()
+  set(${output} "${_executable}" PARENT_SCOPE)
+endfunction()

@@ -1,228 +1,217 @@
-<p align="center">
-  <img
-    src="https://res.cloudinary.com/dwjbed2xb/image/upload/v1782676478/vix_dean7s.svg"
-    width="120"
-    alt="Vix.cpp logo"
-  />
-</p>
-
 <h1 align="center">Vix.cpp</h1>
 
 <p align="center">
-  <strong>A C++ developer platform for building native applications.</strong>
+  <strong>A C++ programming platform.</strong>
 </p>
 
 <p align="center">
   <a href="https://vixcpp.com">Website</a>
   ·
-  <a href="https://docs.vixcpp.com">Documentation</a>
+  <a href="https://vixcpp.com/docs">Documentation</a>
   ·
   <a href="https://registry.vixcpp.com">Registry</a>
   ·
-  <a href="https://blog.vixcpp.com">Engineering Notes</a>
+  <a href="https://vixcpp.com/news">News</a>
+  ·
+  <a href="https://vixcpp.com/downloads">Downloads</a>
 </p>
 
-Vix.cpp brings the tools around a C++ application into one coherent workflow. You can use it to run and build projects, manage dependencies, work with application modules, run tests, inspect problems, package applications and prepare them for production.
+Vix is a C++ programming platform that brings together a set of libraries and a toolchain for native software development. It provides a common programming model for working with system resources, handling errors, and coordinating the execution of operations.
 
-Vix does not introduce a new language or hide the native C++ toolchain. A Vix project is still compiled by a C++ compiler, can work with CMake and existing libraries, and produces normal native executables and libraries.
+The platform is built on a set of fundamental concepts defined by the Vix Standard. These concepts are used across the different Vix Domains to provide capabilities related to files, processes, networking, concurrency, and communication protocols.
 
-## Why Vix exists
+The Toolchain supports program development from project creation through compilation, execution, testing, and distribution. Vix builds upon the C++ language and its existing compilers without imposing a particular application model.
 
-C++ already gives developers excellent compilers, native performance and a large ecosystem. The difficult part often starts when a program becomes an application.
+## Getting started
 
-A project needs a build configuration. Then dependencies, tests, development commands, diagnostics, packaging and eventually production tooling appear. There are good tools for each of these problems, but developers still have to assemble them and maintain the workflow between them.
-
-Vix exists to make that workflow more consistent without replacing the C++ ecosystem underneath it.
-
-<p align="center">
-  <img
-    src="https://res.cloudinary.com/dwjbed2xb/image/upload/v1782674916/vix-architecture_yarpd9.png"
-    width="100%"
-    alt="Vix.cpp architecture"
-  />
-</p>
-
-## Try it
-
-Install Vix on Linux or macOS:
-
-```bash
-curl -fsSL https://vixcpp.com/install.sh | bash
-```
-
-On Windows PowerShell:
-
-```powershell
-irm https://vixcpp.com/install.ps1 | iex
-```
-
-Check the installation:
-
-```bash
-vix --version
-```
-
-You can start with a normal C++ file.
+Vix allows developers to write and run a C++ program from a single source file without first creating a project or configuring a build system.
 
 ```cpp
-#include <iostream>
+#include <vix/Print.hpp>
 
 int main()
 {
-    std::cout << "Hello from Vix.cpp\n";
+    vix::print("Hello, World!");
 }
 ```
 
-Run it with:
+Save this program in a file named `main.cpp`, then run it:
 
-```bash
-vix run main.cpp
+```sh
+vix main.cpp
 ```
 
-There is no separate execution model here. Vix builds and runs native C++.
+For programs that require multiple source files, libraries, or tests, the Toolchain allows developers to create a project with its own manifest.
 
-When the project becomes larger, the same CLI can work with complete applications:
-
-```bash
-vix init
+```sh
+vix new hello
+cd hello
 vix run
+```
+
+Official distributions are available on the [Downloads](https://vixcpp.com/downloads) page. Installation instructions and platform-specific requirements are described in the [official documentation](https://vixcpp.com/docs).
+
+## Programming model
+
+Programs that interact with their environment must handle operations whose outcomes depend on external conditions. A file may be inaccessible, a network connection may be interrupted, and a process may fail to start.
+
+Vix defines common concepts for representing these situations so that the platform's libraries can share the same conventions without each introducing its own model for error handling, resource management, and execution.
+
+### Standard
+
+The Vix Standard defines the semantics of the fundamental concepts used throughout the platform, including results, errors, operation completion, resource ownership, cancellation, and timing constraints.
+
+These concepts are independent of the specific mechanisms employed by operating systems. Their purpose is to maintain consistent semantics when operations are performed across different environments.
+
+### Domains
+
+The Domains apply the concepts defined by the Standard to specific system capabilities. Each Domain has a defined responsibility and can be used independently where its dependencies permit.
+
+| Domain      | Responsibility                                       |
+| ----------- | ---------------------------------------------------- |
+| Files       | Working with files, paths, and directories.          |
+| Process     | Process creation, execution, and supervision.        |
+| Network     | Network connections and operations.                  |
+| Concurrency | Concurrent execution and coordination of operations. |
+| TLS         | Secure and authenticated communication.              |
+| HTTP        | Communication based on the HTTP/1.1 protocol.        |
+
+The organization of the Domains allows multiple capabilities to be composed without imposing a particular application architecture.
+
+For example, a file-reading operation explicitly represents its possible failures and resource limits.
+
+```cpp
+#include <vix/files/Files.hpp>
+#include <vix/Print.hpp>
+
+int main()
+{
+    using namespace vix::files;
+
+    auto path = Path::from_utf8("message.txt");
+
+    if (!path)
+    {
+        vix::print(path.error().message());
+        return 1;
+    }
+
+    auto content = read_utf8(path.value(), ReadLimit{4096});
+
+    if (!content)
+    {
+        vix::print(content.error().message());
+        return 1;
+    }
+
+    vix::print(content.value());
+}
+```
+
+The read limit and error handling are part of the program itself. The developer therefore retains responsibility for decisions concerning the resources used by the application.
+
+## Toolchain
+
+The Vix Toolchain provides the tools needed to create, build, run, and maintain C++ projects. It supports native Vix projects while allowing the integration of projects that use CMake.
+
+Native Vix projects describe their targets, sources, and dependencies in a `vix.toml` manifest. Dependency resolution is recorded in a `vix.lock` file to enable reproducible dependency installation.
+
+```sh
+vix new
 vix build
-vix tests
-vix check
+vix run
+vix test
+vix dev
+vix fmt
 ```
 
-The [installation guide](https://docs.vixcpp.com) explains SDK profiles, platform requirements and the complete setup process.
+The commands and their behavior are described in the Toolchain documentation.
 
-## From a C++ project to an application
+### Diagnostics
 
-Vix is more than a command that invokes a compiler. The platform includes runtime modules and development tooling for the things real applications commonly need, including HTTP, middleware, asynchronous execution, WebSockets, configuration, filesystems, processes, databases, serialization, caching, validation and logging.
+The Toolchain organizes compilation, linking, build, and runtime diagnostics to help developers identify the source of a problem in their programs.
 
-These parts are designed to work together instead of giving every library its own project structure and development workflow.
+The presentation of diagnostics distinguishes primary errors from their technical context. Information needed for further investigation remains accessible through verbose mode.
 
-For Vix-managed applications, the project can be described with `vix.app`:
+Each identified diagnostic has a corresponding documentation entry that explains its meaning, the circumstances under which it may occur, and how to resolve the problem.
 
-```ini
-name = "api"
-type = "backend"
-standard = "c++20"
+### Extensions
 
-sources = [
-  "src/main.cpp",
-]
+The Toolchain can be extended through executable plugins. These plugins allow new tools to be developed and made accessible through the `vix` command without incorporating their implementation into the CLI itself.
 
-packages = [
-  "vix",
-]
-
-links = [
-  "vix::vix",
-]
-```
-
-Vix reads the application description and generates the native build it needs internally. The generated files remain inspectable, and projects that need custom CMake logic can continue using CMake directly.
-
-## Dependencies
-
-Existing C++ libraries can be used from a Vix project.
-
-For example:
-
-```bash
-vix install https://github.com/fmtlib/fmt
-```
-
-Vix can detect the dependency information, add it to the application and preserve the resolved commit in `vix.lock`.
-
-A dependency can also be used temporarily without modifying the application:
-
-```bash
-vix run main.cpp --dep https://github.com/fmtlib/fmt
-```
-
-The goal is not to create a separate library ecosystem. Dependencies remain native C++ dependencies and participate in the normal build.
-
-## Application modules
-
-Large applications can be divided into modules while remaining a single native application.
-
-```bash
-vix modules init
-vix modules add auth
-vix modules add realtime --websocket
-vix modules check
-vix build
-```
-
-A module can own its public interface, private implementation, tests and dependencies. Vix validates the relationships between modules and generates the registration and linking code required by the application.
-
-This gives larger C++ applications explicit boundaries without requiring every feature to become a separate service or process.
-
-## Native C++ stays visible
-
-Vix is not a replacement for C++, CMake or the compiler.
-
-Existing CMake projects can keep their current structure and use Vix around them. New projects can start with `vix.app` when they do not need custom build logic.
-
-In both cases, the important parts remain accessible to the developer: compiler diagnostics, dependencies, generated build files and native outputs.
-
-Vix tries to remove repetitive work around C++ without making the underlying system mysterious.
-
-## Developer tools
-
-Vix also includes tools for working with C++ outside the normal edit, build and run cycle.
-
-**Vix Reply** is an interactive terminal for experimenting with native C++ and inspecting compiler diagnostics.
-
-```bash
-vix repl
-```
-
-**Vix Note** is a visual workspace for executable notes, experiments and developer tooling.
-
-```bash
-vix note
-```
-
-They use the same C++ environment as the rest of the platform rather than introducing another language or runtime.
-
-## Production
-
-The workflow continues beyond local development.
-
-```bash
-vix deploy --dry-run
-vix deploy
-vix doctor production
-```
-
-Vix can help with build and test checks, service restarts, application health, production diagnostics and deployment recovery while leaving the application infrastructure under the developer's control.
+This mechanism allows the ecosystem to evolve independently of the fundamental responsibilities of the Toolchain.
 
 ## Registry
 
-The [Vix Registry](https://registry.vixcpp.com) provides reusable C++ packages that can be installed through the Vix dependency workflow.
+The Vix Registry is the official package distribution service for the Vix ecosystem. It provides developers with a place to publish their libraries, discover packages, and integrate them into their projects.
 
-Packages remain normal native dependencies. Together with `vix.lock` and SDK profiles, this makes it easier to reproduce the same project environment on another machine or in CI.
+The Toolchain supports dependencies from both the Registry and Git repositories.
+
+```sh
+vix add publisher/package
+vix add https://github.com/publisher/library.git
+vix install
+vix update
+```
+
+Dependency resolution distinguishes between the versions requested by a project and the versions actually selected. The lockfile preserves the information necessary to identify the resolved dependencies.
+
+Library authors can also publish their packages using the Toolchain:
+
+```sh
+vix publish
+```
+
+The Registry is available at [registry.vixcpp.com](https://registry.vixcpp.com).
+
+## Platforms
+
+Vix is designed to operate across different execution environments while accounting for the capabilities and restrictions of each.
+
+| Environment | Target                       |
+| ----------- | ---------------------------- |
+| Linux       | Native applications          |
+| Windows     | Native applications          |
+| macOS       | Native applications          |
+| Android     | C++ components using the NDK |
+| WebAssembly | WASI Preview 2               |
+
+Support for a platform does not necessarily imply that every operation is available on it. Certain capabilities depend on the operating system, process permissions, or resources provided by the execution environment.
+
+The documentation specifies the supported platforms, known limitations, and qualification status of individual capabilities.
+
+## Performance
+
+The performance of Vix is studied through reproducible experiments involving the Toolchain, the libraries, and their use of hardware resources.
+
+Public benchmarks describe the programs used, execution conditions, characteristics of the environment, measurement methods, and results. Conclusions are limited to the conditions under which the experiments were conducted.
+
+Their purpose is to allow developers to evaluate the properties of the platform and independently reproduce the measurements.
 
 ## Documentation
 
-This README is only an introduction to the project.
+The official Vix documentation is available at [vixcpp.com/docs](https://vixcpp.com/docs).
 
-The [Vix.cpp documentation](https://docs.vixcpp.com) covers the application model, CLI, build workflow, runtime, modules, dependencies, SDK profiles, testing, production workflows and internal architecture in more detail.
+It covers learning the platform, its public interfaces, specifications, Toolchain, and diagnostics. Architectural decisions and engineering work also provide insight into the reasoning behind the current design.
 
-Technical decisions, benchmarks and engineering work are published in the [Engineering Notes](https://blog.vixcpp.com).
+Public documentation is maintained on the official website to avoid duplication and inconsistencies between multiple sources.
 
 ## Contributing
 
-Vix.cpp is developed in the open. Contributions to the runtime, modules, diagnostics, tests, documentation, registry, CI, portability and performance are welcome.
+Vix is an open-source project to which developers can contribute through code, tests, documentation, research, and issue reports.
 
-For larger changes, opening an issue or discussion first makes it easier to consider the design in the context of the whole platform.
+Contributions must respect the existing contracts of the platform and include the validation necessary to establish their correctness.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [CHANGELOG.md](CHANGELOG.md).
+Contribution guidelines are described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Maintained by Softadastra
+Security issues must be reported in accordance with the policy defined in [SECURITY.md](SECURITY.md).
 
-Vix.cpp is maintained by [Softadastra](https://softadastra.com), a computing research and technology company.
+## Development
+
+Vix is developed and maintained by [Softadastra](https://softadastra.com).
+
+The development of the platform prioritizes correctness, control over resource usage, simplicity of interfaces, and a thorough understanding of the mechanisms underlying its implementation. Changes are introduced progressively, taking into account their consequences for existing components and the programs that use them.
 
 ## License
 
-Vix.cpp is available under the MIT License. See [LICENSE](LICENSE).
+Vix is distributed under the [MIT License](LICENSE).
