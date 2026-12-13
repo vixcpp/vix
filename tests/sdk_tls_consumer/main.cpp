@@ -259,9 +259,8 @@ namespace
   }
 }
 
-int main()
+int run_exchange(const TestCredentials &credentials, int iteration)
 {
-  TestCredentials credentials;
   vix::tls::TlsClientOptions client_options;
   client_options.expected_peer = {vix::tls::PeerIdentityKind::dns_name,
                                   "localhost"};
@@ -300,6 +299,9 @@ int main()
   assert(server_observation->wait());
   client_observation->print_failure("client");
   server_observation->print_failure("server");
+  if (client_observation->status() != vix::CompletionStatus::Success ||
+      server_observation->status() != vix::CompletionStatus::Success)
+    std::cerr << "TLS SDK exchange iteration " << iteration << " failed\n";
   assert(client_observation->status() == vix::CompletionStatus::Success);
   assert(server_observation->status() == vix::CompletionStatus::Success);
   client_task.wait_and_destroy();
@@ -322,4 +324,16 @@ int main()
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
+  return 1;
+}
+
+int main()
+{
+  TestCredentials credentials;
+  // Exercise concurrent bidirectional shutdown across fresh TCP transports.
+  // The peer's authenticated alert must survive either side retiring first.
+  for (int iteration = 0; iteration < 16; ++iteration)
+    if (run_exchange(credentials, iteration) != 0)
+      return 1;
+  return 0;
 }

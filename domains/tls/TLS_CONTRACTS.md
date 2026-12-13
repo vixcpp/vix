@@ -141,9 +141,14 @@ The following remain design requirements, not established repository facts:
   the channel available for explicit graceful shutdown; callers that abandon
   it may still choose abortive `close()`.
 - `shutdown()` exchanges `close_notify`, then shuts down the TCP write
-  direction and retires the transport. Cancellation, deadline, or transport
-  failure during the exchange closes the channel; there is no retry after a
-  partial shutdown exchange.
+  direction and retires the transport. After authenticating the peer alert,
+  retirement drains at most 64 KiB of remaining TCP input under a 500 ms
+  cleanup deadline (or the caller's earlier deadline) before closing the
+  socket. This reduces abortive closes caused by unread ciphertext on
+  supported TCP stacks. Cleanup timeout does not replace the already
+  authenticated TLS result.
+  Cancellation, deadline, or transport failure during the alert exchange
+  closes the channel; there is no retry after a partial shutdown exchange.
 - Current CMake intentionally gates the experimental target to Linux with the
   existing Network provider and OpenSSL 3. No other platform is currently
   advertised or runtime-qualified.

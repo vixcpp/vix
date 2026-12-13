@@ -1175,6 +1175,33 @@ namespace vix::tls::detail
           }
           if (progress.want == EngineWant::complete)
           {
+            if (await_peer_close_notify && state->lease &&
+                state->lease->shutdown_write())
+            {
+              // Closing a TCP socket with unread ciphertext can turn an
+              // already-sent close_notify into an abortive reset on the peer.
+              // The authenticated TLS exchange is complete here. Retire the
+              // TCP read half asynchronously, without waiting indefinitely
+              // for a peer that keeps its transport open after TLS shutdown.
+              const auto drain_deadline = vix::Deadline::earliest(
+                  options.deadline,
+                  vix::Deadline::after(vix::Duration::milliseconds(500)));
+              constexpr std::size_t max_drain_bytes = 64 * 1024;
+              std::size_t discarded = 0;
+              while (discarded < max_drain_bytes)
+              {
+                auto drained = co_await state->lease->receive(
+                    std::span<std::byte>{ciphertext}.first(
+                        std::min(ciphertext.size(), max_drain_bytes - discarded)),
+                    child_options(cancellation, drain_deadline));
+                if (drained.status() != vix::CompletionStatus::Success)
+                  break;
+                const auto count = drained.take();
+                if (count == 0)
+                  break;
+                discarded += count;
+              }
+            }
             finish(vix::Completion<void>{vix::Result<void>::success()});
             co_return;
           }
