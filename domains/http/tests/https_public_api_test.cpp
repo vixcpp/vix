@@ -210,7 +210,10 @@ namespace
         if (!bad_accept_op) return;
         auto bad_accepted = vix::network::run(provider, bad_accept_op.take());
         std::cerr << "https API: authenticated server rejected-peer accept returned "
-                  << failure_case << "\n";
+                  << failure_case << " result=" << static_cast<bool>(bad_accepted);
+        if (bad_accepted)
+          std::cerr << " status=" << static_cast<int>(bad_accepted.value().status());
+        std::cerr << "\n";
         if (!bad_accepted || bad_accepted.value().status() != vix::CompletionStatus::Success)
         {
           server_saw_no_http_after_auth_failure.fetch_add(1, std::memory_order_release);
@@ -237,11 +240,14 @@ namespace
     std::cerr << "https API: authenticated primary exchange returned\n";
     require(observed && observed.value().status() == vix::CompletionStatus::Success);
     const auto response = observed.take().take();
+    std::cerr << "https API: authenticated client checking primary response\n";
     require(response.status_code == 200);
     require(string_of(response.body) == large_body);
     require(response.headers.size() >= 2);
+    std::cerr << "https API: authenticated client creating wrong-identity config\n";
 
     auto wrong_identity = client_config(credentials, "wrong.example");
+    std::cerr << "https API: authenticated client created wrong-identity config\n";
     std::cerr << "https API: wrong-identity client starting\n";
     auto failed_operation = vix::http::https_exchange(provider, peer, request, wrong_identity);
     require(static_cast<bool>(failed_operation));
