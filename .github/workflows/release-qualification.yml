@@ -1199,6 +1199,9 @@ jobs:
           echo 'b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  '"$archive" | sha256sum --check
           mkdir -p "$RUNNER_TEMP/wasi-sdk"
           tar -xzf "$archive" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
+          # CMake re-enters the toolchain in try_compile, where -D variables
+          # from the outer configure are not forwarded automatically.
+          echo "VIX_WASI_SDK_ROOT=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
           cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
       - name: Build and execute WASI consumer from bundled SDK
         shell: bash
