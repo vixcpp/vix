@@ -156,6 +156,7 @@ def qualify(prefix: Path, host: dict, version: str, source_root: Path) -> None:
         cmake_build = work / "cmake build"
         execute(["cmake", "-S", str(source_root / "tests/distribution_archive_consumer"),
                  "-B", str(cmake_build), "-G", "Ninja",
+                 "-DCMAKE_BUILD_TYPE=Release",
                  "-DCMAKE_PREFIX_PATH=" + str(prefix), "-DOPENSSL_ROOT_DIR=" + str(prefix)],
                 work, environment)
         execute(["cmake", "--build", str(cmake_build), "--parallel", "2"], work, environment)
