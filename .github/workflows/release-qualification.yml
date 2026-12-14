@@ -706,6 +706,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          submodules: recursive
           persist-credentials: false
       - uses: actions/download-artifact@v6
         with:
