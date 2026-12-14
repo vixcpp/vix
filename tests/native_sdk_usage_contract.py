@@ -17,8 +17,10 @@ def main() -> None:
     assert classify("vix::vix_standard", components, "Windows") == ("requires", "Standard")
     assert classify("Threads::Threads", components, "Windows") == ("system", "Threads::Threads")
     assert classify("ws2_32", components, "Windows") == ("system", "ws2_32")
+    assert classify("crypt32", components, "Windows") == ("system", "crypt32")
     assert classify("OpenSSL::SSL", components, "Windows") == ("managed", "OpenSSL::SSL")
     for system_name, requirement in (("Linux", "ws2_32"), ("Darwin", "ws2_32"),
+                                     ("Linux", "crypt32"), ("Darwin", "crypt32"),
                                      ("Windows", "unknown_system_library")):
         try:
             classify(requirement, components, system_name)

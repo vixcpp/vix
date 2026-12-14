@@ -36,7 +36,7 @@ def classify_link_requirement(token: str, components: dict[str, str],
                               system_name: str) -> tuple[str, str]:
     if token in components:
         return "requires", components[token]
-    if token == "Threads::Threads" or (system_name == "Windows" and token == "ws2_32"):
+    if token == "Threads::Threads" or (system_name == "Windows" and token in {"ws2_32", "crypt32"}):
         return "system", token
     if token in {"OpenSSL::SSL", "OpenSSL::Crypto"}:
         return "managed", token

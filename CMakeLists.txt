@@ -151,6 +151,7 @@ endif()
 
 option(VIX_ENABLE_WARNINGS         "Enable strict warnings-as-errors for canonical Vix targets" ON)
 option(VIX_ENABLE_INSTALL          "Enable install/export rules for packaging"                    ON)
+option(VIX_GENERATE_NATIVE_SDK_USAGE "Generate archive-only SDK usage metadata from bundled dependencies" OFF)
 option(VIX_ENABLE_LTO              "Enable IPO/LTO (Release only)"                                OFF)
 option(VIX_MSVC_STATIC_RUNTIME     "Link MSVC runtime statically (/MT)"                           OFF)
 option(VIX_ENABLE_CLANG_TIDY       "Enable clang-tidy if available"                               OFF)
@@ -426,7 +427,17 @@ install(FILES
   "${CMAKE_CURRENT_BINARY_DIR}/VixConfigVersion.cmake"
   DESTINATION "${VIX_INSTALL_CMAKEDIR}"
 )
-if (VIX_ENABLE_INSTALL AND NOT CMAKE_CROSSCOMPILING AND
+if (VIX_GENERATE_NATIVE_SDK_USAGE AND NOT VIX_ENABLE_INSTALL)
+  message(FATAL_ERROR "VIX_GENERATE_NATIVE_SDK_USAGE requires VIX_ENABLE_INSTALL=ON")
+endif()
+if (VIX_GENERATE_NATIVE_SDK_USAGE AND CMAKE_CROSSCOMPILING)
+  message(FATAL_ERROR "VIX_GENERATE_NATIVE_SDK_USAGE requires a native SDK build")
+endif()
+if (VIX_GENERATE_NATIVE_SDK_USAGE AND
+    NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
+  message(FATAL_ERROR "VIX_GENERATE_NATIVE_SDK_USAGE is unsupported on this host")
+endif()
+if (VIX_GENERATE_NATIVE_SDK_USAGE AND
     CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   execute_process(COMMAND git rev-parse HEAD
