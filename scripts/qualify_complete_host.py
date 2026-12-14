@@ -113,7 +113,10 @@ def qualify(prefix: Path, host: dict, version: str, source_root: Path) -> None:
     elif host["host"].endswith("-windows-msvc"):
         verify_windows_runtime(executable)
     with tempfile.TemporaryDirectory(prefix="vix-complete-workflow-") as temporary:
-        work = Path(temporary)
+        # macOS exposes /var through a /private/var symlink. Project creation
+        # deliberately rejects linked ancestor directories, so use the real
+        # temporary path when exercising the packaged CLI.
+        work = Path(temporary).resolve()
         environment = dict(os.environ)
         environment["HOME"] = str(work / "home")
         environment["XDG_DATA_HOME"] = str(work / "data")
