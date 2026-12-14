@@ -17,6 +17,16 @@ permissions:
   attestations: write
 
 jobs:
+  verify-release-history:
+    name: Verify superseded signed publication evidence
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify original manifest signature and monotonic sequence
+        run: python3 tests/release_history_contract.py "$GITHUB_WORKSPACE"
+
   canonical-ci:
     name: Canonical Foundations, CLI, and platform qualification
     uses: ./.github/workflows/canonical-ci.yml
@@ -1217,7 +1227,7 @@ jobs:
 
   attest-complete-hosts:
     name: Attest all independently qualified complete archives
-    needs: [define-complete-hosts, verify-complete-host, verify-bundled-target-sdks]
+    needs: [define-complete-hosts, verify-complete-host, verify-bundled-target-sdks, verify-release-history]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
