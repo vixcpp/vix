@@ -71,14 +71,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Intel runners carry usable formulae but no longer receive current
-          # bottles. Avoid rebuilding their entire dependency tree on install.
-          for formula in cmake ninja openssl@3 sqlite3 brotli curl; do
-            if [[ -n "$(brew list --versions "$formula")" ]]; then brew pin "$formula"; fi
-          done
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 \
-            HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 \
-            brew install cmake ninja openssl@3 sqlite3 brotli spdlog fmt curl
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            # Intel runners have these usable tools, but Homebrew attempts to
+            # rebuild newer versions and their dependencies without bottles.
+            for formula in cmake ninja openssl@3 sqlite3 brotli curl; do
+              [[ -n "$(brew list --versions "$formula")" ]] || { echo "Missing $formula" >&2; exit 1; }
+            done
+            for formula in fmt spdlog; do
+              if [[ -z "$(brew list --versions "$formula")" ]]; then
+                HOMEBREW_NO_AUTO_UPDATE=1 brew install --ignore-dependencies "$formula"
+              fi
+            done
+          else
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake ninja openssl@3 sqlite3 brotli spdlog fmt curl
+          fi
           echo "CMAKE_PREFIX_PATH=$(brew --prefix openssl@3):$(brew --prefix sqlite3):$(brew --prefix brotli):$(brew --prefix spdlog):$(brew --prefix fmt)" >> "$GITHUB_ENV"
       - name: Provision isolated test-only trust and HTTPS source fixtures
         shell: bash
@@ -974,15 +980,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Homebrew no longer supplies current bottles on the Intel runner.
-          # Keep its qualified preinstalled tools instead of rebuilding CMake,
-          # SQLite, curl and their dependency graph from source.
-          for formula in cmake ninja sqlite3 brotli curl; do
-            if [[ -n "$(brew list --versions "$formula")" ]]; then brew pin "$formula"; fi
-          done
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 \
-            HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 \
-            brew install cmake ninja sqlite3 brotli spdlog fmt curl nlohmann-json
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            for formula in cmake ninja sqlite3 brotli curl; do
+              [[ -n "$(brew list --versions "$formula")" ]] || { echo "Missing $formula" >&2; exit 1; }
+            done
+            # Install the remaining build inputs in dependency order without
+            # upgrading the runner's already installed formulae.
+            for formula in fmt spdlog nlohmann-json; do
+              if [[ -z "$(brew list --versions "$formula")" ]]; then
+                HOMEBREW_NO_AUTO_UPDATE=1 brew install --ignore-dependencies "$formula"
+              fi
+            done
+          else
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake ninja sqlite3 brotli spdlog fmt curl nlohmann-json
+          fi
           echo "CMAKE_PREFIX_PATH=$(brew --prefix sqlite3):$(brew --prefix brotli):$(brew --prefix spdlog):$(brew --prefix fmt):$(brew --prefix curl)" >> "$GITHUB_ENV"
       - name: Provision verified OpenSSL 3.5.9 on POSIX
         if: runner.os != 'Windows'
