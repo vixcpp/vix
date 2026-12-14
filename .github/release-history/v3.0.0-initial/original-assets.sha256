@@ -1,0 +1,15 @@
+14fa16f12cbe57d4629782b7ad146973cd61cde935d2b27cbe0ba8280745adb1  release-build-info.toml
+81a09b94a052e02a3ff76818ad484e05f504ef0e5281d4aa536caa507ad3a342  release-manifest.toml
+4e62b3ff2655f6fa215b5072bd64fdddf39546a4a74af64df77c325a998ae3c2  release-signature.toml
+76dc0d52191206d5e1e8382d7c1e864ccef9feac184825f40d1bde8ee3ad48bb  runtime-dependencies-ldd.txt
+b942e86512df2b0d3a30130002583aba68ce56b803211a598ed6a83439a68106  runtime-dependencies-readelf.txt
+6f4b962305852814caeb8e916eb76e6330997678150a859fab3b0e84f0f05d1e  SHA256SUMS
+fd3f930c2bc427aa9c4758dc5bced5474d2b67695da8cc2aa3fe925c9c28c5dd  staged-runtime-check.txt
+5c62d9fae4a396d3e70cd6109f47adb38d2367facf0855ce31ea3eebea03b859  vix-installer-x86_64-linux-gnu-3.0.0.tar.gz
+fe531da894ada11379512a63e1c4005f12b74d1f1753977d907a5764605ce97a  vix-sdk-android-arm64-v8a-api21-3.0.0.tar.gz
+2a6ae6be65be43c1db491a3236fccc9fafbb2df368e651941e1169089b6cd8b8  vix-sdk-android-arm64-v8a-api21-3.0.0.tar.gz.sha256
+83615873e56089e99990da24970a4bdef98d06257ad2eceed4a5cb4efb1c7aec  vix-sdk-android-x86_64-api21-3.0.0.tar.gz
+16e9d0459b1f8f3e5556a07fb7fb3750e7f820f4a1838be4aad4be97bbebf896  vix-sdk-android-x86_64-api21-3.0.0.tar.gz.sha256
+97ccdce9f9a07da60f9d2f7d59b65c7f393fbbc7550f9e9c25238fd99961207f  vix-sdk-wasm32-wasip2-3.0.0.tar.gz
+b6861443ad65ec00b30597011c110ab884c4c2f2461afcee754305f158becd61  vix-sdk-wasm32-wasip2-3.0.0.tar.gz.sha256
+20871d7d4c9bff404e77bd2e18520cfb778785a870cf4e5076a74f9fe62bd260  vix-x86_64-linux-gnu-3.0.0.tar.gz

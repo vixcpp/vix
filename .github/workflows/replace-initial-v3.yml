@@ -33,8 +33,10 @@ jobs:
       VIX_OFFICIAL_RELEASE_BASE_URL: ${{ vars.VIX_OFFICIAL_RELEASE_BASE_URL }}
       VIX_RELEASE_SIGNING_KEY_HEX: ${{ secrets.VIX_RELEASE_SIGNING_KEY_HEX }}
       VIX_RELEASE_TAG: v3.0.0
-      VIX_SOURCE_SHA: ${{ github.sha }}
-      VIX_EXPECTED_SOURCE_SHA: ${{ github.sha }}
+      # Publication-only corrections may follow the qualified source commit.
+      # The tag and every binary must still identify this exact source revision.
+      VIX_SOURCE_SHA: 53e3ca96b8f89355fa272e1c937568025de93f05
+      VIX_EXPECTED_SOURCE_SHA: 53e3ca96b8f89355fa272e1c937568025de93f05
       VIX_REPLACE_INITIAL: '1'
       VIX_QUALIFIED_REF: refs/heads/next
       VIX_LINUX_PUBLIC_NAME: vix-x86_64-linux-gnu-3.0.0-r2.tar.gz
@@ -54,6 +56,20 @@ jobs:
           test "$(gh run view "$QUALIFIED_RUN_ID" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)" = success
           test "$(gh run view "$QUALIFIED_RUN_ID" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)" = "$VIX_SOURCE_SHA"
           test "$(git rev-parse "$VIX_SOURCE_SHA^{commit}")" = "$VIX_SOURCE_SHA"
+          python3 - <<'PY'
+          import subprocess
+          import os
+          changed = set(subprocess.check_output([
+              'git', 'diff', '--name-only', os.environ['VIX_SOURCE_SHA'],
+              os.environ['GITHUB_SHA']], text=True).splitlines())
+          allowed = {
+              '.github/release-history/v3.0.0-initial/original-assets.sha256',
+              '.github/workflows/replace-initial-v3.yml',
+              'scripts/publish_complete_release.sh',
+          }
+          if changed != allowed:
+              raise SystemExit(f'publication-only source delta differs: {sorted(changed)}')
+          PY
           test "$(git ls-tree "$VIX_SOURCE_SHA" modules/cli | awk '{print $3}')" = \
             '076a8be52e91219d7ed5425770acf73f28750440'
       - uses: actions/download-artifact@v6
