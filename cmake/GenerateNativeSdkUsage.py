@@ -32,6 +32,17 @@ COMPONENTS = (
 EXTERNAL = {"Threads::Threads", "OpenSSL::SSL", "OpenSSL::Crypto"}
 
 
+def classify_link_requirement(token: str, components: dict[str, str],
+                              system_name: str) -> tuple[str, str]:
+    if token in components:
+        return "requires", components[token]
+    if token == "Threads::Threads" or (system_name == "Windows" and token == "ws2_32"):
+        return "system", token
+    if token in {"OpenSSL::SSL", "OpenSSL::Crypto"}:
+        return "managed", token
+    raise ValueError(f"unknown installed SDK link requirement: {token}")
+
+
 def cache_value(path: Path, name: str) -> str:
     match = re.search(r"^" + re.escape(name) + r":[^=]*=(.*)$", path.read_text(), re.M)
     return match.group(1) if match else ""
@@ -143,6 +154,7 @@ def main() -> None:
         raise ValueError("installed Threads::Threads has usage flags that the native SDK format cannot represent")
 
     names = {entry[2]: entry[0] for entry in available}
+    system_name = cache_value(cache, "CMAKE_SYSTEM_NAME") or platform.system()
     components = {}
     for name, cmake_component, target, status in available:
         row = rows[name]
@@ -160,14 +172,11 @@ def main() -> None:
         dependencies, system, managed = [], [], []
         for raw in split_property(row[7]):
             token = raw.removeprefix("$<LINK_ONLY:").removesuffix(">") if raw.startswith("$<LINK_ONLY:") else raw
-            if token in names:
-                dependencies.append(names[token])
-            elif token == "Threads::Threads":
-                system.append(token)
-            elif token in {"OpenSSL::SSL", "OpenSSL::Crypto"}:
-                managed.append(token)
-            else:
-                raise ValueError(f"unknown installed SDK link requirement: {name}: {raw}")
+            try:
+                category, requirement = classify_link_requirement(token, names, system_name)
+            except ValueError as error:
+                raise ValueError(f"unknown installed SDK link requirement: {name}: {raw}") from error
+            {"requires": dependencies, "system": system, "managed": managed}[category].append(requirement)
         components[name] = {
             "status": status, "cmake_component": cmake_component,
             "cmake_target": target, "kind": kind, "includes": includes,
@@ -194,7 +203,7 @@ def main() -> None:
     architecture = {"amd64": "x86_64", "arm64": "aarch64"}.get(architecture, architecture)
     metadata = {
         "format": 2, "distribution": args.distribution,
-        "platform": cache_value(cache, "CMAKE_SYSTEM_NAME") or platform.system(),
+        "platform": system_name,
         "architecture": architecture,
         "compiler_id": compiler_value(build, "CMAKE_CXX_COMPILER_ID"),
         "compiler_version": compiler_value(build, "CMAKE_CXX_COMPILER_VERSION"),

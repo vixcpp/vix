@@ -50,6 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          fetch-depth: 0
           submodules: recursive
           persist-credentials: false
       - uses: actions/download-artifact@v6
@@ -61,6 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'v3.0.0^{commit}')" = 'fa7bbb0153c202f32dbd1630473c537d0ac762c8'
           git submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
           ! grep -Eq '^[+-U]' "$RUNNER_TEMP/submodules.txt"
           for archive in candidates/*/*.tar.gz candidates/*/*.zip; do
@@ -74,7 +76,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/existing-metadata"
           gh release download '${{ inputs.release_tag }}' \
             --pattern release-manifest.toml --pattern release-signature.toml \
+            --pattern vix-x86_64-linux-gnu-3.0.0.tar.gz \
             --dir "$RUNNER_TEMP/existing-metadata"
+          echo '20871d7d4c9bff404e77bd2e18520cfb778785a870cf4e5076a74f9fe62bd260  '"$RUNNER_TEMP/existing-metadata/vix-x86_64-linux-gnu-3.0.0.tar.gz" | sha256sum --check
           echo '81a09b94a052e02a3ff76818ad484e05f504ef0e5281d4aa536caa507ad3a342  '"$RUNNER_TEMP/existing-metadata/release-manifest.toml" | sha256sum --check
           echo '4e62b3ff2655f6fa215b5072bd64fdddf39546a4a74af64df77c325a998ae3c2  '"$RUNNER_TEMP/existing-metadata/release-signature.toml" | sha256sum --check
           previous_sequence="$(sed -n 's/^sequence = \([0-9]*\)$/\1/p' "$RUNNER_TEMP/existing-metadata/release-manifest.toml")"
@@ -135,22 +139,30 @@ jobs:
           (cd candidates && "$RUNNER_TEMP/release-tool-build/vix-release-tool" --spec release-spec.toml)
           mv candidates/release-manifest.toml candidates/release-manifest-complete.toml
           mv candidates/release-signature.toml candidates/release-signature-complete.toml
-          (cd candidates && sha256sum */*.tar.gz */*.zip release-manifest-complete.toml \
-            release-signature-complete.toml > SHA256SUMS-COMPLETE)
-          (cd candidates && sha256sum --check SHA256SUMS-COMPLETE)
+          mkdir release-assets
+          for archive in candidates/*/*.tar.gz candidates/*/*.zip; do
+            cp "$archive" "release-assets/$(basename "$archive")"
+          done
+          cp candidates/release-manifest-complete.toml \
+            candidates/release-signature-complete.toml release-assets/
+          (cd release-assets && sha256sum vix-*.tar.gz vix-*.zip \
+            release-manifest-complete.toml release-signature-complete.toml \
+            > SHA256SUMS-COMPLETE)
+          (cd release-assets && sha256sum --check SHA256SUMS-COMPLETE)
       - name: Append distinct assets with the signed manifest last
         shell: bash
         run: |
           set -euo pipefail
           # No --clobber: original public archive bytes and metadata stay intact.
-          gh release upload '${{ inputs.release_tag }}' candidates/*/*.tar.gz \
-            candidates/*/*.zip candidates/SHA256SUMS-COMPLETE \
-            candidates/release-signature-complete.toml \
-            candidates/release-manifest-complete.toml
+          gh release upload '${{ inputs.release_tag }}' release-assets/vix-*.tar.gz \
+            release-assets/vix-*.zip release-assets/SHA256SUMS-COMPLETE \
+            release-assets/release-signature-complete.toml
+          gh release upload '${{ inputs.release_tag }}' \
+            release-assets/release-manifest-complete.toml
           mkdir -p "$RUNNER_TEMP/verify-published"
-          for asset in candidates/*/*.tar.gz candidates/*/*.zip \
-              candidates/SHA256SUMS-COMPLETE candidates/release-signature-complete.toml \
-              candidates/release-manifest-complete.toml; do
+          for asset in release-assets/vix-*.tar.gz release-assets/vix-*.zip \
+              release-assets/SHA256SUMS-COMPLETE release-assets/release-signature-complete.toml \
+              release-assets/release-manifest-complete.toml; do
             gh release download '${{ inputs.release_tag }}' --pattern "$(basename "$asset")" \
               --dir "$RUNNER_TEMP/verify-published"
             cmp "$asset" "$RUNNER_TEMP/verify-published/$(basename "$asset")"

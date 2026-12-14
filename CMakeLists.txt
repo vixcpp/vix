@@ -467,6 +467,10 @@ if (VIX_BUILD_TESTS)
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/tests/complete_release_catalog_contract.py"
       "${CMAKE_SOURCE_DIR}")
+  add_test(NAME vix_native_sdk_usage_contract_test
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/tests/native_sdk_usage_contract.py"
+      "${CMAKE_SOURCE_DIR}")
   set(_vix_package_toolchain_file "${CMAKE_TOOLCHAIN_FILE}")
   if (NOT _vix_package_toolchain_file STREQUAL "")
     get_filename_component(_vix_package_toolchain_file "${_vix_package_toolchain_file}" REALPATH
