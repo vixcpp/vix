@@ -157,6 +157,18 @@ def main() -> None:
             assert set(host.mac_dependencies(fixture / "vix", sdk, fmt).values()) == {
                 fmt / "lib/libfmt.12.dylib", sdk / "lib/libssl.3.dylib"}
 
+        write(sdk / "lib/libssl.dylib")
+        write(sdk / "lib/libcrypto.3.dylib")
+
+        def alias_otool(*arguments: str) -> str:
+            return (f"{arguments[2]}:\n"
+                    "\t@rpath/libssl.3.dylib (compatibility version 3.0.0)\n"
+                    "\t@rpath/libcrypto.3.dylib (compatibility version 3.0.0)\n")
+
+        with patch.object(host, "run", alias_otool):
+            assert list(host.mac_dependencies(sdk / "lib/libssl.dylib", sdk, fmt).values()) == [
+                sdk / "lib/libcrypto.3.dylib"]
+
         def unapproved_otool(*arguments: str) -> str:
             return f"{arguments[2]}:\n\t{other} (compatibility version 1.0.0)\n"
 

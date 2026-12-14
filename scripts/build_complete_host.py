@@ -56,11 +56,13 @@ def linux_runtime(cli: Path) -> list[Path]:
 
 def mac_dependencies(binary: Path, sdk: Path, fmt_prefix: Path) -> dict[str, Path]:
     dependencies = {}
-    for line in run("otool", "-L", str(binary)).splitlines()[1:]:
+    for index, line in enumerate(run("otool", "-L", str(binary)).splitlines()[1:]):
         name = line.strip().split(" (", 1)[0]
-        if not name or name.startswith(("/usr/lib/", "/System/Library/")):
+        # A dylib's first otool entry is its install name. A compatibility
+        # alias can have a different filename from the versioned install name.
+        if binary.suffix == ".dylib" and index == 0:
             continue
-        if binary.suffix == ".dylib" and Path(name).name == binary.name:
+        if not name or name.startswith(("/usr/lib/", "/System/Library/")):
             continue
         if name.startswith(("@rpath/", "@loader_path/", "@executable_path/")):
             candidate = sdk / "lib" / Path(name).name
@@ -206,6 +208,10 @@ def relocate_linux(tree: Path, dependencies: list[Path]) -> None:
 
 def relocate_macos(tree: Path, cli: Path, sdk: Path, fmt_prefix: Path) -> None:
     pending = [(cli, tree / "bin/vix", "@executable_path/../lib/")]
+    for source in (sdk / "lib").glob("*.dylib"):
+        staged = tree / "lib" / source.name
+        if staged.is_file():
+            pending.append((source, staged, "@loader_path/"))
     seen = set()
     while pending:
         source, target, prefix = pending.pop()
