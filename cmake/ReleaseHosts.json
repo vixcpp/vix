@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "target_sdks": [
+    "android-arm64-v8a-api21",
+    "android-x86_64-api21",
+    "wasm32-wasip2"
+  ],
+  "hosts": [
+    {"host": "x86_64-linux-gnu", "runner": "ubuntu-24.04", "archive": "tar.gz", "executable": "vix"},
+    {"host": "aarch64-linux-gnu", "runner": "ubuntu-24.04-arm", "archive": "tar.gz", "executable": "vix"},
+    {"host": "x86_64-windows-msvc", "runner": "windows-2022", "archive": "zip", "executable": "vix.exe"},
+    {"host": "x86_64-macos", "runner": "macos-15-intel", "archive": "tar.gz", "executable": "vix"},
+    {"host": "aarch64-macos", "runner": "macos-15", "archive": "tar.gz", "executable": "vix"}
+  ]
+}
