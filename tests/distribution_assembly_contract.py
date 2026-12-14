@@ -34,6 +34,7 @@ def main() -> None:
     root = Path(sys.argv[1]).resolve()
     sys.path.insert(0, str(root / "scripts"))
     import build_complete_host as host
+    import qualify_complete_host as qualification
     assert host.is_windows_crt_apiset("api-ms-win-crt-runtime-l1-1-0.dll")
     assert host.is_windows_crt_apiset("api-ms-win-crt-heap-l1-1-0.dll")
     assert not host.is_windows_crt_apiset("zlib1.dll")
@@ -120,6 +121,25 @@ def main() -> None:
                 else:
                     raise AssertionError("unverified zlib binary was accepted")
 
+        packaged = fixture / "packaged/bin"
+        for name in ("vix.exe", "libz.dll", "MSVCP140.dll", "VCRUNTIME140.dll"):
+            write(packaged / name)
+
+        def fake_packaged_dumpbin(arguments: list[str], text: bool) -> str:
+            assert arguments[:2] == ["dumpbin", "/dependents"] and text
+            return imports[Path(arguments[2]).name]
+
+        with patch.dict(os.environ, variables), patch.object(
+                qualification.subprocess, "check_output", fake_packaged_dumpbin):
+            qualification.verify_windows_runtime(packaged / "vix.exe")
+            (packaged / "VCRUNTIME140.dll").unlink()
+            try:
+                qualification.verify_windows_runtime(packaged / "vix.exe")
+            except ValueError as error:
+                assert "absent from the archive" in str(error)
+            else:
+                raise AssertionError("missing VC runtime was accepted from the runner")
+
         fmt = fixture / "homebrew/fmt"
         write(fmt / "lib/libfmt.12.dylib")
         write(sdk / "lib/libssl.3.dylib")
@@ -147,6 +167,36 @@ def main() -> None:
                 assert "unapproved macOS runtime dependency" in str(error)
             else:
                 raise AssertionError("unrelated Homebrew library was accepted")
+
+        mac_bin = fixture / "mac-archive/bin/vix"
+        mac_lib = fixture / "mac-archive/lib"
+        write(mac_bin)
+        write(mac_lib / "libfmt.12.dylib")
+        write(mac_lib / "libssl.3.dylib")
+        write(mac_lib / "libssl.dylib")
+        mac_imports = {
+            "vix": "@executable_path/../lib/libfmt.12.dylib\n"
+                   "@executable_path/../lib/libssl.3.dylib\n",
+            "libfmt.12.dylib": "@rpath/libfmt.12.dylib\n/usr/lib/libSystem.B.dylib\n",
+            "libssl.3.dylib": "@rpath/libssl.3.dylib\n/usr/lib/libSystem.B.dylib\n",
+            "libssl.dylib": "@rpath/libssl.3.dylib\n/usr/lib/libSystem.B.dylib\n",
+        }
+
+        def fake_packaged_otool(arguments: list[str], text: bool) -> str:
+            assert arguments[:2] == ["otool", "-L"] and text
+            return (f"{arguments[2]}:\n" + "".join(
+                f"\t{name} (compatibility version 1.0.0)\n"
+                for name in mac_imports[Path(arguments[2]).name].splitlines()))
+
+        with patch.object(qualification.subprocess, "check_output", fake_packaged_otool):
+            qualification.verify_macos_runtime(mac_bin, fixture / "mac-archive")
+            (mac_lib / "libfmt.12.dylib").unlink()
+            try:
+                qualification.verify_macos_runtime(mac_bin, fixture / "mac-archive")
+            except ValueError as error:
+                assert "absent from the archive" in str(error)
+            else:
+                raise AssertionError("missing macOS runtime was accepted from the runner")
 
 
 if __name__ == "__main__":

@@ -5,13 +5,15 @@ import argparse
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import zipfile
 
-from build_complete_host import linux_runtime, native_host
+from build_complete_host import (is_windows_crt_apiset, is_windows_vc_runtime,
+                                 linux_runtime, native_host)
 from write_complete_candidate import inventory
 
 
@@ -45,6 +47,59 @@ def execute(arguments: list[str], cwd: Path, environment: dict[str, str],
     return result.stdout + result.stderr
 
 
+def verify_windows_runtime(executable: Path) -> None:
+    """Check the archive's PE dependency closure without using runner VC DLLs."""
+    packaged = executable.parent
+    system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    pending = [executable, *packaged.glob("*.dll")]
+    seen = set()
+    while pending:
+        binary = pending.pop()
+        if binary.name.casefold() in seen:
+            continue
+        seen.add(binary.name.casefold())
+        output = subprocess.check_output(["dumpbin", "/dependents", str(binary)], text=True)
+        for name in re.findall(r"^\s*([^\s]+\.dll)\s*$", output, re.I | re.M):
+            if is_windows_crt_apiset(name):
+                continue
+            included = packaged / name
+            if included.is_file():
+                pending.append(included)
+            elif is_windows_vc_runtime(name) or name.casefold() == "libz.dll":
+                raise ValueError(f"required Windows runtime DLL is absent from the archive: {name}")
+            elif not (system / name).is_file():
+                raise ValueError(f"Windows runtime dependency is unresolved: {name}")
+
+
+def verify_macos_runtime(executable: Path, prefix: Path) -> None:
+    """Require every non-system Mach-O dependency to resolve in the archive."""
+    libraries = prefix / "lib"
+    pending = [executable, *libraries.glob("*.dylib")]
+    seen = set()
+    while pending:
+        binary = pending.pop()
+        if binary in seen:
+            continue
+        seen.add(binary)
+        output = subprocess.check_output(["otool", "-L", str(binary)], text=True)
+        for index, line in enumerate(output.splitlines()[1:]):
+            name = line.strip().split(" (", 1)[0]
+            # The first otool entry of a dylib is its install name. An SDK
+            # compatibility alias can carry the versioned library's ID.
+            if binary.suffix == ".dylib" and index == 0:
+                continue
+            if not name or name.startswith(("/usr/lib/", "/System/Library/")):
+                continue
+            expected_prefix = ("@executable_path/../lib/" if binary == executable
+                               else "@loader_path/")
+            if not name.startswith(expected_prefix) or "/" in name[len(expected_prefix):]:
+                raise ValueError(f"unrelocated macOS runtime dependency: {name}")
+            dependency = libraries / name[len(expected_prefix):]
+            if not dependency.is_file():
+                raise ValueError(f"macOS runtime dependency is absent from the archive: {name}")
+            pending.append(dependency)
+
+
 def qualify(prefix: Path, host: dict, version: str, source_root: Path) -> None:
     executable = prefix / "bin" / host["executable"]
     if not executable.is_file():
@@ -54,12 +109,9 @@ def qualify(prefix: Path, host: dict, version: str, source_root: Path) -> None:
             if not library.resolve().is_relative_to((prefix / "lib").resolve()):
                 raise ValueError(f"runtime library escaped the complete archive: {library}")
     elif host["host"].endswith("-macos"):
-        output = subprocess.check_output(["otool", "-L", str(executable)], text=True)
-        for line in output.splitlines()[1:]:
-            name = line.strip().split(" (", 1)[0]
-            if not name.startswith(("/usr/lib/", "/System/Library/",
-                                    "@executable_path/../lib/")):
-                raise ValueError(f"unrelocated macOS runtime dependency: {name}")
+        verify_macos_runtime(executable, prefix)
+    elif host["host"].endswith("-windows-msvc"):
+        verify_windows_runtime(executable)
     with tempfile.TemporaryDirectory(prefix="vix-complete-workflow-") as temporary:
         work = Path(temporary)
         environment = dict(os.environ)
