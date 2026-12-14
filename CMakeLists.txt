@@ -478,6 +478,14 @@ if (VIX_BUILD_TESTS)
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/tests/complete_release_catalog_contract.py"
       "${CMAKE_SOURCE_DIR}")
+  add_test(NAME vix_release_publication_contract_test
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/tests/release_publication_contract.py"
+      "${CMAKE_SOURCE_DIR}")
+  add_test(NAME vix_release_history_contract_test
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/tests/release_history_contract.py"
+      "${CMAKE_SOURCE_DIR}")
   add_test(NAME vix_native_sdk_usage_contract_test
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/tests/native_sdk_usage_contract.py"

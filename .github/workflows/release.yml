@@ -1,28 +1,20 @@
-name: current-vix-release
+name: Official Vix release
 
-# The published v3.0.0 tag and its signed Linux release remain unchanged.
-# A complete distribution revision requires a separately reviewed dispatch.
 "on":
-  workflow_dispatch:
-    inputs:
-      release_tag:
-        description: Existing software release to complete
-        required: true
-        default: v3.0.0
-      publication_plan_approved:
-        description: Enter APPROVE-DISTINCT-3.0.0-ASSETS after reviewing the plan
-        required: true
+  push:
+    tags:
+      - 'v[0-9]*'
 
 permissions:
   contents: read
 
 concurrency:
-  group: complete-vix-release-${{ inputs.release_tag }}
+  group: official-vix-release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   qualify:
-    name: Require all native distributions and target SDKs
+    name: Qualify every complete host distribution
     uses: ./.github/workflows/release-qualification.yml
     with:
       complete_release_only: true
@@ -32,10 +24,7 @@ jobs:
       attestations: write
 
   publish:
-    name: Append reviewed, signed complete distribution revision
-    if: >-
-      github.ref == 'refs/heads/next' && inputs.release_tag == 'v3.0.0' &&
-      inputs.publication_plan_approved == 'APPROVE-DISTINCT-3.0.0-ASSETS'
+    name: Sign and publish the verified complete release
     needs: qualify
     runs-on: ubuntu-24.04
     environment: vix-production-release
@@ -43,10 +32,11 @@ jobs:
       contents: write
       attestations: read
     env:
+      GH_TOKEN: ${{ github.token }}
       VIX_RELEASE_KEY_ID: ${{ vars.VIX_RELEASE_KEY_ID }}
       VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX: ${{ vars.VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX }}
       VIX_OFFICIAL_RELEASE_BASE_URL: ${{ vars.VIX_OFFICIAL_RELEASE_BASE_URL }}
-      GH_TOKEN: ${{ github.token }}
+      VIX_RELEASE_SIGNING_KEY_HEX: ${{ secrets.VIX_RELEASE_SIGNING_KEY_HEX }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -57,57 +47,7 @@ jobs:
         with:
           name: vix-complete-qualified-set
           path: candidates
-      - name: Recheck every exact archive and its GitHub provenance
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse 'v3.0.0^{commit}')" = 'fa7bbb0153c202f32dbd1630473c537d0ac762c8'
-          git submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
-          ! grep -Eq '^[+-U]' "$RUNNER_TEMP/submodules.txt"
-          for archive in candidates/*/*.tar.gz candidates/*/*.zip; do
-            gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY"
-          done
-      - name: Preserve existing public assets and reject name collisions
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh release view '${{ inputs.release_tag }}' --json isDraft,assets > "$RUNNER_TEMP/existing-release.json"
-          mkdir -p "$RUNNER_TEMP/existing-metadata"
-          gh release download '${{ inputs.release_tag }}' \
-            --pattern release-manifest.toml --pattern release-signature.toml \
-            --pattern vix-x86_64-linux-gnu-3.0.0.tar.gz \
-            --dir "$RUNNER_TEMP/existing-metadata"
-          echo '20871d7d4c9bff404e77bd2e18520cfb778785a870cf4e5076a74f9fe62bd260  '"$RUNNER_TEMP/existing-metadata/vix-x86_64-linux-gnu-3.0.0.tar.gz" | sha256sum --check
-          echo '81a09b94a052e02a3ff76818ad484e05f504ef0e5281d4aa536caa507ad3a342  '"$RUNNER_TEMP/existing-metadata/release-manifest.toml" | sha256sum --check
-          echo '4e62b3ff2655f6fa215b5072bd64fdddf39546a4a74af64df77c325a998ae3c2  '"$RUNNER_TEMP/existing-metadata/release-signature.toml" | sha256sum --check
-          previous_sequence="$(sed -n 's/^sequence = \([0-9]*\)$/\1/p' "$RUNNER_TEMP/existing-metadata/release-manifest.toml")"
-          [[ "$previous_sequence" =~ ^[0-9]+$ ]]
-          sequence="$((previous_sequence + 1))"
-          python3 - "$RUNNER_TEMP/existing-release.json" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-          release = json.loads(Path(sys.argv[1]).read_text())
-          if release['isDraft']:
-              raise SystemExit('the existing release must already be published')
-          existing = {asset['name'] for asset in release['assets']}
-          required = {'release-manifest-complete.toml', 'release-signature-complete.toml',
-                      'SHA256SUMS-COMPLETE'}
-          required.update(path.name for path in Path('candidates').glob('*/*.tar.gz'))
-          required.update(path.name for path in Path('candidates').glob('*/*.zip'))
-          collisions = existing & required
-          if collisions:
-              raise SystemExit(f'public asset identity already exists: {sorted(collisions)}')
-          PY
-          version="${{ inputs.release_tag }}"
-          version="${version#v}"
-          python3 scripts/complete_release_catalog.py \
-            --definitions cmake/ReleaseHosts.json --candidates candidates \
-            --version "$version" --source-sha "$GITHUB_SHA" \
-            --release-tag "v$version" --repository "$GITHUB_REPOSITORY" \
-            --sequence "$sequence" --output candidates/release-spec.toml
-      - name: Build signer from the qualified CLI source
+      - name: Provision release signer build dependencies
         shell: bash
         run: |
           set -euo pipefail
@@ -123,47 +63,10 @@ jobs:
             -DVIX_REQUESTS_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
             -DVIX_CORE_WITH_UI=OFF -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF
           cmake --build "$RUNNER_TEMP/release-tool-build" --target vix_release_tool --parallel 2
-      - name: Sign and verify in the protected publication environment
+      - name: Verify, sign, draft, independently download and promote
         shell: bash
         env:
-          VIX_RELEASE_SIGNING_KEY_HEX: ${{ secrets.VIX_RELEASE_SIGNING_KEY_HEX }}
-        run: |
-          set -euo pipefail
-          [[ "$VIX_RELEASE_KEY_ID" =~ ^[A-Za-z0-9._-]+$ ]]
-          [[ "$VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX" =~ ^[0-9A-Fa-f]{64}$ ]]
-          test "$VIX_OFFICIAL_RELEASE_BASE_URL" = "https://github.com/$GITHUB_REPOSITORY/releases"
-          test -n "${VIX_RELEASE_SIGNING_KEY_HEX:-}"
-          printf 'format = 1\n\n[[trusted-key]]\nkey-id = "%s"\nalgorithm = "ed25519"\npublic-key = "%s"\n' \
-            "$VIX_RELEASE_KEY_ID" "$VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX" > "$RUNNER_TEMP/release-trust.toml"
-          export VIX_RELEASE_TRUST_FILE="$RUNNER_TEMP/release-trust.toml"
-          (cd candidates && "$RUNNER_TEMP/release-tool-build/vix-release-tool" --spec release-spec.toml)
-          mv candidates/release-manifest.toml candidates/release-manifest-complete.toml
-          mv candidates/release-signature.toml candidates/release-signature-complete.toml
-          mkdir release-assets
-          for archive in candidates/*/*.tar.gz candidates/*/*.zip; do
-            cp "$archive" "release-assets/$(basename "$archive")"
-          done
-          cp candidates/release-manifest-complete.toml \
-            candidates/release-signature-complete.toml release-assets/
-          (cd release-assets && sha256sum vix-*.tar.gz vix-*.zip \
-            release-manifest-complete.toml release-signature-complete.toml \
-            > SHA256SUMS-COMPLETE)
-          (cd release-assets && sha256sum --check SHA256SUMS-COMPLETE)
-      - name: Append distinct assets with the signed manifest last
-        shell: bash
-        run: |
-          set -euo pipefail
-          # No --clobber: original public archive bytes and metadata stay intact.
-          gh release upload '${{ inputs.release_tag }}' release-assets/vix-*.tar.gz \
-            release-assets/vix-*.zip release-assets/SHA256SUMS-COMPLETE \
-            release-assets/release-signature-complete.toml
-          gh release upload '${{ inputs.release_tag }}' \
-            release-assets/release-manifest-complete.toml
-          mkdir -p "$RUNNER_TEMP/verify-published"
-          for asset in release-assets/vix-*.tar.gz release-assets/vix-*.zip \
-              release-assets/SHA256SUMS-COMPLETE release-assets/release-signature-complete.toml \
-              release-assets/release-manifest-complete.toml; do
-            gh release download '${{ inputs.release_tag }}' --pattern "$(basename "$asset")" \
-              --dir "$RUNNER_TEMP/verify-published"
-            cmp "$asset" "$RUNNER_TEMP/verify-published/$(basename "$asset")"
-          done
+          VIX_RELEASE_TAG: ${{ github.ref_name }}
+          VIX_SOURCE_SHA: ${{ github.sha }}
+          VIX_RELEASE_TOOL: ${{ runner.temp }}/release-tool-build/vix-release-tool
+        run: bash scripts/publish_complete_release.sh

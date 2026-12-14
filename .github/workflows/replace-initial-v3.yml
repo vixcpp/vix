@@ -1,0 +1,86 @@
+# Exceptional one-time replacement of the incomplete initial v3.0.0 release.
+# Remove this workflow after the corrected release is independently verified.
+name: Replace initial Vix 3.0.0 publication
+
+"on":
+  workflow_dispatch:
+    inputs:
+      qualified_run_id:
+        description: Successful source-matched five-host release qualification run
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: official-vix-release-v3.0.0
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Review, sign and replace initial publication
+    if: github.ref == 'refs/heads/next'
+    runs-on: ubuntu-24.04
+    environment: vix-production-release
+    permissions:
+      contents: write
+      attestations: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VIX_RELEASE_KEY_ID: ${{ vars.VIX_RELEASE_KEY_ID }}
+      VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX: ${{ vars.VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX }}
+      VIX_OFFICIAL_RELEASE_BASE_URL: ${{ vars.VIX_OFFICIAL_RELEASE_BASE_URL }}
+      VIX_RELEASE_SIGNING_KEY_HEX: ${{ secrets.VIX_RELEASE_SIGNING_KEY_HEX }}
+      VIX_RELEASE_TAG: v3.0.0
+      VIX_SOURCE_SHA: ${{ github.sha }}
+      VIX_EXPECTED_SOURCE_SHA: ${{ github.sha }}
+      VIX_REPLACE_INITIAL: '1'
+      VIX_QUALIFIED_REF: refs/heads/next
+      VIX_LINUX_PUBLIC_NAME: vix-x86_64-linux-gnu-3.0.0-r2.tar.gz
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify selected qualification run and source revision
+        shell: bash
+        env:
+          QUALIFIED_RUN_ID: ${{ inputs.qualified_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$QUALIFIED_RUN_ID" =~ ^[0-9]+$ ]]
+          test "$(gh run view "$QUALIFIED_RUN_ID" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)" = success
+          test "$(gh run view "$QUALIFIED_RUN_ID" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)" = "$VIX_SOURCE_SHA"
+          test "$(git rev-parse "$VIX_SOURCE_SHA^{commit}")" = "$VIX_SOURCE_SHA"
+          test "$(git ls-tree "$VIX_SOURCE_SHA" modules/cli | awk '{print $3}')" = \
+            '076a8be52e91219d7ed5425770acf73f28750440'
+      - uses: actions/download-artifact@v6
+        with:
+          run-id: ${{ inputs.qualified_run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          name: vix-complete-qualified-set
+          path: candidates
+      - name: Build the qualified CLI release signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          for source in /etc/apt/sources.list.d/*microsoft*; do
+            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
+          done
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build build-essential \
+            libssl-dev zlib1g-dev libsqlite3-dev libbrotli-dev libspdlog-dev \
+            libfmt-dev libcurl4-openssl-dev nlohmann-json3-dev
+          cmake -S modules/cli -B "$RUNNER_TEMP/release-tool-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DVIX_CLI_BUILD_TESTS=OFF \
+            -DVIX_REQUESTS_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
+            -DVIX_CORE_WITH_UI=OFF -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF
+          cmake --build "$RUNNER_TEMP/release-tool-build" --target vix_release_tool --parallel 2
+      - name: Verify, sign, replace, download and promote
+        shell: bash
+        env:
+          VIX_RELEASE_TOOL: ${{ runner.temp }}/release-tool-build/vix-release-tool
+        run: bash scripts/publish_complete_release.sh

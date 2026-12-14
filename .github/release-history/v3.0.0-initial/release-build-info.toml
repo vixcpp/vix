@@ -1,0 +1,10 @@
+format = 1
+release = "v3.0.0"
+candidate = "v3.0.0"
+source_ref = "refs/tags/v3.0.0"
+source_sha = "fa7bbb0153c202f32dbd1630473c537d0ac762c8"
+cli_version = "3.0.0"
+host = "x86_64-linux-gnu"
+root = "fa7bbb0153c202f32dbd1630473c537d0ac762c8"
+cli = "ce8e3498f4e5565a277138705fa33293d43ab9d0"
+sdk = "3.0.0"

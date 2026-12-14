@@ -1,0 +1,43 @@
+format = 1
+generation = "current"
+version = "3.0.0"
+channel = "stable"
+sequence = 192
+
+[[artifact]]
+id = "host-x86_64-linux-gnu"
+host = "x86_64-linux-gnu"
+location = "https://github.com/vixcpp/vix/releases/download/v3.0.0/vix-x86_64-linux-gnu-3.0.0.tar.gz"
+archive = "tar.gz"
+digest = "sha256:20871d7d4c9bff404e77bd2e18520cfb778785a870cf4e5076a74f9fe62bd260"
+size = 12681469
+
+[[component]]
+id = "android-arm64-v8a-api21"
+kind = "target-sdk"
+target = "android-arm64-v8a-api21"
+location = "https://github.com/vixcpp/vix/releases/download/v3.0.0/vix-sdk-android-arm64-v8a-api21-3.0.0.tar.gz"
+archive = "tar.gz"
+digest = "sha256:fe531da894ada11379512a63e1c4005f12b74d1f1753977d907a5764605ce97a"
+size = 2755551
+install-path = "target-sdks"
+
+[[component]]
+id = "android-x86_64-api21"
+kind = "target-sdk"
+target = "android-x86_64-api21"
+location = "https://github.com/vixcpp/vix/releases/download/v3.0.0/vix-sdk-android-x86_64-api21-3.0.0.tar.gz"
+archive = "tar.gz"
+digest = "sha256:83615873e56089e99990da24970a4bdef98d06257ad2eceed4a5cb4efb1c7aec"
+size = 2608828
+install-path = "target-sdks"
+
+[[component]]
+id = "wasm32-wasip2"
+kind = "target-sdk"
+target = "wasm32-wasip2"
+location = "https://github.com/vixcpp/vix/releases/download/v3.0.0/vix-sdk-wasm32-wasip2-3.0.0.tar.gz"
+archive = "tar.gz"
+digest = "sha256:97ccdce9f9a07da60f9d2f7d59b65c7f393fbbc7550f9e9c25238fd99961207f"
+size = 736023
+install-path = "target-sdks"
