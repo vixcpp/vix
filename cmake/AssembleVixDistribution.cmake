@@ -24,6 +24,9 @@ endif()
 if (NOT IS_DIRECTORY "${VIX_SDK_PREFIX}/include" OR NOT IS_DIRECTORY "${VIX_SDK_PREFIX}/lib/cmake/Vix")
   message(FATAL_ERROR "VIX_SDK_PREFIX must be an installed canonical Vix SDK prefix")
 endif()
+if (NOT EXISTS "${VIX_SDK_PREFIX}/share/vix/native-sdk-usage.json")
+  message(FATAL_ERROR "Installed Vix SDK is missing native usage metadata")
+endif()
 foreach(sdk_config VixConfig.cmake VixConfigVersion.cmake VixTargets.cmake)
   if (NOT EXISTS "${VIX_SDK_PREFIX}/lib/cmake/Vix/${sdk_config}")
     message(FATAL_ERROR "Canonical SDK package file is missing: ${sdk_config}")
@@ -59,10 +62,12 @@ file(CHMOD "${VIX_OUTPUT_ROOT}/bin/vix"
   PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 file(COPY "${VIX_SDK_PREFIX}/include/" DESTINATION "${VIX_OUTPUT_ROOT}/include")
 file(COPY "${VIX_SDK_PREFIX}/lib/cmake/Vix/" DESTINATION "${VIX_OUTPUT_ROOT}/lib/cmake/Vix")
+configure_file("${VIX_SDK_PREFIX}/share/vix/native-sdk-usage.json"
+  "${VIX_OUTPUT_ROOT}/share/vix/native-sdk-usage.json" COPYONLY)
 # Bundle every library referenced by the installed export, not just a caller's
 # hand-maintained list. This keeps the archive's relocatable CMake metadata and
 # its actual link artifacts in sync as canonical domains are added.
-file(GLOB _vix_export_files "${VIX_SDK_PREFIX}/lib/cmake/Vix/VixTargets*.cmake")
+file(GLOB _vix_export_files "${VIX_SDK_PREFIX}/lib/cmake/Vix/Vix*Targets*.cmake")
 if (NOT _vix_export_files)
   message(FATAL_ERROR "Canonical SDK export contains no VixTargets files")
 endif()

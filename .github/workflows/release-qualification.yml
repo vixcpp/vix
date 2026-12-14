@@ -431,17 +431,48 @@ jobs:
             build-essential cmake ninja-build pkg-config git patchelf binutils \
             nlohmann-json3-dev libssl-dev zlib1g-dev libsqlite3-dev \
             libbrotli-dev libspdlog-dev libfmt-dev libcurl4-openssl-dev
+      - name: Provision verified managed OpenSSL for the complete host SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/openssl-3.5.9.tar.gz"
+          curl --fail --location --silent --show-error \
+            https://www.openssl.org/source/openssl-3.5.9.tar.gz \
+            --output "$archive"
+          echo '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a  '"$archive" \
+            | sha256sum --check --status
+          tar -xf "$archive" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/openssl-3.5.9"
+          ./config shared no-tests --prefix="$RUNNER_TEMP/vix-sdk" --libdir=lib
+          make -j2
+          make install_sw
+          echo "OPENSSL_ROOT_DIR=$RUNNER_TEMP/vix-sdk" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/vix-sdk/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
       - name: Configure, build, and install canonical SDK at release version
         shell: bash
         run: |
           set -euo pipefail
           cmake -S . -B sdk-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_TESTS=OFF \
-            -DVIX_ENABLE_INSTALL=ON -DVIX_ENABLE_WARNINGS=ON
-          cmake --build sdk-build --target vix_canonical_architecture --parallel 2
+            -DVIX_ENABLE_INSTALL=ON -DVIX_ENABLE_WARNINGS=ON \
+            -DVIX_BUILD_HTTP_EXPERIMENTAL=ON -DVIX_INSTALL_HTTP_EXPERIMENTAL=ON \
+            -DVIX_BUILD_TLS_EXPERIMENTAL=ON -DVIX_INSTALL_TLS_EXPERIMENTAL=ON \
+            -DVIX_BUILD_HTTP_TLS_EXPERIMENTAL=ON -DVIX_INSTALL_HTTP_TLS_EXPERIMENTAL=ON \
+            -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DOPENSSL_USE_STATIC_LIBS=FALSE
+          cmake --build sdk-build --parallel 2
           cmake --install sdk-build --prefix "$RUNNER_TEMP/vix-sdk"
           grep -F "set(PACKAGE_VERSION \"$RELEASE_VERSION\")" \
             "$RUNNER_TEMP/vix-sdk/lib/cmake/Vix/VixConfigVersion.cmake"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          metadata = json.loads((Path(os.environ['RUNNER_TEMP']) /
+            'vix-sdk/share/vix/native-sdk-usage.json').read_text())
+          required = {'Standard', 'Files', 'Process', 'Network', 'Concurrency', 'TLS', 'HTTP', 'HTTPS'}
+          assert set(metadata['components']) == required
+          assert set(metadata['managed']) == {'OpenSSL::SSL', 'OpenSSL::Crypto'}
+          PY
       - name: Configure, build, and validate release CLI components
         shell: bash
         run: |
@@ -451,7 +482,8 @@ jobs:
             -DVIX_REQUESTS_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
             -DVIX_CORE_WITH_UI=OFF -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
             -DVIX_INSTALLER_TRUST_STORE_FILE="$RUNNER_TEMP/vix-provision/releases.toml" \
-            -DVIX_INSTALLER_SOURCE_CONFIG_FILE="$RUNNER_TEMP/vix-provision/source.toml"
+            -DVIX_INSTALLER_SOURCE_CONFIG_FILE="$RUNNER_TEMP/vix-provision/source.toml" \
+            -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
           cmake --build cli-build --target vix_cli vix_installer vix_release_tool --parallel 2
           cli-build/vix --version | tee "$RUNNER_TEMP/package-cli-version.txt"
           sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$RUNNER_TEMP/package-cli-version.txt" \
@@ -485,8 +517,12 @@ jobs:
           installer_runtime_list="$(IFS=';'; printf '%s' "${installer_runtime_libs[*]}")"
           runtime_license_dir="$RUNNER_TEMP/vix-runtime-licenses"
           mkdir -p "$runtime_license_dir"
+          cp "$RUNNER_TEMP/openssl-3.5.9/LICENSE.txt" "$runtime_license_dir/openssl-3.5.9.copyright"
           for library in "${cli_runtime_libs[@]}" "${installer_runtime_libs[@]}"; do
             resolved_library="$(readlink -f "$library")"
+            if [[ "$resolved_library" == "$OPENSSL_ROOT_DIR/lib/"* ]]; then
+              continue
+            fi
             owner_line="$(dpkg-query -S "$resolved_library" 2>/dev/null | sed -n '1{s/: .*//;p;}')"
             test -n "$owner_line" || {
               echo "Cannot identify the package owning bundled runtime library $library" >&2
@@ -505,7 +541,7 @@ jobs:
           cmake -DVIX_CLI_BINARY="$GITHUB_WORKSPACE/cli-build/vix" \
             -DVIX_INSTALLER_BINARY="$GITHUB_WORKSPACE/cli-build/vix-installer" \
             -DVIX_SDK_PREFIX="$RUNNER_TEMP/vix-sdk" \
-            -DVIX_SDK_LIBRARIES="$RUNNER_TEMP/vix-sdk/lib/libvix_concurrency.a;$RUNNER_TEMP/vix-sdk/lib/libvix_files.a;$RUNNER_TEMP/vix-sdk/lib/libvix_process.a;$RUNNER_TEMP/vix-sdk/lib/libvix_network.a" \
+            -DVIX_SDK_LIBRARIES="$RUNNER_TEMP/vix-sdk/lib/libvix_concurrency.a;$RUNNER_TEMP/vix-sdk/lib/libvix_files.a;$RUNNER_TEMP/vix-sdk/lib/libvix_process.a;$RUNNER_TEMP/vix-sdk/lib/libvix_network.a;$RUNNER_TEMP/vix-sdk/lib/libssl.so;$RUNNER_TEMP/vix-sdk/lib/libcrypto.so" \
             "-DVIX_CLI_RUNTIME_LIBRARIES=$cli_runtime_list" \
             "-DVIX_INSTALLER_RUNTIME_LIBRARIES=$installer_runtime_list" \
             "-DVIX_RUNTIME_LICENSE_FILES=$runtime_license_list" \
@@ -515,13 +551,22 @@ jobs:
             -DVIX_BOOTSTRAP_OUTPUT_ROOT="$RUNNER_TEMP/vix-bootstrap-tree" \
             -P cmake/AssembleVixDistribution.cmake
           cp cli-build/vix-release-tool dist/vix-release-tool
+          mkdir -p dist/tool-runtime
+          cp "$OPENSSL_ROOT_DIR/lib/libcrypto.so.3" dist/tool-runtime/libcrypto.so.3
+          patchelf --set-rpath '$ORIGIN/tool-runtime' dist/vix-release-tool
           patchelf --set-rpath '$ORIGIN/../lib' "$RUNNER_TEMP/vix-release-tree/bin/vix"
           patchelf --set-rpath '$ORIGIN/../lib' "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer"
           mkdir -p "$RUNNER_TEMP/vix-release-tree/lib" "$RUNNER_TEMP/vix-bootstrap-tree/lib"
           for library in "${cli_runtime_libs[@]}"; do
+            if [[ "$(readlink -f "$library")" == "$OPENSSL_ROOT_DIR/lib/"* ]]; then
+              continue
+            fi
             patchelf --set-rpath '$ORIGIN' "$RUNNER_TEMP/vix-release-tree/lib/$(basename "$library")"
           done
           for library in "${installer_runtime_libs[@]}"; do
+            if [[ "$(readlink -f "$library")" == "$OPENSSL_ROOT_DIR/lib/"* ]]; then
+              continue
+            fi
             patchelf --set-rpath '$ORIGIN' "$RUNNER_TEMP/vix-bootstrap-tree/lib/$(basename "$library")"
           done
           test -f "$RUNNER_TEMP/vix-release-tree/share/doc/vix/README.md"
@@ -538,8 +583,8 @@ jobs:
           test -f "$RUNNER_TEMP/vix-release-tree/share/completions/fish/vix.fish"
           readelf -h "$RUNNER_TEMP/vix-release-tree/bin/vix" | grep -F 'Advanced Micro Devices X86-64'
           readelf -h "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer" | grep -F 'Advanced Micro Devices X86-64'
-          ldd "$RUNNER_TEMP/vix-release-tree/bin/vix" | tee -a dist/staged-runtime-check.txt
-          ldd "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer" | tee -a dist/staged-runtime-check.txt
+          env -u LD_LIBRARY_PATH ldd "$RUNNER_TEMP/vix-release-tree/bin/vix" | tee -a dist/staged-runtime-check.txt
+          env -u LD_LIBRARY_PATH ldd "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer" | tee -a dist/staged-runtime-check.txt
           if grep -F 'not found' dist/staged-runtime-check.txt; then
             echo "Staged distribution has unresolved runtime libraries." >&2
             exit 1
@@ -552,7 +597,7 @@ jobs:
             local line soname arrow resolved remainder resolved_path
             local failed=0
             canonical_bundle_dir="$(realpath -e -- "$bundled_lib_dir")"
-            dependencies="$(ldd "$executable")"
+            dependencies="$(env -u LD_LIBRARY_PATH ldd "$executable")"
             while IFS= read -r line; do
               read -r soname arrow resolved remainder <<< "$line"
               [[ "${arrow:-}" == "=>" ]] || continue
@@ -601,7 +646,7 @@ jobs:
           (cd dist && sha256sum "$host_archive" \
             "$bootstrap_archive" release-build-info.toml > SHA256SUMS)
           (cd dist && sha256sum "$host_archive" \
-            "$bootstrap_archive" vix-release-tool \
+            "$bootstrap_archive" vix-release-tool tool-runtime/libcrypto.so.3 \
             release-build-info.toml > QUALIFIED-SHA256SUMS)
           test -s "dist/$host_archive"
           test -s "dist/$bootstrap_archive"
@@ -614,6 +659,7 @@ jobs:
             dist/vix-x86_64-linux-gnu-*.tar.gz
             dist/vix-installer-x86_64-linux-gnu-*.tar.gz
             dist/vix-release-tool
+            dist/tool-runtime/libcrypto.so.3
             dist/release-build-info.toml
             dist/SHA256SUMS
             dist/QUALIFIED-SHA256SUMS
@@ -646,6 +692,7 @@ jobs:
             dist/vix-x86_64-linux-gnu-*.tar.gz
             dist/vix-installer-x86_64-linux-gnu-*.tar.gz
             dist/vix-release-tool
+            dist/tool-runtime/libcrypto.so.3
             dist/release-build-info.toml
 
   verify-extracted-archive-and-sdk:
@@ -659,6 +706,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          submodules: recursive
           persist-credentials: false
       - uses: actions/download-artifact@v6
         with:
@@ -708,6 +756,7 @@ jobs:
           mkdir -p "$fresh"
           tar -xzf "$host_archive" -C "$fresh"
           test -x "$fresh/bin/vix"
+          test -s "$fresh/share/vix/native-sdk-usage.json"
           cmp "$fresh/share/vix/release-build-info.toml" dist/release-build-info.toml
           grep -Fx "cli_version = \"$release_version\"" dist/release-build-info.toml
           grep -Fx "sdk = \"$release_version\"" dist/release-build-info.toml
@@ -767,6 +816,14 @@ jobs:
           cmake --build "$RUNNER_TEMP/archive-sdk-consumer-build" --parallel 2
           PATH="$RUNNER_TEMP/vix-extracted-clean/bin:$PATH" \
             "$RUNNER_TEMP/archive-sdk-consumer-build/vix_distribution_archive_consumer"
+      - name: Qualify native CLI consumption of every component from the extracted distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -u LD_LIBRARY_PATH python3 modules/cli/tests/NativeStandaloneSdkWorkflowTest.py \
+            --cli "$RUNNER_TEMP/vix-extracted-clean/bin/vix" \
+            --sdk "$RUNNER_TEMP/vix-extracted-clean" \
+            --artifacts "$RUNNER_TEMP/standalone-sdk-qualification"
       - name: Validate extracted bootstrap provisioning locally
         shell: bash
         run: |
