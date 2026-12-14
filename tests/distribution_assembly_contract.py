@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 
 def write(path: Path, content: str = "fixture\n") -> None:
@@ -32,12 +33,12 @@ def assemble(root: Path, fixture: Path, output: Path, version: str) -> subproces
 def main() -> None:
     root = Path(sys.argv[1]).resolve()
     sys.path.insert(0, str(root / "scripts"))
-    from build_complete_host import is_windows_crt_apiset
-    assert is_windows_crt_apiset("api-ms-win-crt-runtime-l1-1-0.dll")
-    assert is_windows_crt_apiset("api-ms-win-crt-heap-l1-1-0.dll")
-    assert not is_windows_crt_apiset("zlib1.dll")
-    assert not is_windows_crt_apiset("api-ms-win-other-runtime-l1-1-0.dll")
-    assert not is_windows_crt_apiset("api-ms-win-crt-runtime-l1-1-0.dll/escape")
+    import build_complete_host as host
+    assert host.is_windows_crt_apiset("api-ms-win-crt-runtime-l1-1-0.dll")
+    assert host.is_windows_crt_apiset("api-ms-win-crt-heap-l1-1-0.dll")
+    assert not host.is_windows_crt_apiset("zlib1.dll")
+    assert not host.is_windows_crt_apiset("api-ms-win-other-runtime-l1-1-0.dll")
+    assert not host.is_windows_crt_apiset("api-ms-win-crt-runtime-l1-1-0.dll/escape")
     with tempfile.TemporaryDirectory(prefix="vix-distribution-contract-") as temporary:
         fixture = Path(temporary)
         write(fixture / "vix")
@@ -75,6 +76,77 @@ def main() -> None:
         assert mismatch.returncode != 0 and "identity does not match" in mismatch.stderr
         stale = assemble(root, fixture, output, "3.0.0")
         assert stale.returncode != 0 and "must not exist" in stale.stderr
+
+        # A Visual Studio runner already has the VC runtime in System32.
+        # The complete archive must still choose redistributable DLLs from
+        # the licensed MSVC directory and retain the vcpkg zlib notice.
+        write(fixture / "System32/KERNEL32.dll")
+        write(fixture / "vix.exe")
+        write(fixture / "libz.dll", "verified zlib fixture\n")
+        vcpkg = fixture / "vcpkg"
+        write(vcpkg / "installed/x64-windows/bin/libz.dll", "verified zlib fixture\n")
+        write(vcpkg / "installed/x64-windows/share/zlib/copyright")
+        redist = fixture / "redist/x64/Microsoft.VC143.CRT"
+        write(redist / "MSVCP140.dll")
+        write(redist / "VCRUNTIME140.dll")
+        write(fixture / "openssl-license.txt")
+        imports = {
+            "vix.exe": "libz.dll\nMSVCP140.dll\nKERNEL32.dll\napi-ms-win-crt-heap-l1-1-0.dll\n",
+            "libz.dll": "VCRUNTIME140.dll\n",
+            "MSVCP140.dll": "VCRUNTIME140.dll\n",
+            "VCRUNTIME140.dll": "KERNEL32.dll\n",
+        }
+
+        def fake_dumpbin(*arguments: str) -> str:
+            assert arguments[:2] == ("dumpbin", "/dependents")
+            return imports[Path(arguments[2]).name]
+
+        variables = {"SystemRoot": str(fixture), "VCPKG_ROOT": str(vcpkg),
+                     "VCToolsRedistDir": str(fixture / "redist")}
+        with patch.dict(os.environ, variables), patch.object(host, "run", fake_dumpbin):
+            libraries = host.windows_runtime(fixture / "vix.exe", sdk)
+            assert {library.name for library in libraries} == {
+                "libz.dll", "MSVCP140.dll", "VCRUNTIME140.dll"}
+            with patch.object(host.platform, "system", return_value="Windows"):
+                notices = host.runtime_licenses(libraries, fixture / "openssl-license.txt", sdk)
+            assert root / "cmake/licenses/msvc-runtime-redistribution.txt" in notices
+            assert vcpkg / "installed/x64-windows/share/zlib/copyright" in notices
+            (fixture / "libz.dll").write_text("unverified replacement\n")
+            with patch.object(host.platform, "system", return_value="Windows"):
+                try:
+                    host.runtime_licenses(libraries, fixture / "openssl-license.txt", sdk)
+                except ValueError as error:
+                    assert "differs from the qualified vcpkg binary" in str(error)
+                else:
+                    raise AssertionError("unverified zlib binary was accepted")
+
+        fmt = fixture / "homebrew/fmt"
+        write(fmt / "lib/libfmt.12.dylib")
+        write(sdk / "lib/libssl.3.dylib")
+        other = fixture / "homebrew/unrelated/libother.dylib"
+        write(other)
+
+        def fake_otool(*arguments: str) -> str:
+            assert arguments[:2] == ("otool", "-L")
+            return (f"{arguments[2]}:\n"
+                    f"\t{fmt / 'lib/libfmt.12.dylib'} (compatibility version 12.0.0)\n"
+                    f"\t{sdk / 'lib/libssl.3.dylib'} (compatibility version 3.0.0)\n"
+                    "\t/usr/lib/libz.1.dylib (compatibility version 1.0.0)\n")
+
+        with patch.object(host, "run", fake_otool):
+            assert set(host.mac_dependencies(fixture / "vix", sdk, fmt).values()) == {
+                fmt / "lib/libfmt.12.dylib", sdk / "lib/libssl.3.dylib"}
+
+        def unapproved_otool(*arguments: str) -> str:
+            return f"{arguments[2]}:\n\t{other} (compatibility version 1.0.0)\n"
+
+        with patch.object(host, "run", unapproved_otool):
+            try:
+                host.mac_dependencies(fixture / "vix", sdk, fmt)
+            except ValueError as error:
+                assert "unapproved macOS runtime dependency" in str(error)
+            else:
+                raise AssertionError("unrelated Homebrew library was accepted")
 
 
 if __name__ == "__main__":

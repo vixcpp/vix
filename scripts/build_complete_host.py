@@ -54,7 +54,7 @@ def linux_runtime(cli: Path) -> list[Path]:
     return sorted(set(dependencies))
 
 
-def mac_dependencies(binary: Path, sdk: Path) -> dict[str, Path]:
+def mac_dependencies(binary: Path, sdk: Path, fmt_prefix: Path) -> dict[str, Path]:
     dependencies = {}
     for line in run("otool", "-L", str(binary)).splitlines()[1:]:
         name = line.strip().split(" (", 1)[0]
@@ -66,7 +66,11 @@ def mac_dependencies(binary: Path, sdk: Path) -> dict[str, Path]:
             candidate = sdk / "lib" / Path(name).name
         else:
             candidate = Path(name)
-        if not candidate.is_file() or not candidate.resolve().is_relative_to(sdk.resolve()):
+        approved_sdk = candidate.resolve().is_relative_to(sdk.resolve()) if candidate.is_file() else False
+        approved_fmt = (candidate.is_file() and
+                        candidate.resolve().is_relative_to(fmt_prefix.resolve()) and
+                        re.fullmatch(r"libfmt(?:\.\d+)*\.dylib", candidate.name) is not None)
+        if not (approved_sdk or approved_fmt):
             raise ValueError(f"unapproved macOS runtime dependency: {name}")
         dependencies[name] = candidate
     return dependencies
@@ -76,25 +80,51 @@ def is_windows_crt_apiset(name: str) -> bool:
     return re.fullmatch(r"api-ms-win-crt-[a-z0-9-]+-l\d+-\d+-\d+\.dll", name, re.I) is not None
 
 
+def is_windows_vc_runtime(name: str) -> bool:
+    return re.fullmatch(r"(?:msvcp|vcruntime|concrt|vcomp)\d+(?:_\d+)?\.dll", name, re.I) is not None
+
+
+def msvc_redist_file(name: str) -> Path:
+    root = os.environ.get("VCToolsRedistDir")
+    if not root:
+        raise ValueError("MSVC redistributable directory is unavailable")
+    matches = [file for directory in (Path(root) / "x64").glob("Microsoft.VC*.CRT")
+               for file in directory.iterdir() if file.name.casefold() == name.casefold()]
+    if len(matches) != 1:
+        raise ValueError(f"MSVC redistributable file is missing or ambiguous: {name}")
+    return matches[0]
+
+
 def windows_runtime(cli: Path, sdk: Path) -> list[Path]:
     dependencies = []
-    output = run("dumpbin", "/dependents", str(cli))
     system_root = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
     search = [cli.parent, sdk / "bin"]
     vcpkg = os.environ.get("VCPKG_ROOT")
     if vcpkg:
         search += [Path(vcpkg) / "installed/x64-windows/bin"]
-    for name in re.findall(r"^\s*([^\s]+\.dll)\s*$", output, re.I | re.M):
-        # UCRT API-set names are loader contracts on Windows 10+, not files
-        # that must exist under System32. Keep this exception CRT-specific.
-        if is_windows_crt_apiset(name):
+    pending = [cli]
+    seen = set()
+    while pending:
+        binary = pending.pop()
+        if binary.resolve() in seen:
             continue
-        if (system_root / name).is_file():
-            continue
-        match = next((directory / name for directory in search if (directory / name).is_file()), None)
-        if match is None:
-            raise ValueError(f"unresolved Windows CLI runtime dependency: {name}")
-        dependencies.append(match)
+        seen.add(binary.resolve())
+        output = run("dumpbin", "/dependents", str(binary))
+        for name in re.findall(r"^\s*([^\s]+\.dll)\s*$", output, re.I | re.M):
+            # UCRT API-set names are loader contracts on Windows 10+, not
+            # physical System32 files. Keep this exception CRT-specific.
+            if is_windows_crt_apiset(name):
+                continue
+            if is_windows_vc_runtime(name):
+                match = msvc_redist_file(name)
+            elif (system_root / name).is_file():
+                continue
+            else:
+                match = next((directory / name for directory in search if (directory / name).is_file()), None)
+                if match is None:
+                    raise ValueError(f"unresolved Windows CLI runtime dependency: {name}")
+            dependencies.append(match)
+            pending.append(match)
     return sorted(set(dependencies))
 
 
@@ -119,12 +149,21 @@ def runtime_licenses(libraries: list[Path], openssl_license: Path, sdk: Path) ->
     elif platform.system() == "Windows":
         vcpkg = os.environ.get("VCPKG_ROOT")
         for library in libraries:
-            if "zlib" not in library.name.lower() or not vcpkg:
+            if is_windows_vc_runtime(library.name):
+                if library != msvc_redist_file(library.name):
+                    raise ValueError(f"MSVC runtime is not from the redistributable directory: {library}")
+                notices.append(Path(__file__).resolve().parent.parent /
+                               "cmake/licenses/msvc-runtime-redistribution.txt")
+            elif library.name.casefold() == "libz.dll" and vcpkg:
+                original = Path(vcpkg) / "installed/x64-windows/bin/libz.dll"
+                if not original.is_file() or library.read_bytes() != original.read_bytes():
+                    raise ValueError("Windows zlib runtime differs from the qualified vcpkg binary")
+                notice = Path(vcpkg) / "installed/x64-windows/share/zlib/copyright"
+                if not notice.is_file():
+                    raise ValueError("zlib runtime license is missing")
+                notices.append(notice)
+            else:
                 raise ValueError(f"Windows runtime library has no approved license source: {library}")
-            notice = Path(vcpkg) / "installed/x64-windows/share/zlib/copyright"
-            if not notice.is_file():
-                raise ValueError("zlib runtime license is missing")
-            notices.append(notice)
     return sorted(set(notices))
 
 
@@ -165,7 +204,7 @@ def relocate_linux(tree: Path, dependencies: list[Path]) -> None:
             run("patchelf", "--set-rpath", "$ORIGIN", str(target))
 
 
-def relocate_macos(tree: Path, cli: Path, sdk: Path) -> None:
+def relocate_macos(tree: Path, cli: Path, sdk: Path, fmt_prefix: Path) -> None:
     pending = [(cli, tree / "bin/vix", "@executable_path/../lib/")]
     seen = set()
     while pending:
@@ -173,7 +212,7 @@ def relocate_macos(tree: Path, cli: Path, sdk: Path) -> None:
         if target in seen:
             continue
         seen.add(target)
-        for old, dependency in mac_dependencies(source, sdk).items():
+        for old, dependency in mac_dependencies(source, sdk, fmt_prefix).items():
             staged = tree / "lib" / dependency.name
             if not staged.is_file():
                 shutil.copy2(dependency, staged)
@@ -242,14 +281,20 @@ def main() -> None:
     sdk = Path(args.sdk).resolve()
     cli = Path(args.cli).resolve()
     system = platform.system()
+    fmt_prefix = None
     if system == "Linux":
         libraries = linux_runtime(cli)
     elif system == "Windows":
         libraries = windows_runtime(cli, sdk)
     else:
+        fmt_prefix = Path(run("brew", "--prefix", "fmt").strip()).resolve()
         libraries = []
     openssl_license = Path(args.openssl_license).resolve()
     licenses = runtime_licenses(libraries, openssl_license, sdk)
+    if fmt_prefix is not None and any(
+            dependency.resolve().is_relative_to(fmt_prefix)
+            for dependency in mac_dependencies(cli, sdk, fmt_prefix).values()):
+        licenses.append(Path(__file__).resolve().parent.parent / "cmake/licenses/fmt-MIT.txt")
     license_inputs = output / "license-inputs"
     license_inputs.mkdir()
     staged_licenses = []
@@ -280,7 +325,7 @@ def main() -> None:
     if system == "Linux":
         relocate_linux(tree, libraries)
     elif system == "Darwin":
-        relocate_macos(tree, cli, sdk)
+        relocate_macos(tree, cli, sdk, fmt_prefix)
     # Relocation changes the exact library bytes. Regenerate the installed
     # usage contract only after all binary fixups, so direct consumers validate
     # the libraries that are actually inside the archive.
