@@ -64,6 +64,7 @@ jobs:
             gh attestation verify "$target_archive" --repo "$GITHUB_REPOSITORY"
           done
           gh attestation verify dist/vix-release-tool --repo "$GITHUB_REPOSITORY"
+          gh attestation verify dist/tool-runtime/libcrypto.so.3 --repo "$GITHUB_REPOSITORY"
           gh attestation verify dist/release-build-info.toml --repo "$GITHUB_REPOSITORY"
           chmod +x dist/vix-release-tool
           test "$(sed -n 's/^root = "\([^"]*\)"$/\1/p' dist/release-build-info.toml)" = "$GITHUB_SHA"
@@ -80,6 +81,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends libssl-dev zlib1g-dev
           ldd dist/vix-release-tool | tee "$RUNNER_TEMP/release-tool-runtime.txt"
           ! grep -F 'not found' "$RUNNER_TEMP/release-tool-runtime.txt"
+          grep -F "$PWD/dist/tool-runtime/libcrypto.so.3" "$RUNNER_TEMP/release-tool-runtime.txt"
       - name: Require protected production signing inputs
         shell: bash
         env:
