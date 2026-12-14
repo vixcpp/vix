@@ -37,7 +37,7 @@ git submodule status --recursive > "$RUNNER_TEMP/submodules.txt"
 qualified_ref="${VIX_QUALIFIED_REF:-refs/tags/$VIX_RELEASE_TAG}"
 for archive in candidates/*/*.tar.gz candidates/*/*.zip; do
   gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
-    --source-repo "$GITHUB_REPOSITORY" --source-ref "$qualified_ref"
+    --source-ref "$qualified_ref" --source-digest "$VIX_SOURCE_SHA"
 done
 cli_sha="$(git ls-tree "$VIX_SOURCE_SHA" modules/cli | awk '{print $3}')"
 [[ "$cli_sha" =~ ^[0-9a-f]{40}$ ]]
