@@ -1012,8 +1012,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdk_args=()
-          cli_args=()
+          cli_args=(-DVIX_CLI_BUILD_TESTS=OFF)
           if [[ "$RUNNER_OS" == Windows ]]; then
             cli_args+=("-DCMAKE_TOOLCHAIN_FILE=$VIX_VCPKG_TOOLCHAIN" -DVCPKG_TARGET_TRIPLET=x64-windows)
           fi
@@ -1023,11 +1022,11 @@ jobs:
             -DVIX_BUILD_HTTP_EXPERIMENTAL=ON -DVIX_INSTALL_HTTP_EXPERIMENTAL=ON \
             -DVIX_BUILD_TLS_EXPERIMENTAL=ON -DVIX_INSTALL_TLS_EXPERIMENTAL=ON \
             -DVIX_BUILD_HTTP_TLS_EXPERIMENTAL=ON -DVIX_INSTALL_HTTP_TLS_EXPERIMENTAL=ON \
-            "-DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR" "${sdk_args[@]}"
+            "-DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR"
           cmake --build sdk-build --config Release --parallel 2
           cmake --install sdk-build --config Release --prefix "$RUNNER_TEMP/vix-sdk"
           cmake -S modules/cli -B cli-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            "-DVIX_CLI_VERSION=$VIX_RELEASE_VERSION" -DVIX_CLI_BUILD_TESTS=OFF \
+            "-DVIX_CLI_VERSION=$VIX_RELEASE_VERSION" \
             -DVIX_REQUESTS_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
             -DVIX_CORE_WITH_UI=OFF -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
             "-DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR" "${cli_args[@]}"
