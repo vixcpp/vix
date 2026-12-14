@@ -31,6 +31,13 @@ def assemble(root: Path, fixture: Path, output: Path, version: str) -> subproces
 
 def main() -> None:
     root = Path(sys.argv[1]).resolve()
+    sys.path.insert(0, str(root / "scripts"))
+    from build_complete_host import is_windows_crt_apiset
+    assert is_windows_crt_apiset("api-ms-win-crt-runtime-l1-1-0.dll")
+    assert is_windows_crt_apiset("api-ms-win-crt-heap-l1-1-0.dll")
+    assert not is_windows_crt_apiset("zlib1.dll")
+    assert not is_windows_crt_apiset("api-ms-win-other-runtime-l1-1-0.dll")
+    assert not is_windows_crt_apiset("api-ms-win-crt-runtime-l1-1-0.dll/escape")
     with tempfile.TemporaryDirectory(prefix="vix-distribution-contract-") as temporary:
         fixture = Path(temporary)
         write(fixture / "vix")

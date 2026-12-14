@@ -1034,6 +1034,7 @@ jobs:
           cli=cli-build/vix
           if [[ "$RUNNER_OS" == Windows ]]; then cli=cli-build/vix.exe; fi
           "$cli" --version | grep -Fx "vix $VIX_RELEASE_VERSION"
+          if [[ "$RUNNER_OS" == Windows ]]; then dumpbin /dependents "$cli"; fi
       - uses: actions/download-artifact@v6
         with:
           name: vix-qualified-target-sdks

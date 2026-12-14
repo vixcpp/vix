@@ -29,3 +29,5 @@ Before publication, review the exact five archive filenames, byte sizes, SHA-256
 The Downloads catalog must identify the complete archives as primary only after they are actually published and signed. The legacy Linux archive, installer, separate target SDKs, and their verification files must remain available as historical release assets. Existing website source changes are outside this repository and are not performed by this workflow.
 
 Native compilers, system SDKs, Android NDK and WASI SDK are external development prerequisites. Windows managed installation and self-upgrade are not implemented. Automatic upgrade remains experimental; manual extraction does not create a managed installation receipt. No Windows or macOS archive is qualified by local Linux execution alone.
+
+Windows x86_64 qualification uses a Windows Server 2022 runner. The Universal CRT `api-ms-win-crt-*` imports are Windows 10+ API-set contracts, not separately distributed DLL files. Other non-system imports must resolve from the archive or remain explicit platform prerequisites. No claim about older Windows releases follows from this runner result.

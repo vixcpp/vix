@@ -72,6 +72,10 @@ def mac_dependencies(binary: Path, sdk: Path) -> dict[str, Path]:
     return dependencies
 
 
+def is_windows_crt_apiset(name: str) -> bool:
+    return re.fullmatch(r"api-ms-win-crt-[a-z0-9-]+-l\d+-\d+-\d+\.dll", name, re.I) is not None
+
+
 def windows_runtime(cli: Path, sdk: Path) -> list[Path]:
     dependencies = []
     output = run("dumpbin", "/dependents", str(cli))
@@ -81,6 +85,10 @@ def windows_runtime(cli: Path, sdk: Path) -> list[Path]:
     if vcpkg:
         search += [Path(vcpkg) / "installed/x64-windows/bin"]
     for name in re.findall(r"^\s*([^\s]+\.dll)\s*$", output, re.I | re.M):
+        # UCRT API-set names are loader contracts on Windows 10+, not files
+        # that must exist under System32. Keep this exception CRT-specific.
+        if is_windows_crt_apiset(name):
+            continue
         if (system_root / name).is_file():
             continue
         match = next((directory / name for directory in search if (directory / name).is_file()), None)
