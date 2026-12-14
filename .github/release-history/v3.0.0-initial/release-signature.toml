@@ -1,0 +1,4 @@
+format = 1
+algorithm = "ed25519"
+key-id = "vix-release-2026-01"
+signature = "41983ebcac5d4b8d87d69c824ba3a7ec70695c2b4951d10cf8dd8e247b64e29528718d3e5b6788f1d26bcb5fa034ba9ff8a757d182483ec4172e82091fc5ec09"

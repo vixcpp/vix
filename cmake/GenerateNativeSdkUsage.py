@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import subprocess
@@ -31,6 +32,17 @@ COMPONENTS = (
 EXTERNAL = {"Threads::Threads", "OpenSSL::SSL", "OpenSSL::Crypto"}
 
 
+def classify_link_requirement(token: str, components: dict[str, str],
+                              system_name: str) -> tuple[str, str]:
+    if token in components:
+        return "requires", components[token]
+    if token == "Threads::Threads" or (system_name == "Windows" and token in {"ws2_32", "crypt32"}):
+        return "system", token
+    if token in {"OpenSSL::SSL", "OpenSSL::Crypto"}:
+        return "managed", token
+    raise ValueError(f"unknown installed SDK link requirement: {token}")
+
+
 def cache_value(path: Path, name: str) -> str:
     match = re.search(r"^" + re.escape(name) + r":[^=]*=(.*)$", path.read_text(), re.M)
     return match.group(1) if match else ""
@@ -44,8 +56,11 @@ def compiler_value(build: Path, name: str) -> str:
     return match.group(1) if match else ""
 
 
-def libstdcxx_abi(cache: Path) -> str:
-    """Record the libstdc++ dual ABI selected by the SDK build configuration."""
+def standard_library_identity(cache: Path, build: Path) -> tuple[str, str]:
+    """Record the selected C++ library and its ABI where the latter applies."""
+    compiler_id = compiler_value(build, "CMAKE_CXX_COMPILER_ID")
+    if compiler_id == "MSVC":
+        return "msvc", "not-applicable"
     compiler = cache_value(cache, "CMAKE_CXX_COMPILER")
     build_type = cache_value(cache, "CMAKE_BUILD_TYPE").upper()
     flags = cache_value(cache, "CMAKE_CXX_FLAGS")
@@ -60,12 +75,14 @@ def libstdcxx_abi(cache: Path) -> str:
                            env={**os.environ, "LC_ALL": "C"}, check=False)
     if probe.returncode != 0:
         raise ValueError(f"SDK libstdc++ ABI probe failed: {probe.stderr.strip()}")
-    if not re.search(r"^#define __GLIBCXX__ ", probe.stdout, re.M):
-        raise ValueError("native SDK metadata currently requires libstdc++")
-    match = re.search(r"^#define _GLIBCXX_USE_CXX11_ABI ([01])$", probe.stdout, re.M)
-    if not match:
-        raise ValueError("SDK libstdc++ dual ABI could not be identified")
-    return match.group(1)
+    if re.search(r"^#define __GLIBCXX__ ", probe.stdout, re.M):
+        match = re.search(r"^#define _GLIBCXX_USE_CXX11_ABI ([01])$", probe.stdout, re.M)
+        if not match:
+            raise ValueError("SDK libstdc++ dual ABI could not be identified")
+        return "libstdc++", match.group(1)
+    if re.search(r"^#define _LIBCPP_VERSION ", probe.stdout, re.M):
+        return "libc++", "not-applicable"
+    raise ValueError("native SDK C++ standard library could not be identified")
 
 
 def relative(prefix: Path, raw: str) -> str:
@@ -137,6 +154,7 @@ def main() -> None:
         raise ValueError("installed Threads::Threads has usage flags that the native SDK format cannot represent")
 
     names = {entry[2]: entry[0] for entry in available}
+    system_name = cache_value(cache, "CMAKE_SYSTEM_NAME") or platform.system()
     components = {}
     for name, cmake_component, target, status in available:
         row = rows[name]
@@ -154,14 +172,11 @@ def main() -> None:
         dependencies, system, managed = [], [], []
         for raw in split_property(row[7]):
             token = raw.removeprefix("$<LINK_ONLY:").removesuffix(">") if raw.startswith("$<LINK_ONLY:") else raw
-            if token in names:
-                dependencies.append(names[token])
-            elif token == "Threads::Threads":
-                system.append(token)
-            elif token in {"OpenSSL::SSL", "OpenSSL::Crypto"}:
-                managed.append(token)
-            else:
-                raise ValueError(f"unknown installed SDK link requirement: {name}: {raw}")
+            try:
+                category, requirement = classify_link_requirement(token, names, system_name)
+            except ValueError as error:
+                raise ValueError(f"unknown installed SDK link requirement: {name}: {raw}") from error
+            {"requires": dependencies, "system": system, "managed": managed}[category].append(requirement)
         components[name] = {
             "status": status, "cmake_component": cmake_component,
             "cmake_target": target, "kind": kind, "includes": includes,
@@ -183,17 +198,20 @@ def main() -> None:
         managed[_target] = {"library": path,
                             "sha256": hashlib.sha256((prefix / path).read_bytes()).hexdigest(),
                             "runtime": path if Path(path).suffix != ".a" else None}
+    standard_library, library_abi = standard_library_identity(cache, build)
+    architecture = (cache_value(cache, "CMAKE_SYSTEM_PROCESSOR") or platform.machine()).lower()
+    architecture = {"amd64": "x86_64", "arm64": "aarch64"}.get(architecture, architecture)
     metadata = {
         "format": 2, "distribution": args.distribution,
-        "platform": cache_value(cache, "CMAKE_SYSTEM_NAME") or os.uname().sysname,
-        "architecture": cache_value(cache, "CMAKE_SYSTEM_PROCESSOR") or os.uname().machine,
+        "platform": system_name,
+        "architecture": architecture,
         "compiler_id": compiler_value(build, "CMAKE_CXX_COMPILER_ID"),
         "compiler_version": compiler_value(build, "CMAKE_CXX_COMPILER_VERSION"),
         "compiler_target": compiler_value(build, "CMAKE_CXX_COMPILER_TARGET"),
         "binary_abi": compiler_value(build, "CMAKE_CXX_COMPILER_ABI"),
         "library_architecture": compiler_value(build, "CMAKE_CXX_LIBRARY_ARCHITECTURE"),
-        "cxx_standard_library": "libstdc++",
-        "libstdcxx_abi": libstdcxx_abi(cache),
+        "cxx_standard_library": standard_library,
+        "libstdcxx_abi": library_abi,
         "components": components, "managed": managed,
     }
     output = args.output.resolve()

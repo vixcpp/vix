@@ -1,0 +1,14 @@
+Microsoft Visual C++ Runtime redistribution notice
+
+The Windows distribution includes unmodified Microsoft Visual C++ Runtime
+DLLs from the Visual Studio 2022 x64 redistributable directory. Their
+redistribution is subject to the license terms for the licensed Visual
+Studio installation used to build the distribution.
+
+Microsoft's Visual Studio 2022 redistributable file list and deployment
+guidance are available at:
+https://learn.microsoft.com/visualstudio/releases/2022/redistribution
+https://learn.microsoft.com/cpp/windows/determining-which-dlls-to-redistribute
+
+The Universal C Runtime is supplied by Windows 10 and later; its API-set
+contracts are not copied into this distribution.

@@ -151,6 +151,7 @@ endif()
 
 option(VIX_ENABLE_WARNINGS         "Enable strict warnings-as-errors for canonical Vix targets" ON)
 option(VIX_ENABLE_INSTALL          "Enable install/export rules for packaging"                    ON)
+option(VIX_GENERATE_NATIVE_SDK_USAGE "Generate archive-only SDK usage metadata from bundled dependencies" OFF)
 option(VIX_ENABLE_LTO              "Enable IPO/LTO (Release only)"                                OFF)
 option(VIX_MSVC_STATIC_RUNTIME     "Link MSVC runtime statically (/MT)"                           OFF)
 option(VIX_ENABLE_CLANG_TIDY       "Enable clang-tidy if available"                               OFF)
@@ -426,7 +427,18 @@ install(FILES
   "${CMAKE_CURRENT_BINARY_DIR}/VixConfigVersion.cmake"
   DESTINATION "${VIX_INSTALL_CMAKEDIR}"
 )
-if (VIX_ENABLE_INSTALL AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+if (VIX_GENERATE_NATIVE_SDK_USAGE AND NOT VIX_ENABLE_INSTALL)
+  message(FATAL_ERROR "VIX_GENERATE_NATIVE_SDK_USAGE requires VIX_ENABLE_INSTALL=ON")
+endif()
+if (VIX_GENERATE_NATIVE_SDK_USAGE AND CMAKE_CROSSCOMPILING)
+  message(FATAL_ERROR "VIX_GENERATE_NATIVE_SDK_USAGE requires a native SDK build")
+endif()
+if (VIX_GENERATE_NATIVE_SDK_USAGE AND
+    NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
+  message(FATAL_ERROR "VIX_GENERATE_NATIVE_SDK_USAGE is unsupported on this host")
+endif()
+if (VIX_GENERATE_NATIVE_SDK_USAGE AND
+    CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   execute_process(COMMAND git rev-parse HEAD
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
@@ -457,6 +469,23 @@ endif()
   install(CODE "${_vix_native_sdk_install_code}")
 endif()
 if (VIX_BUILD_TESTS)
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_test(NAME vix_complete_distribution_assembly_test
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/tests/distribution_assembly_contract.py"
+      "${CMAKE_SOURCE_DIR}")
+  add_test(NAME vix_complete_release_catalog_test
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/tests/complete_release_catalog_contract.py"
+      "${CMAKE_SOURCE_DIR}")
+  add_test(NAME vix_release_publication_contract_test
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/tests/release_publication_contract.py"
+      "${CMAKE_SOURCE_DIR}")
+  add_test(NAME vix_native_sdk_usage_contract_test
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/tests/native_sdk_usage_contract.py"
+      "${CMAKE_SOURCE_DIR}")
   set(_vix_package_toolchain_file "${CMAKE_TOOLCHAIN_FILE}")
   if (NOT _vix_package_toolchain_file STREQUAL "")
     get_filename_component(_vix_package_toolchain_file "${_vix_package_toolchain_file}" REALPATH

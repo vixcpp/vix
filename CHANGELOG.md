@@ -10,7 +10,9 @@ Vix 3.0.0 brings the Vix Standard, the Files, Process, Network, Concurrency, TLS
 
 The Toolchain builds and runs standalone C++ sources and native `vix.toml` projects. It supports Git and Registry dependencies with reproducible lockfiles, testing and development workflows, and structured diagnostics. External CMake projects and explicitly required CMake-config packages retain their compatibility route.
 
-The initial official host archive targets Linux x86-64 GNU. Separately qualified target SDK archives cover Android arm64-v8a API 21, Android x86-64 API 21, and WASI Preview 2. Their platform toolchains are supplied separately. Windows and macOS source and SDK CI qualification does not imply a published host distribution for those systems.
+Complete native archives are provided for Linux x86-64 GNU, Linux ARM64 GNU, Windows x86-64 MSVC, macOS Intel and macOS Apple Silicon. Each archive includes the native Toolchain and SDK, together with the Android arm64-v8a API 21, Android x86-64 API 21 and WASI Preview 2 target SDKs. Compatible external C++ compilers and platform SDKs remain prerequisites. Developers may extract and relocate an archive without a separate installer. Automatic `vix upgrade` remains experimental.
+
+The initial Linux-only publication was superseded to complete the intended Vix 3.0.0 distribution scope. Developers who downloaded it should replace it with the current complete archive and verify against the current signed release metadata. The original publication identity and verification evidence are retained in [the historical record](.github/release-history/v3.0.0-initial/README.md); its binaries are not identical to the complete distribution.
 
 The release includes SHA-256 inventories, GitHub provenance attestations, and Ed25519-signed release metadata. Verify the archives and signing key using the official Downloads page before installation.
 
