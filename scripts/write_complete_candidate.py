@@ -47,7 +47,7 @@ def archive_members(path: Path) -> dict[str, bytes]:
 
 def field(data: bytes, name: str) -> str:
     """Read one required scalar from our own generated metadata files."""
-    text = data.decode("utf-8")
+    text = data.decode("utf-8").replace("\r\n", "\n")
     matches = re.findall(r'^' + re.escape(name) + r' = (?:"([^"\n]*)"|([0-9]+))$', text, re.M)
     if len(matches) != 1:
         raise ValueError(f"metadata field is missing or duplicated: {name}")
@@ -74,7 +74,7 @@ def inventory(archive: Path, host: str, version: str, source_sha: str,
     native = json.loads(members["share/vix/native-sdk-usage.json"])
     if native.get("distribution") != source_sha:
         raise ValueError("native SDK source revision differs")
-    version_config = members["lib/cmake/Vix/VixConfigVersion.cmake"].decode()
+    version_config = members["lib/cmake/Vix/VixConfigVersion.cmake"].decode().replace("\r\n", "\n")
     if not re.search(r'^set\(PACKAGE_VERSION "' + re.escape(version) + r'"\)$',
                      version_config, re.M):
         raise ValueError("native SDK package version differs")

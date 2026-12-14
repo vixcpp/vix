@@ -28,6 +28,11 @@ def make_archive(path: Path, host: str, version: str, source: str,
         files[f"target-sdks/{target}/lib/cmake/Vix/VixConfig.cmake"] = b"fixture\n"
     if path.suffix == ".zip":
         import zipfile
+        # Native Windows text output may use CRLF. Identity parsing must
+        # still require the exact fields while accepting native line endings.
+        files = {name: (content.replace(b"\n", b"\r\n")
+                        if name.endswith((".toml", ".cmake")) else content)
+                 for name, content in files.items()}
         with zipfile.ZipFile(path, "w") as archive:
             for name, content in files.items():
                 archive.writestr(name, content)
