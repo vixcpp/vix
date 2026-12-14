@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Assemble one native Vix candidate from installed, qualified components.
+
+Run on the native host. The script does not sign or publish an archive.
+"""
+
+import argparse
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import time
+import zipfile
+
+from write_complete_candidate import inventory
+
+
+def run(*arguments: str) -> str:
+    return subprocess.check_output(arguments, text=True, stderr=subprocess.STDOUT)
+
+
+def native_host() -> str:
+    architecture = platform.machine().lower()
+    architecture = {"amd64": "x86_64", "arm64": "aarch64"}.get(architecture, architecture)
+    system = platform.system()
+    if system == "Linux":
+        if not hasattr(os, "confstr") or not os.confstr("CS_GNU_LIBC_VERSION"):
+            raise ValueError("native release host is not GNU/glibc Linux")
+        return f"{architecture}-linux-gnu"
+    if system == "Windows":
+        return f"{architecture}-windows-msvc"
+    if system == "Darwin":
+        return f"{architecture}-macos"
+    raise ValueError(f"unsupported native release host: {system} {architecture}")
+
+
+def linux_runtime(cli: Path) -> list[Path]:
+    system = re.compile(r"^(?:libc|libm|libpthread|libdl|librt|libresolv|ld-linux|linux-vdso)\b")
+    dependencies = []
+    for line in run("ldd", str(cli)).splitlines():
+        if "not found" in line:
+            raise ValueError(f"unresolved CLI runtime dependency: {line.strip()}")
+        match = re.match(r"\s*(\S+)\s+=>\s+(/.+?)\s+\(0x[0-9a-fA-F]+\)", line)
+        if match and not system.match(match[1]):
+            dependencies.append(Path(match[2]))
+    return sorted(set(dependencies))
+
+
+def mac_dependencies(binary: Path, sdk: Path) -> dict[str, Path]:
+    dependencies = {}
+    for line in run("otool", "-L", str(binary)).splitlines()[1:]:
+        name = line.strip().split(" (", 1)[0]
+        if not name or name.startswith(("/usr/lib/", "/System/Library/")):
+            continue
+        if binary.suffix == ".dylib" and Path(name).name == binary.name:
+            continue
+        if name.startswith(("@rpath/", "@loader_path/", "@executable_path/")):
+            candidate = sdk / "lib" / Path(name).name
+        else:
+            candidate = Path(name)
+        if not candidate.is_file() or not candidate.resolve().is_relative_to(sdk.resolve()):
+            raise ValueError(f"unapproved macOS runtime dependency: {name}")
+        dependencies[name] = candidate
+    return dependencies
+
+
+def windows_runtime(cli: Path, sdk: Path) -> list[Path]:
+    dependencies = []
+    output = run("dumpbin", "/dependents", str(cli))
+    system_root = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    search = [cli.parent, sdk / "bin"]
+    vcpkg = os.environ.get("VCPKG_ROOT")
+    if vcpkg:
+        search += [Path(vcpkg) / "installed/x64-windows/bin"]
+    for name in re.findall(r"^\s*([^\s]+\.dll)\s*$", output, re.I | re.M):
+        if (system_root / name).is_file():
+            continue
+        match = next((directory / name for directory in search if (directory / name).is_file()), None)
+        if match is None:
+            raise ValueError(f"unresolved Windows CLI runtime dependency: {name}")
+        dependencies.append(match)
+    return sorted(set(dependencies))
+
+
+def runtime_licenses(libraries: list[Path], openssl_license: Path, sdk: Path) -> list[Path]:
+    if not openssl_license.is_file():
+        raise ValueError("the bundled OpenSSL license is missing")
+    notices = [openssl_license]
+    if platform.system() == "Linux":
+        for library in libraries:
+            resolved = library.resolve()
+            if resolved.is_relative_to(sdk):
+                continue
+            try:
+                owner = run("dpkg-query", "-S", str(resolved)).splitlines()[0].split(": ", 1)[0]
+            except (subprocess.CalledProcessError, IndexError) as error:
+                raise ValueError(f"cannot identify runtime license owner: {library}") from error
+            package = owner.split(":", 1)[0]
+            notice = Path("/usr/share/doc") / package / "copyright"
+            if not notice.is_file():
+                raise ValueError(f"runtime license notice is missing: {package}")
+            notices.append(notice)
+    elif platform.system() == "Windows":
+        vcpkg = os.environ.get("VCPKG_ROOT")
+        for library in libraries:
+            if "zlib" not in library.name.lower() or not vcpkg:
+                raise ValueError(f"Windows runtime library has no approved license source: {library}")
+            notice = Path(vcpkg) / "installed/x64-windows/share/zlib/copyright"
+            if not notice.is_file():
+                raise ValueError("zlib runtime license is missing")
+            notices.append(notice)
+    return sorted(set(notices))
+
+
+def openssl_libraries(sdk: Path) -> list[Path]:
+    if platform.system() == "Linux":
+        names = ("libssl.so", "libcrypto.so")
+    elif platform.system() == "Darwin":
+        names = ("libssl.dylib", "libssl.3.dylib", "libcrypto.dylib", "libcrypto.3.dylib")
+    else:
+        names = ("libssl.lib", "libcrypto.lib")
+    return [sdk / "lib" / name for name in names if (sdk / "lib" / name).is_file()]
+
+
+def tree_digest(root: Path) -> str:
+    result = hashlib.sha256()
+    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root).as_posix()):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            result.update(b"link\0" + relative.encode() + b"\0" + os.readlink(path).encode() + b"\0")
+        elif path.is_file():
+            result.update(b"file\0" + relative.encode() + b"\0")
+            with path.open("rb") as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    result.update(chunk)
+    return result.hexdigest()
+
+
+def relocate_linux(tree: Path, dependencies: list[Path]) -> None:
+    run("patchelf", "--set-rpath", "$ORIGIN/../lib", str(tree / "bin/vix"))
+    for dependency in dependencies:
+        target = tree / "lib" / dependency.name
+        if target.is_file():
+            with target.open("rb") as source:
+                is_elf = source.read(4) == b"\x7fELF"
+        else:
+            is_elf = False
+        if is_elf:
+            run("patchelf", "--set-rpath", "$ORIGIN", str(target))
+
+
+def relocate_macos(tree: Path, cli: Path, sdk: Path) -> None:
+    pending = [(cli, tree / "bin/vix", "@executable_path/../lib/")]
+    seen = set()
+    while pending:
+        source, target, prefix = pending.pop()
+        if target in seen:
+            continue
+        seen.add(target)
+        for old, dependency in mac_dependencies(source, sdk).items():
+            staged = tree / "lib" / dependency.name
+            if not staged.is_file():
+                shutil.copy2(dependency, staged)
+            run("install_name_tool", "-change", old, prefix + dependency.name, str(target))
+            pending.append((dependency, staged, "@loader_path/"))
+        if target.suffix == ".dylib":
+            run("install_name_tool", "-id", "@rpath/" + target.name, str(target))
+
+
+def archive_tree(tree: Path, archive: Path, epoch: int) -> None:
+    paths = sorted(tree.rglob("*"), key=lambda item: item.relative_to(tree).as_posix())
+    if archive.suffix == ".zip":
+        timestamp = time.gmtime(max(epoch, 315532800))[:6]
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED,
+                             compresslevel=9) as output:
+            for path in paths:
+                if path.is_dir():
+                    continue
+                relative = path.relative_to(tree).as_posix()
+                if path.is_symlink():
+                    raise ValueError(f"ZIP distribution contains a symbolic link: {relative}")
+                info = zipfile.ZipInfo(relative, timestamp)
+                info.external_attr = (path.stat().st_mode & 0xffff) << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                output.writestr(info, path.read_bytes())
+    else:
+        with archive.open("wb") as raw:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=epoch) as compressed:
+                with tarfile.open(fileobj=compressed, mode="w") as output:
+                    for path in paths:
+                        relative = path.relative_to(tree).as_posix()
+                        info = output.gettarinfo(str(path), arcname=relative)
+                        info.uid = info.gid = 0
+                        info.uname = info.gname = ""
+                        info.mtime = epoch
+                        if info.issym() and Path(info.linkname).is_absolute():
+                            raise ValueError(f"absolute symbolic link in distribution: {relative}")
+                        if info.isfile():
+                            with path.open("rb") as source:
+                                output.addfile(info, source)
+                        else:
+                            output.addfile(info)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    for name in ("definitions", "host", "version", "source-sha", "cli-sha", "cli",
+                 "sdk", "sdk-build", "targets", "trust", "source-config", "openssl-license",
+                 "output", "source-ref"):
+        parser.add_argument("--" + name, required=True)
+    args = parser.parse_args()
+    if not re.fullmatch(r"[0-9a-f]{40}", args.source_sha) or \
+            not re.fullmatch(r"[0-9a-f]{40}", args.cli_sha):
+        raise ValueError("candidate source revisions must be exact Git object IDs")
+    if not re.fullmatch(r"refs/(?:heads|tags)/[A-Za-z0-9._/-]+", args.source_ref):
+        raise ValueError("candidate source ref is invalid")
+    definitions = json.loads(Path(args.definitions).read_text())
+    host = next((value for value in definitions["hosts"] if value["host"] == args.host), None)
+    if host is None or native_host() != args.host:
+        raise ValueError("candidate must be assembled on its declared native host")
+    output = Path(args.output).resolve()
+    if output.exists():
+        raise ValueError("candidate output must not already exist")
+    output.mkdir(parents=True)
+    tree = output / "tree"
+    sdk = Path(args.sdk).resolve()
+    cli = Path(args.cli).resolve()
+    system = platform.system()
+    if system == "Linux":
+        libraries = linux_runtime(cli)
+    elif system == "Windows":
+        libraries = windows_runtime(cli, sdk)
+    else:
+        libraries = []
+    openssl_license = Path(args.openssl_license).resolve()
+    licenses = runtime_licenses(libraries, openssl_license, sdk)
+    license_inputs = output / "license-inputs"
+    license_inputs.mkdir()
+    staged_licenses = []
+    for notice in licenses:
+        name = "openssl.copyright" if notice == openssl_license else notice.parent.name + ".copyright"
+        destination = license_inputs / name
+        if destination.exists() and destination.read_bytes() != notice.read_bytes():
+            raise ValueError(f"runtime license notice name collides: {name}")
+        shutil.copy2(notice, destination)
+        staged_licenses.append(destination)
+    command = ["cmake", f"-DVIX_CLI_BINARY={cli}", f"-DVIX_SDK_PREFIX={sdk}",
+               "-DVIX_SDK_LIBRARIES=" + ";".join(map(str, openssl_libraries(sdk))),
+               "-DVIX_CLI_RUNTIME_LIBRARIES=" + ";".join(map(str, libraries)),
+               "-DVIX_RUNTIME_LICENSE_FILES=" + ";".join(map(str, staged_licenses)),
+               f"-DVIX_RELEASE_TRUST={Path(args.trust).resolve()}",
+               f"-DVIX_DISTRIBUTION_SOURCE={Path(args.source_config).resolve()}",
+               f"-DVIX_TARGET_SDK_ROOT={Path(args.targets).resolve()}",
+               f"-DVIX_TARGET_SDK_VERSION={args.version}",
+               "-DVIX_TARGET_SDK_TARGETS=" + ";".join(definitions["target_sdks"]),
+               f"-DVIX_OUTPUT_ROOT={tree}", "-P",
+               str(Path(args.definitions).resolve().parent / "AssembleVixDistribution.cmake")]
+    subprocess.run(command, check=True)
+    for target in definitions["target_sdks"]:
+        original = Path(args.targets).resolve() / target
+        bundled = tree / "target-sdks" / target
+        if tree_digest(original) != tree_digest(bundled):
+            raise ValueError(f"bundled target SDK bytes differ: {target}")
+    if system == "Linux":
+        relocate_linux(tree, libraries)
+    elif system == "Darwin":
+        relocate_macos(tree, cli, sdk)
+    # Relocation changes the exact library bytes. Regenerate the installed
+    # usage contract only after all binary fixups, so direct consumers validate
+    # the libraries that are actually inside the archive.
+    run(sys.executable,
+        str(Path(args.definitions).resolve().parent / "GenerateNativeSdkUsage.py"),
+        "--prefix", str(tree), "--sdk-build", str(Path(args.sdk_build).resolve()),
+        "--distribution", args.source_sha,
+        "--output", str(tree / "share/vix/native-sdk-usage.json"))
+    if run(str(tree / "bin" / host["executable"]), "--version").strip() != "vix " + args.version:
+        raise ValueError("staged CLI version differs from the requested release")
+    metadata = tree / "share/vix/release-build-info.toml"
+    metadata.write_text(
+        f'format = 1\nrelease = "v{args.version}-distribution-{args.source_sha[:12]}"\n'
+        f'distribution_revision = "{args.source_sha[:12]}"\nsource_ref = "{args.source_ref}"\n'
+        f'source_sha = "{args.source_sha}"\ncli_version = "{args.version}"\n'
+        f'host = "{args.host}"\nroot = "{args.source_sha}"\n'
+        f'cli = "{args.cli_sha}"\nsdk = "{args.version}"\n')
+    archive = output / f"vix-{args.host}-{args.version}-distribution-{args.source_sha[:12]}.{host['archive']}"
+    epoch = int(run("git", "log", "-1", "--format=%ct").strip())
+    archive_tree(tree, archive, epoch)
+    result = inventory(archive, args.host, args.version, args.source_sha,
+                       host["executable"], definitions["target_sdks"])
+    (output / "candidate.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+
+
+if __name__ == "__main__":
+    main()

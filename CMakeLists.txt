@@ -426,7 +426,8 @@ install(FILES
   "${CMAKE_CURRENT_BINARY_DIR}/VixConfigVersion.cmake"
   DESTINATION "${VIX_INSTALL_CMAKEDIR}"
 )
-if (VIX_ENABLE_INSTALL AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+if (VIX_ENABLE_INSTALL AND NOT CMAKE_CROSSCOMPILING AND
+    CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   execute_process(COMMAND git rev-parse HEAD
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
@@ -457,6 +458,15 @@ endif()
   install(CODE "${_vix_native_sdk_install_code}")
 endif()
 if (VIX_BUILD_TESTS)
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_test(NAME vix_complete_distribution_assembly_test
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/tests/distribution_assembly_contract.py"
+      "${CMAKE_SOURCE_DIR}")
+  add_test(NAME vix_complete_release_catalog_test
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/tests/complete_release_catalog_contract.py"
+      "${CMAKE_SOURCE_DIR}")
   set(_vix_package_toolchain_file "${CMAKE_TOOLCHAIN_FILE}")
   if (NOT _vix_package_toolchain_file STREQUAL "")
     get_filename_component(_vix_package_toolchain_file "${_vix_package_toolchain_file}" REALPATH

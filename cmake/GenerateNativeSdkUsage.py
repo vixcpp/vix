@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import subprocess
@@ -44,8 +45,11 @@ def compiler_value(build: Path, name: str) -> str:
     return match.group(1) if match else ""
 
 
-def libstdcxx_abi(cache: Path) -> str:
-    """Record the libstdc++ dual ABI selected by the SDK build configuration."""
+def standard_library_identity(cache: Path, build: Path) -> tuple[str, str]:
+    """Record the selected C++ library and its ABI where the latter applies."""
+    compiler_id = compiler_value(build, "CMAKE_CXX_COMPILER_ID")
+    if compiler_id == "MSVC":
+        return "msvc", "not-applicable"
     compiler = cache_value(cache, "CMAKE_CXX_COMPILER")
     build_type = cache_value(cache, "CMAKE_BUILD_TYPE").upper()
     flags = cache_value(cache, "CMAKE_CXX_FLAGS")
@@ -60,12 +64,14 @@ def libstdcxx_abi(cache: Path) -> str:
                            env={**os.environ, "LC_ALL": "C"}, check=False)
     if probe.returncode != 0:
         raise ValueError(f"SDK libstdc++ ABI probe failed: {probe.stderr.strip()}")
-    if not re.search(r"^#define __GLIBCXX__ ", probe.stdout, re.M):
-        raise ValueError("native SDK metadata currently requires libstdc++")
-    match = re.search(r"^#define _GLIBCXX_USE_CXX11_ABI ([01])$", probe.stdout, re.M)
-    if not match:
-        raise ValueError("SDK libstdc++ dual ABI could not be identified")
-    return match.group(1)
+    if re.search(r"^#define __GLIBCXX__ ", probe.stdout, re.M):
+        match = re.search(r"^#define _GLIBCXX_USE_CXX11_ABI ([01])$", probe.stdout, re.M)
+        if not match:
+            raise ValueError("SDK libstdc++ dual ABI could not be identified")
+        return "libstdc++", match.group(1)
+    if re.search(r"^#define _LIBCPP_VERSION ", probe.stdout, re.M):
+        return "libc++", "not-applicable"
+    raise ValueError("native SDK C++ standard library could not be identified")
 
 
 def relative(prefix: Path, raw: str) -> str:
@@ -183,17 +189,20 @@ def main() -> None:
         managed[_target] = {"library": path,
                             "sha256": hashlib.sha256((prefix / path).read_bytes()).hexdigest(),
                             "runtime": path if Path(path).suffix != ".a" else None}
+    standard_library, library_abi = standard_library_identity(cache, build)
+    architecture = (cache_value(cache, "CMAKE_SYSTEM_PROCESSOR") or platform.machine()).lower()
+    architecture = {"amd64": "x86_64", "arm64": "aarch64"}.get(architecture, architecture)
     metadata = {
         "format": 2, "distribution": args.distribution,
-        "platform": cache_value(cache, "CMAKE_SYSTEM_NAME") or os.uname().sysname,
-        "architecture": cache_value(cache, "CMAKE_SYSTEM_PROCESSOR") or os.uname().machine,
+        "platform": cache_value(cache, "CMAKE_SYSTEM_NAME") or platform.system(),
+        "architecture": architecture,
         "compiler_id": compiler_value(build, "CMAKE_CXX_COMPILER_ID"),
         "compiler_version": compiler_value(build, "CMAKE_CXX_COMPILER_VERSION"),
         "compiler_target": compiler_value(build, "CMAKE_CXX_COMPILER_TARGET"),
         "binary_abi": compiler_value(build, "CMAKE_CXX_COMPILER_ABI"),
         "library_architecture": compiler_value(build, "CMAKE_CXX_LIBRARY_ARCHITECTURE"),
-        "cxx_standard_library": "libstdc++",
-        "libstdcxx_abi": libstdcxx_abi(cache),
+        "cxx_standard_library": standard_library,
+        "libstdcxx_abi": library_abi,
         "components": components, "managed": managed,
     }
     output = args.output.resolve()
