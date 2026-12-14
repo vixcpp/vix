@@ -47,14 +47,15 @@ def make_archive(path: Path, host: str, version: str, source: str,
 def main() -> None:
     root = Path(sys.argv[1]).resolve()
     sys.path.insert(0, str(root / "scripts"))
-    from complete_release_catalog import load_hosts, prepare
+    from complete_release_catalog import digest, load_hosts, prepare
     from write_complete_candidate import inventory
 
     definition = load_hosts(root / "cmake/ReleaseHosts.json")
     version = "3.0.0"
     source = "a" * 40
     with tempfile.TemporaryDirectory(prefix="vix-complete-catalog-") as temporary:
-        candidates = Path(temporary)
+        candidates = Path(temporary) / "candidates"
+        candidates.mkdir()
         for host in definition["hosts"]:
             identity = host["host"]
             directory = candidates / identity
@@ -65,10 +66,20 @@ def main() -> None:
             metadata = inventory(archive, identity, version, source,
                                  host["executable"], definition["target_sdks"])
             (directory / "candidate.json").write_text(json.dumps(metadata))
-        spec = prepare(definition, candidates, version, source, "v3.0.0", "vixcpp/vix", 2)
+        assets = Path(temporary) / "assets"
+        spec = prepare(definition, candidates, version, source, "v3.0.0", "vixcpp/vix", 2,
+                       assets, {"x86_64-linux-gnu": "vix-x86_64-linux-gnu-3.0.0-r2.tar.gz"})
         assert spec.count("[[artifact]]") == 5
         assert "[[component]]" not in spec
         assert 'archive = "zip"' in spec
+        assert "-distribution-" not in spec
+        assert 'vix-x86_64-linux-gnu-3.0.0-r2.tar.gz' in spec
+        assert len(list(assets.glob("vix-*"))) == 5
+        for host in definition["hosts"]:
+            public_name = ("vix-x86_64-linux-gnu-3.0.0-r2.tar.gz" if host["host"] == "x86_64-linux-gnu"
+                           else f"vix-{host['host']}-{version}.{host['archive']}")
+            assert digest(assets / public_name) == json.loads(
+                (candidates / host["host"] / "candidate.json").read_text())["sha256"]
         missing = candidates / definition["hosts"][-1]["host"]
         missing.rename(candidates / "missing")
         try:

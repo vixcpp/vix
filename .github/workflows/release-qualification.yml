@@ -1090,7 +1090,7 @@ jobs:
           mkdir -p "$provision_root"
           printf 'format = 1\n\n[[trusted-key]]\nkey-id = "%s"\nalgorithm = "ed25519"\npublic-key = "%s"\n' \
             "$RELEASE_KEY_ID" "$RELEASE_PUBLIC_KEY" > "$provision_root/releases.toml"
-          printf 'format = 1\n\n[channels.stable]\nmanifest = "%s/latest/download/release-manifest-complete.toml"\nsignature = "%s/latest/download/release-signature-complete.toml"\n' \
+          printf 'format = 1\n\n[channels.stable]\nmanifest = "%s/latest/download/release-manifest.toml"\nsignature = "%s/latest/download/release-signature.toml"\n' \
             "$RELEASE_BASE_URL" "$RELEASE_BASE_URL" > "$provision_root/source.toml"
       - name: Assemble complete native archive and exact inventory
         shell: bash
