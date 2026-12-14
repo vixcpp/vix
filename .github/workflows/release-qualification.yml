@@ -583,8 +583,8 @@ jobs:
           test -f "$RUNNER_TEMP/vix-release-tree/share/completions/fish/vix.fish"
           readelf -h "$RUNNER_TEMP/vix-release-tree/bin/vix" | grep -F 'Advanced Micro Devices X86-64'
           readelf -h "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer" | grep -F 'Advanced Micro Devices X86-64'
-          ldd "$RUNNER_TEMP/vix-release-tree/bin/vix" | tee -a dist/staged-runtime-check.txt
-          ldd "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer" | tee -a dist/staged-runtime-check.txt
+          env -u LD_LIBRARY_PATH ldd "$RUNNER_TEMP/vix-release-tree/bin/vix" | tee -a dist/staged-runtime-check.txt
+          env -u LD_LIBRARY_PATH ldd "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer" | tee -a dist/staged-runtime-check.txt
           if grep -F 'not found' dist/staged-runtime-check.txt; then
             echo "Staged distribution has unresolved runtime libraries." >&2
             exit 1
@@ -597,7 +597,7 @@ jobs:
             local line soname arrow resolved remainder resolved_path
             local failed=0
             canonical_bundle_dir="$(realpath -e -- "$bundled_lib_dir")"
-            dependencies="$(ldd "$executable")"
+            dependencies="$(env -u LD_LIBRARY_PATH ldd "$executable")"
             while IFS= read -r line; do
               read -r soname arrow resolved remainder <<< "$line"
               [[ "${arrow:-}" == "=>" ]] || continue
