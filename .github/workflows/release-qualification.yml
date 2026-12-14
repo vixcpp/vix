@@ -1046,12 +1046,16 @@ jobs:
           set -euo pipefail
           suffix=""
           if [[ "$GITHUB_REF_TYPE" != tag ]]; then suffix="-candidate-${GITHUB_SHA:0:12}"; fi
+          target_root="$RUNNER_TEMP/vix-targets"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            target_root="$(cygpath -u "$RUNNER_TEMP")/vix-targets"
+          fi
           for target in android-arm64-v8a-api21 android-x86_64-api21 wasm32-wasip2; do
             asset="vix-sdk-${target}-${VIX_RELEASE_VERSION}${suffix}.tar.gz"
             (cd target-assets && sha256sum --check "$asset.sha256")
             gh attestation verify "target-assets/$asset" --repo "$GITHUB_REPOSITORY"
-            mkdir -p "$RUNNER_TEMP/vix-targets/$target"
-            tar -xzf "target-assets/$asset" -C "$RUNNER_TEMP/vix-targets/$target"
+            mkdir -p "$target_root/$target"
+            tar -xzf "target-assets/$asset" -C "$target_root/$target"
           done
       - name: Provision public trust and source configuration
         shell: bash
@@ -1064,11 +1068,15 @@ jobs:
           [[ "$RELEASE_KEY_ID" =~ ^[A-Za-z0-9._-]+$ ]]
           [[ "$RELEASE_PUBLIC_KEY" =~ ^[0-9A-Fa-f]{64}$ ]]
           test "$RELEASE_BASE_URL" = "https://github.com/$GITHUB_REPOSITORY/releases"
-          mkdir -p "$RUNNER_TEMP/vix-provision"
+          provision_root="$RUNNER_TEMP/vix-provision"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            provision_root="$(cygpath -u "$RUNNER_TEMP")/vix-provision"
+          fi
+          mkdir -p "$provision_root"
           printf 'format = 1\n\n[[trusted-key]]\nkey-id = "%s"\nalgorithm = "ed25519"\npublic-key = "%s"\n' \
-            "$RELEASE_KEY_ID" "$RELEASE_PUBLIC_KEY" > "$RUNNER_TEMP/vix-provision/releases.toml"
+            "$RELEASE_KEY_ID" "$RELEASE_PUBLIC_KEY" > "$provision_root/releases.toml"
           printf 'format = 1\n\n[channels.stable]\nmanifest = "%s/latest/download/release-manifest-complete.toml"\nsignature = "%s/latest/download/release-signature-complete.toml"\n' \
-            "$RELEASE_BASE_URL" "$RELEASE_BASE_URL" > "$RUNNER_TEMP/vix-provision/source.toml"
+            "$RELEASE_BASE_URL" "$RELEASE_BASE_URL" > "$provision_root/source.toml"
       - name: Assemble complete native archive and exact inventory
         shell: bash
         run: |

@@ -588,10 +588,12 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DVIX_BUILD_TESTS=OFF \
             -DVIX_BUILD_EXAMPLES=OFF \
-            -DVIX_ENABLE_INSTALL=ON
+            -DVIX_ENABLE_INSTALL=ON \
+            -DVIX_GENERATE_NATIVE_SDK_USAGE=ON
           cmake --build cli-sdk-build --target vix_canonical_architecture --parallel 2
           cmake --install cli-sdk-build --prefix "$RUNNER_TEMP/vix-cli-sdk"
           test -f "$RUNNER_TEMP/vix-cli-sdk/include/vix/Print.hpp"
+          test -s "$RUNNER_TEMP/vix-cli-sdk/share/vix/native-sdk-usage.json"
           echo "VIX_SELECTED_SDK_PREFIX=$RUNNER_TEMP/vix-cli-sdk" >> "$GITHUB_ENV"
           echo "CMAKE_PREFIX_PATH=$RUNNER_TEMP/vix-cli-sdk" >> "$GITHUB_ENV"
       - name: Configure current CLI with its registered tests
