@@ -31,3 +31,5 @@ The Downloads catalog must identify the complete archives as primary only after 
 Native compilers, system SDKs, Android NDK and WASI SDK are external development prerequisites. Windows managed installation and self-upgrade are not implemented. Automatic upgrade remains experimental; manual extraction does not create a managed installation receipt. No Windows or macOS archive is qualified by local Linux execution alone.
 
 Windows x86_64 qualification uses a Windows Server 2022 runner. The Universal CRT `api-ms-win-crt-*` imports are Windows 10+ API-set contracts, not separately distributed DLL files. Other non-system imports must resolve from the archive or remain explicit platform prerequisites. No claim about older Windows releases follows from this runner result.
+
+The macOS packaging build links zlib from the Apple SDK, as the native Network/TLS/HTTP qualification does. It rejects a Homebrew zlib runtime reference so an extracted archive does not depend on the runner's Homebrew prefix. OpenSSL is built into the archive prefix and its runtime libraries are relocated with the CLI.

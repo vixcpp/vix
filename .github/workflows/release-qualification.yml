@@ -967,8 +967,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake ninja zlib sqlite3 brotli spdlog fmt curl nlohmann-json
-          echo "CMAKE_PREFIX_PATH=$(brew --prefix zlib):$(brew --prefix sqlite3):$(brew --prefix brotli):$(brew --prefix spdlog):$(brew --prefix fmt):$(brew --prefix curl)" >> "$GITHUB_ENV"
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake ninja sqlite3 brotli spdlog fmt curl nlohmann-json
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix sqlite3):$(brew --prefix brotli):$(brew --prefix spdlog):$(brew --prefix fmt):$(brew --prefix curl)" >> "$GITHUB_ENV"
       - name: Provision verified OpenSSL 3.5.9 on POSIX
         if: runner.os != 'Windows'
         shell: bash
@@ -1035,6 +1035,13 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then cli=cli-build/vix.exe; fi
           "$cli" --version | grep -Fx "vix $VIX_RELEASE_VERSION"
           if [[ "$RUNNER_OS" == Windows ]]; then dumpbin /dependents "$cli"; fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            otool -L "$cli"
+            if otool -L "$cli" | grep -E '/(opt/homebrew|usr/local)/opt/zlib/'; then
+              echo 'Native macOS CLI unexpectedly depends on Homebrew zlib.' >&2
+              exit 1
+            fi
+          fi
       - uses: actions/download-artifact@v6
         with:
           name: vix-qualified-target-sdks
