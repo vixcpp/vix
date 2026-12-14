@@ -1,27 +1,41 @@
 name: current-vix-release
 
+# The published v3.0.0 tag and its signed Linux release remain unchanged.
+# A complete distribution revision requires a separately reviewed dispatch.
 "on":
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing software release to complete
+        required: true
+        default: v3.0.0
+      publication_plan_approved:
+        description: Enter APPROVE-DISTINCT-3.0.0-ASSETS after reviewing the plan
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: current-vix-release-${{ github.ref }}
+  group: complete-vix-release-${{ inputs.release_tag }}
   cancel-in-progress: false
 
 jobs:
   qualify:
-    name: Required release qualification
+    name: Require all native distributions and target SDKs
     uses: ./.github/workflows/release-qualification.yml
+    with:
+      complete_release_only: true
     permissions:
       contents: read
       id-token: write
       attestations: write
 
   publish:
-    name: Protected signed publication
+    name: Append reviewed, signed complete distribution revision
+    if: >-
+      github.ref == 'refs/heads/next' && inputs.release_tag == 'v3.0.0' &&
+      inputs.publication_plan_approved == 'APPROVE-DISTINCT-3.0.0-ASSETS'
     needs: qualify
     runs-on: ubuntu-24.04
     environment: vix-production-release
@@ -32,57 +46,80 @@ jobs:
       VIX_RELEASE_KEY_ID: ${{ vars.VIX_RELEASE_KEY_ID }}
       VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX: ${{ vars.VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX }}
       VIX_OFFICIAL_RELEASE_BASE_URL: ${{ vars.VIX_OFFICIAL_RELEASE_BASE_URL }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
         with:
+          submodules: recursive
           persist-credentials: false
-      - name: Download immutable release-qualified outputs
-        uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v6
         with:
-          name: vix-release-x86_64-linux-gnu
-          path: dist
-      - name: Download independently qualified target SDK components
-        uses: actions/download-artifact@v6
-        with:
-          name: vix-qualified-target-sdks
-          path: dist/target-sdks
-      - name: Reverify exact candidate digests and provenance
+          name: vix-complete-qualified-set
+          path: candidates
+      - name: Recheck every exact archive and its GitHub provenance
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          (cd dist && sha256sum --check SHA256SUMS)
-          (cd dist && sha256sum --check QUALIFIED-SHA256SUMS)
-          (cd dist/target-sdks && sha256sum --check ./*.sha256)
-          version="${GITHUB_REF_NAME#v}"
-          host_archive="dist/vix-x86_64-linux-gnu-${version}.tar.gz"
-          bootstrap_archive="dist/vix-installer-x86_64-linux-gnu-${version}.tar.gz"
-          gh attestation verify "$host_archive" --repo "$GITHUB_REPOSITORY"
-          gh attestation verify "$bootstrap_archive" --repo "$GITHUB_REPOSITORY"
-          for target_archive in dist/target-sdks/*.tar.gz; do
-            gh attestation verify "$target_archive" --repo "$GITHUB_REPOSITORY"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
+          ! grep -Eq '^[+-U]' "$RUNNER_TEMP/submodules.txt"
+          for archive in candidates/*/*.tar.gz candidates/*/*.zip; do
+            gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY"
           done
-          gh attestation verify dist/vix-release-tool --repo "$GITHUB_REPOSITORY"
-          gh attestation verify dist/tool-runtime/libcrypto.so.3 --repo "$GITHUB_REPOSITORY"
-          gh attestation verify dist/release-build-info.toml --repo "$GITHUB_REPOSITORY"
-          chmod +x dist/vix-release-tool
-          test "$(sed -n 's/^root = "\([^"]*\)"$/\1/p' dist/release-build-info.toml)" = "$GITHUB_SHA"
-          test "$(sed -n 's/^release = "\([^"]*\)"$/\1/p' dist/release-build-info.toml)" = "${GITHUB_REF_NAME}"
-          test "$(sed -n 's/^cli_version = "\([^"]*\)"$/\1/p' dist/release-build-info.toml)" = "${GITHUB_REF_NAME#v}"
-          test "$(sed -n 's/^sdk = "\([^"]*\)"$/\1/p' dist/release-build-info.toml)" = "${GITHUB_REF_NAME#v}"
-          grep -Fx 'host = "x86_64-linux-gnu"' dist/release-build-info.toml
-      - name: Install release metadata tool runtime dependency
+      - name: Preserve existing public assets and reject name collisions
+        shell: bash
         run: |
+          set -euo pipefail
+          gh release view '${{ inputs.release_tag }}' --json isDraft,assets > "$RUNNER_TEMP/existing-release.json"
+          mkdir -p "$RUNNER_TEMP/existing-metadata"
+          gh release download '${{ inputs.release_tag }}' \
+            --pattern release-manifest.toml --pattern release-signature.toml \
+            --dir "$RUNNER_TEMP/existing-metadata"
+          echo '81a09b94a052e02a3ff76818ad484e05f504ef0e5281d4aa536caa507ad3a342  '"$RUNNER_TEMP/existing-metadata/release-manifest.toml" | sha256sum --check
+          echo '4e62b3ff2655f6fa215b5072bd64fdddf39546a4a74af64df77c325a998ae3c2  '"$RUNNER_TEMP/existing-metadata/release-signature.toml" | sha256sum --check
+          previous_sequence="$(sed -n 's/^sequence = \([0-9]*\)$/\1/p' "$RUNNER_TEMP/existing-metadata/release-manifest.toml")"
+          [[ "$previous_sequence" =~ ^[0-9]+$ ]]
+          sequence="$((previous_sequence + 1))"
+          python3 - "$RUNNER_TEMP/existing-release.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          release = json.loads(Path(sys.argv[1]).read_text())
+          if release['isDraft']:
+              raise SystemExit('the existing release must already be published')
+          existing = {asset['name'] for asset in release['assets']}
+          required = {'release-manifest-complete.toml', 'release-signature-complete.toml',
+                      'SHA256SUMS-COMPLETE'}
+          required.update(path.name for path in Path('candidates').glob('*/*.tar.gz'))
+          required.update(path.name for path in Path('candidates').glob('*/*.zip'))
+          collisions = existing & required
+          if collisions:
+              raise SystemExit(f'public asset identity already exists: {sorted(collisions)}')
+          PY
+          version="${{ inputs.release_tag }}"
+          version="${version#v}"
+          python3 scripts/complete_release_catalog.py \
+            --definitions cmake/ReleaseHosts.json --candidates candidates \
+            --version "$version" --source-sha "$GITHUB_SHA" \
+            --release-tag "v$version" --repository "$GITHUB_REPOSITORY" \
+            --sequence "$sequence" --output candidates/release-spec.toml
+      - name: Build signer from the qualified CLI source
+        shell: bash
+        run: |
+          set -euo pipefail
           for source in /etc/apt/sources.list.d/*microsoft*; do
             if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
           done
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libssl-dev zlib1g-dev
-          ldd dist/vix-release-tool | tee "$RUNNER_TEMP/release-tool-runtime.txt"
-          ! grep -F 'not found' "$RUNNER_TEMP/release-tool-runtime.txt"
-          grep -F "$PWD/dist/tool-runtime/libcrypto.so.3" "$RUNNER_TEMP/release-tool-runtime.txt"
-      - name: Require protected production signing inputs
+          sudo apt-get install -y --no-install-recommends cmake ninja-build build-essential \
+            libssl-dev zlib1g-dev libsqlite3-dev libbrotli-dev libspdlog-dev \
+            libfmt-dev libcurl4-openssl-dev nlohmann-json3-dev
+          cmake -S modules/cli -B "$RUNNER_TEMP/release-tool-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DVIX_CLI_BUILD_TESTS=OFF \
+            -DVIX_REQUESTS_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
+            -DVIX_CORE_WITH_UI=OFF -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF
+          cmake --build "$RUNNER_TEMP/release-tool-build" --target vix_release_tool --parallel 2
+      - name: Sign and verify in the protected publication environment
         shell: bash
         env:
           VIX_RELEASE_SIGNING_KEY_HEX: ${{ secrets.VIX_RELEASE_SIGNING_KEY_HEX }}
@@ -92,69 +129,29 @@ jobs:
           [[ "$VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX" =~ ^[0-9A-Fa-f]{64}$ ]]
           test "$VIX_OFFICIAL_RELEASE_BASE_URL" = "https://github.com/$GITHUB_REPOSITORY/releases"
           test -n "${VIX_RELEASE_SIGNING_KEY_HEX:-}"
-      - name: Sign the qualified archive metadata in the protected environment
-        shell: bash
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-          VIX_RELEASE_SIGNING_KEY_HEX: ${{ secrets.VIX_RELEASE_SIGNING_KEY_HEX }}
-        run: |
-          set -euo pipefail
-          version="${RELEASE_TAG#v}"
-          mkdir -p "$RUNNER_TEMP/vix-signing"
           printf 'format = 1\n\n[[trusted-key]]\nkey-id = "%s"\nalgorithm = "ed25519"\npublic-key = "%s"\n' \
-            "$VIX_RELEASE_KEY_ID" "$VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX" \
-            > "$RUNNER_TEMP/vix-signing/releases.toml"
-          export VIX_RELEASE_TRUST_FILE="$RUNNER_TEMP/vix-signing/releases.toml"
-          {
-            printf 'version = "%s"\nchannel = "stable"\nsequence = %s\n\n' "$version" "${GITHUB_RUN_NUMBER}"
-            printf '[[artifact]]\nid = "host-x86_64-linux-gnu"\nhost = "x86_64-linux-gnu"\n'
-            host_archive="vix-x86_64-linux-gnu-${version}.tar.gz"
-            printf 'location = "https://github.com/%s/releases/download/%s/%s"\narchive = "tar.gz"\nfile = "%s"\n\n' \
-              "$GITHUB_REPOSITORY" "$RELEASE_TAG" "$host_archive" "$host_archive"
-            for target in android-arm64-v8a-api21 android-x86_64-api21 wasm32-wasip2; do
-              asset="vix-sdk-${target}-${version}.tar.gz"
-              test -s "dist/target-sdks/$asset"
-              printf '[[component]]\nid = "%s"\nkind = "target-sdk"\ntarget = "%s"\n' "$target" "$target"
-              printf 'location = "https://github.com/%s/releases/download/%s/%s"\narchive = "tar.gz"\nfile = "target-sdks/%s"\ninstall-path = "target-sdks"\n\n' \
-                "$GITHUB_REPOSITORY" "$RELEASE_TAG" "$asset" "$asset"
-            done
-          } > dist/release-spec.toml
-          (cd dist && ./vix-release-tool --spec release-spec.toml)
-          grep -Fx "version = \"$version\"" dist/release-manifest.toml
-          grep -Fx 'host = "x86_64-linux-gnu"' dist/release-manifest.toml
-          grep -Fx 'target = "wasm32-wasip2"' dist/release-manifest.toml
-          (cd dist && sha256sum --check SHA256SUMS)
-      - name: Prepare versioned release notes
+            "$VIX_RELEASE_KEY_ID" "$VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX" > "$RUNNER_TEMP/release-trust.toml"
+          export VIX_RELEASE_TRUST_FILE="$RUNNER_TEMP/release-trust.toml"
+          (cd candidates && "$RUNNER_TEMP/release-tool-build/vix-release-tool" --spec release-spec.toml)
+          mv candidates/release-manifest.toml candidates/release-manifest-complete.toml
+          mv candidates/release-signature.toml candidates/release-signature-complete.toml
+          (cd candidates && sha256sum */*.tar.gz */*.zip release-manifest-complete.toml \
+            release-signature-complete.toml > SHA256SUMS-COMPLETE)
+          (cd candidates && sha256sum --check SHA256SUMS-COMPLETE)
+      - name: Append distinct assets with the signed manifest last
         shell: bash
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          version="${RELEASE_TAG#v}"
-          test "$(grep -Fxc "## $version" CHANGELOG.md)" -eq 1
-          awk -v heading="## $version" '
-            $0 == heading { in_section=1; next }
-            in_section && /^## / { exit }
-            in_section { print }
-          ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
-          test -s "$RUNNER_TEMP/release-notes.md"
-      - name: Publish all qualified files atomically as a draft before promotion
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          version="${RELEASE_TAG#v}"
-          gh release create "$RELEASE_TAG" --draft --title "Vix $RELEASE_TAG" \
-            --notes-file "$RUNNER_TEMP/release-notes.md"
-          gh release upload "$RELEASE_TAG" \
-            "dist/vix-x86_64-linux-gnu-${version}.tar.gz" \
-            "dist/vix-installer-x86_64-linux-gnu-${version}.tar.gz" \
-            dist/target-sdks/*.tar.gz \
-            dist/target-sdks/*.sha256 \
-            dist/SHA256SUMS dist/release-build-info.toml \
-            dist/release-manifest.toml dist/release-signature.toml \
-            dist/runtime-dependencies-ldd.txt \
-            dist/runtime-dependencies-readelf.txt dist/staged-runtime-check.txt
-          gh release edit "$RELEASE_TAG" --draft=false
+          # No --clobber: original public archive bytes and metadata stay intact.
+          gh release upload '${{ inputs.release_tag }}' candidates/*/*.tar.gz \
+            candidates/*/*.zip candidates/SHA256SUMS-COMPLETE \
+            candidates/release-signature-complete.toml \
+            candidates/release-manifest-complete.toml
+          mkdir -p "$RUNNER_TEMP/verify-published"
+          for asset in candidates/*/*.tar.gz candidates/*/*.zip \
+              candidates/SHA256SUMS-COMPLETE candidates/release-signature-complete.toml \
+              candidates/release-manifest-complete.toml; do
+            gh release download '${{ inputs.release_tag }}' --pattern "$(basename "$asset")" \
+              --dir "$RUNNER_TEMP/verify-published"
+            cmp "$asset" "$RUNNER_TEMP/verify-published/$(basename "$asset")"
+          done

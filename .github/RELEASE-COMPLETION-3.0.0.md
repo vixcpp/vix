@@ -1,0 +1,27 @@
+# Vix 3.0.0 complete distribution revision
+
+Status: preparation only. No complete archive has been published. The owner must review the exact candidate inventory and hosted qualification before dispatching `.github/workflows/release.yml` from `next`.
+
+## Existing public release
+
+The published `v3.0.0` tag points to `fa7bbb0153c202f32dbd1630473c537d0ac762c8`. The public release was published on 2026-12-14. Its signed manifest has sequence 192 and identifies one Linux x86_64 GNU host archive plus three separate target SDK archives. The original host archive has SHA-256 `20871d7d4c9bff404e77bd2e18520cfb778785a870cf4e5076a74f9fe62bd260`. The signed manifest and signature have SHA-256 values `81a09b94a052e02a3ff76818ad484e05f504ef0e5281d4aa536caa507ad3a342` and `4e62b3ff2655f6fa215b5072bd64fdddf39546a4a74af64df77c325a998ae3c2` respectively.
+
+These files and the release tag must remain unchanged. Previously downloaded content and verification metadata retain their original meaning.
+
+## Distinct completion assets
+
+The complete release definition requires five native host archives: Linux GNU x86_64 and ARM64, Windows x86_64 MSVC, and macOS x86_64 and ARM64. Each archive contains the matching CLI and native SDK plus the independently qualified Android ARM64 API 21, Android x86_64 API 21 and WASI Preview 2 target SDKs. The target SDKs remain isolated under `target-sdks/<target>` and are not linked into native programs by default.
+
+Each archive filename includes `distribution-<root source SHA prefix>`. The embedded `release-build-info.toml` records the full root and CLI revisions. This distinguishes new bytes and source provenance from the original Linux archive while retaining the 3.0.0 software version. The additional signed metadata is `release-manifest-complete.toml` and `release-signature-complete.toml`, with a sequence greater than the original 192. The new manifest covers all five complete archives and has no separate downloadable target SDK components. A `SHA256SUMS-COMPLETE` inventory accompanies it.
+
+The protected publication workflow is manual. It requires complete native qualification, independent archive extraction and relocation, SDK consumers, target cross-compilation, candidate inventory validation, GitHub provenance verification, the existing public metadata hashes above, a maintainer-entered approval phrase, and the protected signing environment. It rejects collisions with existing release asset names and never uses `--clobber`. It uploads the signed manifest last, so the new complete channel is not advertised by its distribution source until the asset set has been uploaded.
+
+Uploading to an existing public GitHub release is not atomic. A failed upload could leave some new assets visible without the complete manifest. Such a failure must be repaired without overwriting old assets and reviewed before retry. The workflow does not edit the original tag, original release metadata, old assets, or original release notes.
+
+## Review and publication boundary
+
+Before publication, review the exact five archive filenames, byte sizes, SHA-256 values, source revision, pinned submodule revisions, independent runner results and provenance attestations. Confirm that the production signing key remains available only to the protected release environment. Check whether the existing GitHub release permits additional assets under its current settings. The owner must then decide whether to append the distinct assets to `v3.0.0` using the manual workflow and how to explain the distribution revision in the release notes.
+
+The Downloads catalog must identify the complete archives as primary only after they are actually published and signed. The legacy Linux archive, installer, separate target SDKs, and their verification files must remain available as historical release assets. Existing website source changes are outside this repository and are not performed by this workflow.
+
+Native compilers, system SDKs, Android NDK and WASI SDK are external development prerequisites. Windows managed installation and self-upgrade are not implemented. Automatic upgrade remains experimental; manual extraction does not create a managed installation receipt. No Windows or macOS archive is qualified by local Linux execution alone.

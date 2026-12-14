@@ -6,6 +6,10 @@ name: Vix release qualification
       - next
       - main
   workflow_call:
+    inputs:
+      complete_release_only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,6 +24,7 @@ jobs:
       contents: read
 
   managed-installer-contracts:
+    if: ${{ !inputs.complete_release_only }}
     permissions:
       contents: read
     # Matrix strategy and steps follow.
@@ -327,6 +332,7 @@ jobs:
           if-no-files-found: error
 
   build-qualified-artifact:
+    if: ${{ !inputs.complete_release_only }}
     name: Linux x86_64 GNU host candidate qualification
     runs-on: ubuntu-24.04
     permissions:
@@ -669,6 +675,7 @@ jobs:
           if-no-files-found: error
 
   attest-qualified-artifacts:
+    if: ${{ !inputs.complete_release_only }}
     name: Attest qualified archive and bootstrap provenance
     needs: build-qualified-artifact
     runs-on: ubuntu-24.04
@@ -696,6 +703,7 @@ jobs:
             dist/release-build-info.toml
 
   verify-extracted-archive-and-sdk:
+    if: ${{ !inputs.complete_release_only }}
     name: Fresh-directory archive and installed SDK qualification
     needs: [build-qualified-artifact, attest-qualified-artifacts]
     runs-on: ubuntu-24.04

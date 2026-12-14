@@ -40,7 +40,7 @@ def execute(arguments: list[str], cwd: Path, environment: dict[str, str],
             expected_status: int = 0) -> str:
     result = subprocess.run(arguments, cwd=cwd, env=environment, text=True,
                             capture_output=True, timeout=180)
-    if (result.returncode == 0) != (expected_status == 0):
+    if result.returncode != expected_status:
         raise RuntimeError(f"command status {result.returncode}: {arguments}: {result.stdout} {result.stderr}")
     return result.stdout + result.stderr
 
@@ -88,6 +88,16 @@ def qualify(prefix: Path, host: dict, version: str, source_root: Path) -> None:
         output = execute([str(executable), "run", str(source)], work, environment)
         if "Vix archive consumer" not in output:
             raise ValueError("standalone archive consumer did not execute")
+        project = work / "native-project"
+        execute([str(executable), "new", str(project)], work, environment)
+        execute([str(executable), "build"], project, environment)
+        execute([str(executable), "run"], project, environment)
+        execute([str(executable), "test", "--list"], project, environment)
+        initialized = work / "initialized-project"
+        initialized.mkdir()
+        execute([str(executable), "init"], initialized, environment)
+        if not (initialized / "vix.toml").is_file():
+            raise ValueError("archive-based project initialization did not create a manifest")
         cmake_build = work / "cmake build"
         execute(["cmake", "-S", str(source_root / "tests/distribution_archive_consumer"),
                  "-B", str(cmake_build), "-G", "Ninja",
@@ -99,6 +109,17 @@ def qualify(prefix: Path, host: dict, version: str, source_root: Path) -> None:
         consumer_environment = dict(environment)
         consumer_environment["PATH"] = str(prefix / "bin") + os.pathsep + environment.get("PATH", "")
         execute([str(consumer)], work, consumer_environment)
+        for fixture, binary in (("sdk_http_consumer", "vix_http_installed_consumer"),
+                                ("sdk_tls_consumer", "vix_tls_package_consumer"),
+                                ("sdk_http_tls_consumer", "vix_https_installed_consumer")):
+            build = work / (fixture + " build")
+            execute(["cmake", "-S", str(source_root / "tests" / fixture),
+                     "-B", str(build), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                     "-DCMAKE_PREFIX_PATH=" + str(prefix),
+                     "-DOPENSSL_ROOT_DIR=" + str(prefix)], work, environment)
+            execute(["cmake", "--build", str(build), "--parallel", "2"], work, environment)
+            program = build / (binary + (".exe" if os.name == "nt" else ""))
+            execute([str(program)], work, consumer_environment)
 
 
 def main() -> None:
