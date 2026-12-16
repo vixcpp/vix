@@ -140,7 +140,7 @@ namespace vix::network::detail
 
   int configure_listener_socket(NativeSocket socket) noexcept
   {
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
     // A closed listener may leave accepted connections in TIME_WAIT. This is
     // listener-specific and deliberately does not enable shared-port binding.
     const int enabled = 1;
