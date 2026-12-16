@@ -184,7 +184,12 @@ jobs:
           packages: 'platform-tools'
       - name: Install pinned Android NDK package
         if: matrix.kind == 'android'
-        run: sdkmanager "ndk;27.2.12479018"
+        run: |
+          for attempt in 1 2 3; do
+            if sdkmanager "ndk;27.2.12479018"; then exit 0; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 10
+          done
       - name: Install pinned WASI SDK and Wasmtime
         if: matrix.kind == 'wasi'
         shell: bash
@@ -1191,7 +1196,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager "ndk;27.2.12479018"
+          for attempt in 1 2 3; do
+            if sdkmanager "ndk;27.2.12479018"; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 10
+          done
           for pair in android-arm64-v8a-api21:arm64-v8a android-x86_64-api21:x86_64; do
             target="${pair%%:*}"
             abi="${pair#*:}"

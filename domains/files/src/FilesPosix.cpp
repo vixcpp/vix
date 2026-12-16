@@ -594,8 +594,16 @@ namespace vix::files
     int output_fd = -1;
     for (unsigned attempt = 0; attempt < 128; ++attempt)
     {
-      temporary = join_native(directory, ".vix-copy-" + std::to_string(::getpid()) +
-          "-" + std::to_string(copy_temporary_sequence.fetch_add(1)));
+#if defined(__wasi__)
+      // WASI Preview 2 has no real process identifier. O_EXCL still makes
+      // collisions safe; the clock and counter reduce retry frequency.
+      const auto creator = std::to_string(std::chrono::steady_clock::now()
+          .time_since_epoch().count());
+#else
+      const auto creator = std::to_string(::getpid());
+#endif
+      temporary = join_native(directory, ".vix-copy-" + creator + "-" +
+          std::to_string(copy_temporary_sequence.fetch_add(1)));
       output_fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW
 #ifdef O_CLOEXEC
           | O_CLOEXEC
