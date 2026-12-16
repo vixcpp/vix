@@ -701,18 +701,21 @@ namespace
       if (!accepted || accepted.value().status() != vix::CompletionStatus::Success) return;
       std::cerr << "https API: idle-close server authenticated\n";
       auto session = accepted.take().take();
-      auto request_op = session.receive_request();
-      if (!request_op) return;
-      auto request = vix::network::run(provider, request_op.take());
-      if (!request || request.value().status() != vix::CompletionStatus::Success) return;
-      std::cerr << "https API: idle-close server received request\n";
-      vix::http::Response response;
-      response.body = bytes("ok");
-      auto sending = session.send_response(response);
-      if (!sending) return;
-      auto sent = vix::network::run(provider, sending.take());
-      if (!sent || sent.value().status() != vix::CompletionStatus::Success) return;
-      std::cerr << "https API: idle-close server sent response\n";
+      for (unsigned exchange = 0; exchange < 2; ++exchange)
+      {
+        auto request_op = session.receive_request();
+        if (!request_op) return;
+        auto request = vix::network::run(provider, request_op.take());
+        if (!request || request.value().status() != vix::CompletionStatus::Success) return;
+        std::cerr << "https API: idle-close server received request\n";
+        vix::http::Response response;
+        response.body = bytes("ok");
+        auto sending = session.send_response(response);
+        if (!sending) return;
+        auto sent = vix::network::run(provider, sending.take());
+        if (!sent || sent.value().status() != vix::CompletionStatus::Success) return;
+        std::cerr << "https API: idle-close server sent response\n";
+      }
       auto next_op = session.receive_request_head();
       if (!next_op) return;
       auto next = vix::network::run(provider, next_op.take());
@@ -730,17 +733,20 @@ namespace
     auto handshake = vix::network::run(provider, channel.handshake());
     require(handshake && handshake.value().status() == vix::CompletionStatus::Success);
     std::cerr << "https API: idle-close client authenticated\n";
-    auto sent = vix::network::run(provider, channel.send(bytes(
-        "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")));
-    require(sent && sent.value().status() == vix::CompletionStatus::Success);
     std::array<std::byte, 4096> input{};
-    auto received = vix::network::run(provider, channel.receive(input));
-    require(received && received.value().status() == vix::CompletionStatus::Success);
-    require(received.value().value() > 0);
-    std::cerr << "https API: idle-close client received response\n";
+    for (unsigned exchange = 0; exchange < 2; ++exchange)
+    {
+      auto sent = vix::network::run(provider, channel.send(bytes(
+          "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")));
+      require(sent && sent.value().status() == vix::CompletionStatus::Success);
+      auto received = vix::network::run(provider, channel.receive(input));
+      require(received && received.value().status() == vix::CompletionStatus::Success);
+      require(received.value().value() > 0);
+      std::cerr << "https API: idle-close client received response\n";
+    }
     auto closing = vix::network::run(provider, channel.shutdown());
     std::cerr << "https API: idle-close client shutdown returned\n";
-    require(static_cast<bool>(closing));
+    require(closing && closing.value().status() == vix::CompletionStatus::Success);
     server.join();
     std::cerr << "https API: idle-close server joined\n";
     if (!server_ok.load(std::memory_order_acquire))

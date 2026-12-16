@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
+import re
 import sys
 import tarfile
 import tempfile
@@ -37,6 +38,15 @@ def fixture(path: Path, host: str, source: str, cli: str, canonical: bool) -> No
 
 def main() -> None:
     root = Path(sys.argv[1]).resolve()
+    version_source = (root / 'CMakeLists.txt').read_text()
+    version_match = re.search(r'^set\(_VIX_VERSION_FALLBACK "([^"]+)"\)',
+                              version_source, re.MULTILINE)
+    assert version_match is not None, 'release version is absent'
+    notes = root / '.github/release-notes' / f'v{version_match.group(1)}.md'
+    assert notes.is_file(), f'release notes are absent: {notes}'
+    publication = (root / 'scripts/publish_complete_release.sh').read_text()
+    assert publication.count('".github/release-notes/$VIX_RELEASE_TAG.md"') == 2, (
+        'release publication must preflight and publish the versioned notes')
     sys.path.insert(0, str(root / 'scripts'))
     from verify_release_payloads import verify
 
