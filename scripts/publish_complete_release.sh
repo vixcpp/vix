@@ -24,8 +24,17 @@ test -f ".github/release-notes/$VIX_RELEASE_TAG.md"
 test -x "$VIX_RELEASE_TOOL"
 
 if [[ "${VIX_REPLACE_INITIAL:-0}" != 1 ]]; then
-  test "$GITHUB_REF" = "refs/tags/$VIX_RELEASE_TAG"
-  test "$GITHUB_SHA" = "$VIX_SOURCE_SHA"
+  if [[ "${VIX_TAGGED_RELEASE_RECOVERY:-0}" == 1 ]]; then
+    test "$VIX_RELEASE_TAG" = v3.0.1
+    test "$VIX_SOURCE_SHA" = bc804a0c9bdea0f810c4eb67fb7c0a21eb87619c
+    test "$GITHUB_REF" = refs/heads/release-recovery/v3.0.1
+    test "$(git rev-parse "$VIX_RELEASE_TAG^{commit}")" = "$VIX_SOURCE_SHA"
+    test "$(git ls-tree HEAD modules/cli | awk '{print $3}')" = \
+      '484e4c92819ad6144dfcc9de8dbafb5b0845359a'
+  else
+    test "$GITHUB_REF" = "refs/tags/$VIX_RELEASE_TAG"
+    test "$GITHUB_SHA" = "$VIX_SOURCE_SHA"
+  fi
   if gh release view "$VIX_RELEASE_TAG" --json tagName >/dev/null 2>&1; then
     echo 'A release already exists for this tag; refusing to overwrite it.' >&2
     exit 1
@@ -37,7 +46,8 @@ git submodule status --recursive > "$RUNNER_TEMP/submodules.txt"
 qualified_ref="${VIX_QUALIFIED_REF:-refs/tags/$VIX_RELEASE_TAG}"
 for archive in candidates/*/*.tar.gz candidates/*/*.zip; do
   gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
-    --source-repo "$GITHUB_REPOSITORY" --source-ref "$qualified_ref"
+    --signer-repo "$GITHUB_REPOSITORY" --source-ref "$qualified_ref" \
+    --source-digest "$VIX_SOURCE_SHA"
 done
 cli_sha="$(git ls-tree "$VIX_SOURCE_SHA" modules/cli | awk '{print $3}')"
 [[ "$cli_sha" =~ ^[0-9a-f]{40}$ ]]

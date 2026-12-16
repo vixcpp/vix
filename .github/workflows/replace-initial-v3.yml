@@ -1,69 +1,154 @@
-# Exceptional one-time replacement of the incomplete initial v3.0.0 release.
-# Remove this workflow after the corrected release is independently verified.
-name: Replace initial Vix 3.0.0 publication
+# One-time recovery for the immutable v3.0.1 tag after the protected publisher
+# encountered a removed gh attestation flag. This dispatch path already exists
+# on the default branch; only the pinned recovery branch contains this workflow.
+name: Recover immutable Vix 3.0.1 publication
 
 "on":
   workflow_dispatch:
-    inputs:
-      qualified_run_id:
-        description: Successful source-matched five-host release qualification run
-        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: official-vix-release-v3.0.0
+  group: official-vix-release-v3.0.1
   cancel-in-progress: false
 
+env:
+  VIX_RELEASE_TAG: v3.0.1
+  VIX_SOURCE_SHA: bc804a0c9bdea0f810c4eb67fb7c0a21eb87619c
+  QUALIFIED_RUN_ID: '49881349404'
+
 jobs:
+  verify:
+    name: Verify immutable tag, original qualification and archive attestations
+    if: github.ref == 'refs/heads/release-recovery/v3.0.1'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact tagged source, qualification jobs and artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "$VIX_RELEASE_TAG^{commit}")" = "$VIX_SOURCE_SHA"
+          test "$(git ls-tree "$VIX_SOURCE_SHA" modules/cli | awk '{print $3}')" = \
+            '484e4c92819ad6144dfcc9de8dbafb5b0845359a'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFIED_RUN_ID" \
+            > "$RUNNER_TEMP/qualified-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFIED_RUN_ID/jobs?per_page=100" \
+            > "$RUNNER_TEMP/qualified-jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFIED_RUN_ID/artifacts?per_page=100" \
+            > "$RUNNER_TEMP/qualified-artifacts.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP'])
+          run = json.loads((root / 'qualified-run.json').read_text())
+          assert run['head_sha'] == os.environ['VIX_SOURCE_SHA']
+          assert run['head_branch'] == os.environ['VIX_RELEASE_TAG']
+          assert run['event'] == 'push' and run['status'] == 'completed'
+          assert run['conclusion'] == 'failure' and run['run_attempt'] == 1
+          jobs = json.loads((root / 'qualified-jobs.json').read_text())['jobs']
+          assert len(jobs) == 41
+          success = [j for j in jobs if j['conclusion'] == 'success']
+          skipped = [j['name'] for j in jobs if j['conclusion'] == 'skipped']
+          failed = [j['name'] for j in jobs if j['conclusion'] == 'failure']
+          assert len(success) == 36
+          assert failed == ['Sign and publish the verified complete release']
+          prefix = 'Qualify every complete host distribution / '
+          assert len(skipped) == 4
+          assert any(name.startswith(prefix + 'Managed installer protocol contracts (')
+                     for name in skipped)
+          assert set(skipped) - {name for name in skipped if name.startswith(
+              prefix + 'Managed installer protocol contracts (')} == {
+              prefix + 'Linux x86_64 GNU host candidate qualification',
+              prefix + 'Attest qualified archive and bootstrap provenance',
+              prefix + 'Fresh-directory archive and installed SDK qualification'}
+          required = (
+              'Complete host candidate (x86_64-linux-gnu)',
+              'Complete host candidate (aarch64-linux-gnu)',
+              'Complete host candidate (x86_64-windows-msvc)',
+              'Complete host candidate (x86_64-macos)',
+              'Complete host candidate (aarch64-macos)',
+              'Independent complete archive qualification (x86_64-linux-gnu)',
+              'Independent complete archive qualification (aarch64-linux-gnu)',
+              'Independent complete archive qualification (x86_64-windows-msvc)',
+              'Independent complete archive qualification (x86_64-macos)',
+              'Independent complete archive qualification (aarch64-macos)',
+              'Cross-compile with target SDKs inside a complete host archive',
+              'Attest all independently qualified complete archives',
+          )
+          names = {j['name'] for j in success}
+          assert all(prefix + name in names for name in required)
+          artifacts = json.loads((root / 'qualified-artifacts.json').read_text())['artifacts']
+          matches = [a for a in artifacts if a['name'] == 'vix-complete-qualified-set'
+                     and a['id'] == 17042123531 and not a['expired']]
+          assert len(matches) == 1 and matches[0]['size_in_bytes'] > 0
+          PY
+      - uses: actions/download-artifact@v6
+        with:
+          run-id: 49881349404
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          name: vix-complete-qualified-set
+          path: candidates
+      - name: Verify current gh provenance policy and complete payload identities
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=0
+          for archive in candidates/*/*.tar.gz candidates/*/*.zip; do
+            gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
+              --signer-repo "$GITHUB_REPOSITORY" \
+              --source-ref "refs/tags/$VIX_RELEASE_TAG" \
+              --source-digest "$VIX_SOURCE_SHA"
+            count=$((count + 1))
+          done
+          test "$count" = 5
+          cli_sha="$(git ls-tree "$VIX_SOURCE_SHA" modules/cli | awk '{print $3}')"
+          python3 scripts/verify_release_payloads.py \
+            --definitions cmake/ReleaseHosts.json --candidates candidates \
+            --source-sha "$VIX_SOURCE_SHA" --cli-sha "$cli_sha" \
+            --version 3.0.1 --repository "$GITHUB_REPOSITORY"
+
   publish:
-    name: Review, sign and replace initial publication
-    if: github.ref == 'refs/heads/next'
+    name: Protected sign and publish immutable Vix 3.0.1
+    needs: verify
     runs-on: ubuntu-24.04
     environment: vix-production-release
     permissions:
       contents: write
-      attestations: read
       actions: read
+      attestations: read
     env:
       GH_TOKEN: ${{ github.token }}
       VIX_RELEASE_KEY_ID: ${{ vars.VIX_RELEASE_KEY_ID }}
       VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX: ${{ vars.VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX }}
       VIX_OFFICIAL_RELEASE_BASE_URL: ${{ vars.VIX_OFFICIAL_RELEASE_BASE_URL }}
       VIX_RELEASE_SIGNING_KEY_HEX: ${{ secrets.VIX_RELEASE_SIGNING_KEY_HEX }}
-      VIX_RELEASE_TAG: v3.0.0
-      VIX_SOURCE_SHA: ${{ github.sha }}
-      VIX_EXPECTED_SOURCE_SHA: ${{ github.sha }}
-      VIX_REPLACE_INITIAL: '1'
-      VIX_QUALIFIED_REF: refs/heads/next
-      VIX_LINUX_PUBLIC_NAME: vix-x86_64-linux-gnu-3.0.0-r2.tar.gz
+      VIX_TAGGED_RELEASE_RECOVERY: '1'
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           submodules: recursive
           persist-credentials: false
-      - name: Verify selected qualification run and source revision
-        shell: bash
-        env:
-          QUALIFIED_RUN_ID: ${{ inputs.qualified_run_id }}
-        run: |
-          set -euo pipefail
-          [[ "$QUALIFIED_RUN_ID" =~ ^[0-9]+$ ]]
-          test "$(gh run view "$QUALIFIED_RUN_ID" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)" = success
-          test "$(gh run view "$QUALIFIED_RUN_ID" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)" = "$VIX_SOURCE_SHA"
-          test "$(git rev-parse "$VIX_SOURCE_SHA^{commit}")" = "$VIX_SOURCE_SHA"
-          test "$(git ls-tree "$VIX_SOURCE_SHA" modules/cli | awk '{print $3}')" = \
-            '076a8be52e91219d7ed5425770acf73f28750440'
       - uses: actions/download-artifact@v6
         with:
-          run-id: ${{ inputs.qualified_run_id }}
+          run-id: 49881349404
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
           name: vix-complete-qualified-set
           path: candidates
-      - name: Build the qualified CLI release signer
+      - name: Provision release signer build dependencies
         shell: bash
         run: |
           set -euo pipefail
@@ -79,7 +164,7 @@ jobs:
             -DVIX_REQUESTS_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
             -DVIX_CORE_WITH_UI=OFF -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF
           cmake --build "$RUNNER_TEMP/release-tool-build" --target vix_release_tool --parallel 2
-      - name: Verify, sign, replace, download and promote
+      - name: Verify, sign, draft, independently download and promote
         shell: bash
         env:
           VIX_RELEASE_TOOL: ${{ runner.temp }}/release-tool-build/vix-release-tool
