@@ -24,6 +24,7 @@ namespace vix::network::detail
                                    std::uint32_t scope, std::uint16_t port) noexcept;
   vix::Result<Endpoint> endpoint_from_native_address(const NativeAddress &);
   vix::Result<NativeSocket> create_tcp_socket(AddressFamily) noexcept;
+  int configure_listener_socket(NativeSocket) noexcept;
   NativeSocket accept_tcp_socket(NativeSocket, int &native_error) noexcept;
   int bind_socket(NativeSocket, const NativeAddress &) noexcept;
   int listen_socket(NativeSocket, int backlog) noexcept;

@@ -47,7 +47,17 @@ int main(){
   static_assert(std::is_default_constructible_v<vix::network::OperationOptions>);
   // `completed_scheduled` is published before the ordered cleanup tail.  The
   // trace is the test-visible completion boundary for suspended records.
-  auto wait_terminal=[](const auto& record){for(int i=0;i<200;i++){if(record->terminal_trace_for_test().size()==8)return true;std::this_thread::sleep_for(std::chrono::milliseconds(1));}return false;};
+  // The reactor and continuation workers can be delayed by parallel Release
+  // qualification. Keep the terminal-state assertion, with the same bounded
+  // scheduling allowance used by the reactor fence below.
+  auto wait_terminal=[](const auto& record){
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while(std::chrono::steady_clock::now()<until){
+      if(record->terminal_trace_for_test().size()==8)return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return record->terminal_trace_for_test().size()==8;
+  };
   // These contract probes run before this process has created worker threads.
   // They isolate the required Provider-destruction Fault policy from the test process.
   auto provider_death_probe=[](bool resource){auto child=fork();assert(child>=0);if(child==0){std::set_terminate([]{std::_Exit(42);});auto made=ProviderCore::create();if(!made)std::_Exit(43);auto provider=made.take();if(resource)provider->add_resource();else provider->add_operation();provider.reset();std::_Exit(44);}int status{};assert(waitpid(child,&status,0)==child);assert(WIFEXITED(status)&&WEXITSTATUS(status)==42);};

@@ -13,6 +13,7 @@
 #include <io.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <climits>
@@ -528,22 +529,39 @@ namespace vix::files
     const auto destination_status = std::filesystem::symlink_status(native_path(destination), ec);
     const bool destination_exists = !ec && destination_status.type() != std::filesystem::file_type::not_found;
     if (ec && ec != std::errc::no_such_file_or_directory) return filesystem_error(errors::copy_failed, "destination status", ec);
+    ec.clear();
     if (destination_exists && (std::filesystem::is_symlink(destination_status) || is_reparse_point(native_path(destination))))
       return file_error(errors::symlink_not_allowed, "copy destination final symlink/reparse point is rejected");
-
+    if (destination_exists)
+    {
+      if (!std::filesystem::is_regular_file(destination_status))
+        return file_error(errors::not_a_file, "copy destination must be a regular file");
+      if (std::filesystem::equivalent(native_path(source), native_path(destination), ec))
+        return file_error(errors::copy_failed, "copy source and destination identify the same file");
+      if (ec) return filesystem_error(errors::copy_failed, "compare file identity", ec);
+    }
+    if (options.destination_policy() == DestinationPolicy::create_new && destination_exists)
+      return file_error(errors::already_exists, "copy destination already exists");
+    if (options.destination_policy() == DestinationPolicy::replace_existing && !destination_exists)
+      return file_error(errors::not_found, "copy destination does not exist");
     auto input_result = open(source, OpenOptions::existing(FileAccess::read));
     if (!input_result) return std::move(input_result).error();
-    const bool destination_created = options.destination_policy() == DestinationPolicy::create_new ||
-        (options.destination_policy() == DestinationPolicy::create_or_replace && !destination_exists);
-    const auto output_options = options.destination_policy() == DestinationPolicy::create_new
-        ? OpenOptions::create_new(FileAccess::write)
-        : options.destination_policy() == DestinationPolicy::replace_existing
-            ? OpenOptions::truncate_existing() : OpenOptions::create_or_truncate();
-    auto output_result = open(destination, output_options);
-    if (!output_result) return std::move(output_result).error();
-
     File input = input_result.take();
-    File output = output_result.take();
+    static std::atomic<std::uint64_t> sequence{0};
+    const auto directory = native_path(destination).parent_path();
+    std::filesystem::path temporary;
+    HANDLE staging = INVALID_HANDLE_VALUE;
+    for (unsigned attempt = 0; attempt < 128; ++attempt)
+    {
+      temporary = directory / (L".vix-copy-" + std::to_wstring(::GetCurrentProcessId()) +
+          L"-" + std::to_wstring(::GetTickCount64()) + L"-" +
+          std::to_wstring(sequence.fetch_add(1)));
+      staging = ::CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+      if (staging != INVALID_HANDLE_VALUE || ::GetLastError() != ERROR_FILE_EXISTS) break;
+    }
+    if (staging == INVALID_HANDLE_VALUE)
+      return win32_error(errors::copy_failed, "create copy staging file");
     auto buffer = detail::allocation_or_terminate([] { return std::vector<std::byte>(64 * 1024); });
     std::optional<Error> transfer_error;
     while (!transfer_error)
@@ -554,23 +572,58 @@ namespace vix::files
       std::size_t written = 0;
       while (written < read.value())
       {
-        auto result = output.write_some(std::span<const std::byte>{buffer}.first(read.value()).subspan(written));
-        if (!result) { transfer_error.emplace(std::move(result).error()); break; }
-        written += result.value();
+        DWORD amount = 0;
+        if (!::WriteFile(staging, buffer.data() + written,
+                         static_cast<DWORD>(read.value() - written), &amount, nullptr) || amount == 0)
+        {
+          transfer_error.emplace(win32_error(errors::write_failed, "write copy staging file"));
+          break;
+        }
+        written += amount;
       }
     }
     auto input_close = input.close();
-    auto output_close = output.close();
+    const BOOL staging_closed = ::CloseHandle(staging);
+    const DWORD staging_close_error = ::GetLastError();
     if (!transfer_error && !input_close) transfer_error.emplace(std::move(input_close).error());
-    if (!transfer_error && !output_close) transfer_error.emplace(std::move(output_close).error());
-    if (!transfer_error) return Result<void>::success();
-    if (destination_created)
+    if (!transfer_error && !staging_closed)
+      transfer_error.emplace(win32_error(errors::close_failed, "close copy staging file", staging_close_error));
+    if (!transfer_error)
+    {
+      ec.clear();
+      const auto current = std::filesystem::symlink_status(native_path(destination), ec);
+      const bool current_exists = !ec && current.type() != std::filesystem::file_type::not_found;
+      const bool current_lookup_failed = ec && ec != std::errc::no_such_file_or_directory;
+      if (!current_lookup_failed) ec.clear();
+      if (current_lookup_failed)
+        transfer_error.emplace(filesystem_error(errors::copy_failed, "inspect destination before publication", ec));
+      else if (current_exists && (std::filesystem::is_symlink(current) ||
+                                  is_reparse_point(native_path(destination))))
+        transfer_error.emplace(file_error(errors::symlink_not_allowed, "copy destination became a reparse point"));
+      else if (current_exists && std::filesystem::equivalent(native_path(source), native_path(destination), ec))
+        transfer_error.emplace(file_error(errors::copy_failed, "copy destination became a source alias"));
+      else if (ec)
+        transfer_error.emplace(filesystem_error(errors::copy_failed, "compare file identity", ec));
+      else if (options.destination_policy() == DestinationPolicy::replace_existing && !current_exists)
+        transfer_error.emplace(file_error(errors::not_found, "copy destination disappeared"));
+      else if (options.destination_policy() == DestinationPolicy::create_new
+          ? !::MoveFileW(temporary.c_str(), native_path(destination).c_str())
+          : !::MoveFileExW(temporary.c_str(), native_path(destination).c_str(),
+                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        transfer_error.emplace(win32_error(errors::copy_failed, "publish copy"));
+      else temporary.clear();
+    }
+    if (!temporary.empty())
     {
       std::error_code cleanup_error;
-      std::filesystem::remove(native_path(destination), cleanup_error);
-      if (cleanup_error)
-        return Error{errors::cleanup_failed, "copy destination cleanup failed", std::move(*transfer_error)};
+      if (!std::filesystem::remove(temporary, cleanup_error) || cleanup_error)
+      {
+        if (transfer_error)
+          return Error{errors::cleanup_failed, "copy staging cleanup failed", std::move(*transfer_error)};
+        return file_error(errors::cleanup_failed, "copy staging cleanup failed");
+      }
     }
+    if (!transfer_error) return Result<void>::success();
     return std::move(*transfer_error);
   }
   Result<void> rename_replace(const Path &source, const Path &destination, RenameOptions)

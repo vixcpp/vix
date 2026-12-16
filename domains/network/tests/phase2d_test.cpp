@@ -231,7 +231,30 @@ int main(int argc, char **argv)
   auto first_endpoint = first_listener.local_endpoint(); assert(first_endpoint);
   auto collision = collision_provider.listen(first_endpoint.value()); assert(!collision && collision.error().identity() == address_in_use);
   assert(collision.error().message().find(std::to_string(first_endpoint.value().port())) != std::string::npos);
-  assert(first_listener.close()); assert(collision_provider.shutdown());
+  set_phase("immediate listener restart after accepted connection");
+  std::optional<TcpListener> restart_listener{std::move(first_listener)};
+  for (unsigned cycle = 0; cycle < 4; ++cycle)
+  {
+    auto observed = std::make_shared<Seen<TcpConnection>>();
+    auto accepting = await(restart_listener->accept(), observed);
+    int restart_peer = connect_peer(first_endpoint.value());
+    assert(done(observed));
+    auto restart_connection = take_connection(observed);
+    assert(restart_connection.close()); // Server sends the first FIN, creating TIME_WAIT.
+    timeval receive_timeout{2, 0};
+    assert(::setsockopt(restart_peer, SOL_SOCKET, SO_RCVTIMEO,
+                        &receive_timeout, sizeof receive_timeout) == 0);
+    char byte{};
+    assert(::recv(restart_peer, &byte, 1, 0) == 0);
+    assert(::close(restart_peer) == 0);
+    assert(restart_listener->close());
+    auto restarted = collision_provider.listen(first_endpoint.value());
+    assert(restarted);
+    restart_listener.emplace(restarted.take());
+    auto simultaneous = collision_provider.listen(first_endpoint.value());
+    assert(!simultaneous && simultaneous.error().identity() == address_in_use);
+  }
+  assert(restart_listener->close()); assert(collision_provider.shutdown());
 
   // Refusal is reported through the same Standard error contract on every
   // readiness backend (the closed ephemeral port cannot accept the connect).
@@ -265,8 +288,17 @@ int main(int argc, char **argv)
     int ipv6_peer = connect_peer_v6(ipv6_local.value());
     assert(done(ipv6_accepted));
     auto ipv6_connection = take_connection(ipv6_accepted);
-    assert(ipv6_connection.close()); ::close(ipv6_peer);
+    assert(ipv6_connection.close());
+    timeval ipv6_timeout{2, 0};
+    assert(::setsockopt(ipv6_peer, SOL_SOCKET, SO_RCVTIMEO,
+                        &ipv6_timeout, sizeof ipv6_timeout) == 0);
+    char ipv6_byte{};
+    assert(::recv(ipv6_peer, &ipv6_byte, 1, 0) == 0);
+    assert(::close(ipv6_peer) == 0);
     assert(ipv6_listener.close());
+    auto ipv6_restarted = ipv6_provider.listen(ipv6_local.value());
+    assert(ipv6_restarted);
+    assert(ipv6_restarted.value().close());
   }
   else
   {

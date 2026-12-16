@@ -176,6 +176,14 @@ def qualify(prefix: Path, host: dict, version: str, source_root: Path) -> None:
             execute(["cmake", "--build", str(build), "--parallel", "2"], work, environment)
             program = build / (binary + (".exe" if os.name == "nt" else ""))
             execute([str(program)], work, consumer_environment)
+        if host["host"].endswith("-linux-gnu"):
+            # Exercise the packaged CLI and SDK together. The CMake consumers
+            # above do not publish the CLI-managed OpenSSL runtime directory.
+            subprocess.run(
+                ["python3", str(source_root / "modules/cli/tests/NativeStandaloneSdkWorkflowTest.py"),
+                 "--cli", str(executable), "--sdk", str(prefix),
+                 "--artifacts", str(work / "standalone-sdk-qualification")],
+                cwd=work, env=environment, timeout=1200, check=True)
 
 
 def main() -> None:

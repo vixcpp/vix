@@ -82,6 +82,10 @@ namespace vix::http::detail
             channel_, std::move(options));
       }
 
+      std::optional<vix::network::Operation<void>> finish_peer_close(
+          vix::network::OperationOptions options) override
+      { return channel_.shutdown(std::move(options)); }
+
       bool clean_peer_close(const vix::Error &error) const noexcept override
       { return error.identity() == vix::tls::peer_closed; }
 

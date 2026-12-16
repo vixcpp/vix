@@ -109,6 +109,13 @@ namespace vix::network::detail
     return static_cast<NativeSocket>(socket);
   }
 
+  int configure_listener_socket(NativeSocket) noexcept
+  {
+    // Windows address reuse can permit concurrent binders. Keep the existing
+    // Winsock listener policy rather than applying the POSIX restart option.
+    return 0;
+  }
+
   NativeSocket accept_tcp_socket(NativeSocket listener, int &native_error) noexcept
   {
     const SOCKET socket = ::accept(native_socket(listener), nullptr, nullptr);
