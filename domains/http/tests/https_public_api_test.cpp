@@ -740,7 +740,7 @@ namespace
     std::cerr << "https API: idle-close client received response\n";
     auto closing = vix::network::run(provider, channel.shutdown());
     std::cerr << "https API: idle-close client shutdown returned\n";
-    require(static_cast<bool>(closing));
+    require(closing && closing.value().status() == vix::CompletionStatus::Success);
     server.join();
     std::cerr << "https API: idle-close server joined\n";
     if (!server_ok.load(std::memory_order_acquire))
