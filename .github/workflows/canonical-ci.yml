@@ -42,7 +42,7 @@ jobs:
           cli_branch=main
           if [[ "$GITHUB_REF" == "refs/heads/maintenance/v3.0" || "$GITHUB_REF" == "refs/tags/v3.0.1" ]]; then
             cli_branch=maintenance/v3.0
-          elif [[ "$GITHUB_REF" == "refs/heads/integration/v3.0.1-next" ]]; then
+          elif [[ "$GITHUB_REF" == "refs/heads/integration/v3.0.1-next" || "${GITHUB_HEAD_REF:-}" == "integration/v3.0.1-next" ]]; then
             cli_branch=integration/v3.0.1-next
           fi
           git -C modules/cli fetch --no-tags origin "refs/heads/$cli_branch"
@@ -177,7 +177,7 @@ jobs:
           cli_branch=main
           if [[ "$GITHUB_REF" == "refs/heads/maintenance/v3.0" || "$GITHUB_REF" == "refs/tags/v3.0.1" ]]; then
             cli_branch=maintenance/v3.0
-          elif [[ "$GITHUB_REF" == "refs/heads/integration/v3.0.1-next" ]]; then
+          elif [[ "$GITHUB_REF" == "refs/heads/integration/v3.0.1-next" || "${GITHUB_HEAD_REF:-}" == "integration/v3.0.1-next" ]]; then
             cli_branch=integration/v3.0.1-next
           fi
           git -C modules/cli fetch --no-tags origin "refs/heads/$cli_branch"
