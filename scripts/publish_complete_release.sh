@@ -20,7 +20,7 @@ test "$VIX_OFFICIAL_RELEASE_BASE_URL" = "https://github.com/$GITHUB_REPOSITORY/r
 test "$(git rev-parse "$VIX_SOURCE_SHA^{commit}")" = "$VIX_SOURCE_SHA"
 version="${VIX_RELEASE_TAG#v}"
 test "$version" = "$(git show "$VIX_SOURCE_SHA:CMakeLists.txt" | sed -n 's/^set(_VIX_VERSION_FALLBACK "\([^"]*\)").*/\1/p')"
-test -f ".github/release-notes/$version.md"
+test -f ".github/release-notes/$VIX_RELEASE_TAG.md"
 test -x "$VIX_RELEASE_TOOL"
 
 if [[ "${VIX_REPLACE_INITIAL:-0}" != 1 ]]; then
@@ -115,7 +115,7 @@ fi
 remote_source="$(git ls-remote origin "refs/tags/$VIX_RELEASE_TAG^{}" | cut -f1)"
 test "$remote_source" = "$VIX_SOURCE_SHA"
 gh release create "$VIX_RELEASE_TAG" --draft --verify-tag --target "$VIX_SOURCE_SHA" \
-  --title "Vix $version" --notes-file ".github/release-notes/$version.md" \
+  --title "Vix $version" --notes-file ".github/release-notes/$VIX_RELEASE_TAG.md" \
   release-assets/vix-*.tar.gz release-assets/vix-*.zip \
   release-assets/release-manifest.toml release-assets/release-signature.toml \
   release-assets/SHA256SUMS
