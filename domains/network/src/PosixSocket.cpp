@@ -138,6 +138,20 @@ namespace vix::network::detail
     return static_cast<NativeSocket>(socket);
   }
 
+  int configure_listener_socket(NativeSocket socket) noexcept
+  {
+#if defined(__linux__)
+    // A closed listener may leave accepted connections in TIME_WAIT. This is
+    // listener-specific and deliberately does not enable shared-port binding.
+    const int enabled = 1;
+    return ::setsockopt(static_cast<int>(socket), SOL_SOCKET, SO_REUSEADDR,
+                        &enabled, sizeof enabled);
+#else
+    (void)socket;
+    return 0;
+#endif
+  }
+
   NativeSocket accept_tcp_socket(NativeSocket listener, int &native_error) noexcept
   {
 #if defined(__linux__)
