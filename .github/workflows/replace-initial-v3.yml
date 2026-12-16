@@ -1,6 +1,6 @@
 # One-time recovery for the immutable v3.0.1 tag after the protected publisher
 # encountered a removed gh attestation flag. This dispatch path already exists
-# on the default branch; only the pinned recovery branch contains this workflow.
+# on the default branch; only the immutable recovery tooling tag contains this workflow.
 name: Recover immutable Vix 3.0.1 publication
 
 "on":
@@ -21,7 +21,7 @@ env:
 jobs:
   verify:
     name: Verify immutable tag, original qualification and archive attestations
-    if: github.ref == 'refs/heads/release-recovery/v3.0.1'
+    if: github.ref == 'refs/tags/vix-recovery-v3.0.1'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -38,9 +38,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse vix-recovery-v3.0.1^{commit})" = "$GITHUB_SHA"
           test "$(git rev-parse "$VIX_RELEASE_TAG^{commit}")" = "$VIX_SOURCE_SHA"
           test "$(git ls-tree "$VIX_SOURCE_SHA" modules/cli | awk '{print $3}')" = \
             '484e4c92819ad6144dfcc9de8dbafb5b0845359a'
+          test "$(git diff --name-only "$VIX_RELEASE_TAG" HEAD | sort)" = \
+            "$(printf '%s\n' .github/RELEASE.md .github/workflows/replace-initial-v3.yml scripts/publish_complete_release.sh | sort)"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFIED_RUN_ID" \
             > "$RUNNER_TEMP/qualified-run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFIED_RUN_ID/jobs?per_page=100" \

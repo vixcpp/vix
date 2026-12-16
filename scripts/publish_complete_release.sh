@@ -27,7 +27,8 @@ if [[ "${VIX_REPLACE_INITIAL:-0}" != 1 ]]; then
   if [[ "${VIX_TAGGED_RELEASE_RECOVERY:-0}" == 1 ]]; then
     test "$VIX_RELEASE_TAG" = v3.0.1
     test "$VIX_SOURCE_SHA" = bc804a0c9bdea0f810c4eb67fb7c0a21eb87619c
-    test "$GITHUB_REF" = refs/heads/release-recovery/v3.0.1
+    test "$GITHUB_REF" = refs/tags/vix-recovery-v3.0.1
+    test "$(git rev-parse vix-recovery-v3.0.1^{commit})" = "$GITHUB_SHA"
     test "$(git rev-parse "$VIX_RELEASE_TAG^{commit}")" = "$VIX_SOURCE_SHA"
     test "$(git ls-tree HEAD modules/cli | awk '{print $3}')" = \
       '484e4c92819ad6144dfcc9de8dbafb5b0845359a'
