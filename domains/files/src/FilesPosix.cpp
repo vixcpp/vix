@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <string_view>
@@ -294,6 +295,14 @@ namespace vix::files
   {
     int flags = 0;
     flags |= options.access() == FileAccess::read ? O_RDONLY : options.access() == FileAccess::write ? O_WRONLY : O_RDWR;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+#ifdef O_NONBLOCK
+    // Reject FIFOs and devices without blocking while opening them. fstat
+    // below admits only regular files.
+    flags |= O_NONBLOCK;
+#endif
     bool writable = has_write(options.access());
     if (writable) flags |= O_NOFOLLOW;
     bool append = false;
@@ -433,71 +442,168 @@ namespace vix::files
 
   namespace
   {
-    Result<void> remove_tree_impl(const std::string &path)
+    std::atomic<std::uint64_t> copy_temporary_sequence{0};
+
+    Result<void> remove_tree_impl(int parent, const std::string &name,
+                                  dev_t root_device, unsigned depth)
     {
       struct stat status{};
-      if (::lstat(path.c_str(), &status) != 0) return native_error(errors::remove_failed, "lstat");
+      if (::fstatat(parent, name.c_str(), &status, AT_SYMLINK_NOFOLLOW) != 0)
+        return native_error(errors::remove_failed, "fstatat");
       if (!S_ISDIR(status.st_mode) || S_ISLNK(status.st_mode))
       {
-        if (::unlink(path.c_str()) == 0) return Result<void>::success();
-        return native_error(errors::remove_failed, "unlink");
+        if (::unlinkat(parent, name.c_str(), 0) == 0) return Result<void>::success();
+        return native_error(errors::remove_failed, "unlinkat");
       }
-      DIR *directory = ::opendir(path.c_str());
-      if (!directory) return native_error(errors::remove_failed, "opendir");
-      while (auto *entry = ::readdir(directory))
+      if (status.st_dev != root_device)
+        return file_error(errors::remove_failed, "remove_tree refuses to cross a filesystem boundary");
+      if (depth >= 256)
+        return file_error(errors::remove_failed, "remove_tree depth limit reached");
+      const int descriptor = ::openat(parent, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW
+#ifdef O_CLOEXEC
+          | O_CLOEXEC
+#endif
+          );
+      if (descriptor < 0) return native_error(errors::remove_failed, "openat directory");
+      struct stat opened{};
+      if (::fstat(descriptor, &opened) != 0 || opened.st_dev != status.st_dev ||
+          opened.st_ino != status.st_ino)
       {
-        std::string_view name(entry->d_name);
-        if (name == "." || name == "..") continue;
-        auto removed = remove_tree_impl(join_native(path, name));
-        if (!removed) { ::closedir(directory); return std::move(removed).error(); }
+        (void)::close(descriptor);
+        return file_error(errors::remove_failed, "remove_tree directory changed during traversal");
       }
-      if (errno != 0) { const auto error = native_error(errors::remove_failed, "readdir"); ::closedir(directory); return error; }
-      if (::closedir(directory) != 0) return native_error(errors::remove_failed, "closedir");
-      if (::rmdir(path.c_str()) == 0) return Result<void>::success();
-      return native_error(errors::remove_failed, "rmdir");
+      DIR *directory = ::fdopendir(descriptor);
+      if (!directory)
+      {
+        const int error_number = errno;
+        (void)::close(descriptor);
+        return native_error(errors::remove_failed, "fdopendir", error_number);
+      }
+      for (;;)
+      {
+        errno = 0;
+        auto *entry = ::readdir(directory);
+        if (!entry)
+        {
+          const int read_error = errno;
+          if (::closedir(directory) != 0) return native_error(errors::remove_failed, "closedir");
+          if (read_error != 0) return native_error(errors::remove_failed, "readdir", read_error);
+          break;
+        }
+        std::string_view child_name(entry->d_name);
+        if (child_name == "." || child_name == "..") continue;
+        auto removed = remove_tree_impl(::dirfd(directory), std::string(child_name),
+                                        root_device, depth + 1);
+        if (!removed)
+        {
+          if (::closedir(directory) != 0)
+            return Error{errors::cleanup_failed, "remove_tree closedir failed",
+                         std::move(removed).error()};
+          return std::move(removed).error();
+        }
+      }
+      struct stat current{};
+      if (::fstatat(parent, name.c_str(), &current, AT_SYMLINK_NOFOLLOW) != 0)
+        return native_error(errors::remove_failed, "recheck directory");
+      if (!S_ISDIR(current.st_mode) || current.st_dev != status.st_dev ||
+          current.st_ino != status.st_ino)
+        return file_error(errors::remove_failed, "remove_tree directory changed before removal");
+      if (::unlinkat(parent, name.c_str(), AT_REMOVEDIR) == 0)
+        return Result<void>::success();
+      return native_error(errors::remove_failed, "unlinkat directory");
     }
   }
   Result<void> remove_tree(const Path &path, RemoveTreeOptions options)
   {
+    std::string root = detail_native_path(path);
+    while (root.size() > 1 && root.back() == '/') root.pop_back();
+    const auto separator = root.find_last_of('/');
+    const std::string name = separator == std::string::npos
+        ? root : root.substr(separator + 1);
+    if (name.empty() || name == "." || name == "..")
+      return file_error(errors::remove_failed, "remove_tree requires a named root");
+    const std::string parent_path = separator == std::string::npos ? "."
+        : separator == 0 ? "/" : root.substr(0, separator);
+    const int parent = ::open(parent_path.c_str(), O_RDONLY | O_DIRECTORY
+#ifdef O_CLOEXEC
+        | O_CLOEXEC
+#endif
+        );
+    if (parent < 0) return native_error(errors::remove_failed, "open tree parent");
     struct stat status{};
-    if (::lstat(detail_native_path(path).c_str(), &status) != 0)
+    if (::fstatat(parent, name.c_str(), &status, AT_SYMLINK_NOFOLLOW) != 0)
     {
-      if (errno == ENOENT && options.missing_path_policy() == MissingPathPolicy::ignore) return Result<void>::success();
-      return native_error(errors::remove_failed, "lstat");
+      const int error_number = errno;
+      (void)::close(parent);
+      if (error_number == ENOENT && options.missing_path_policy() == MissingPathPolicy::ignore)
+        return Result<void>::success();
+      return native_error(errors::remove_failed, "inspect tree root", error_number);
     }
-    return remove_tree_impl(detail_native_path(path));
+    auto result = remove_tree_impl(parent, name, status.st_dev, 0);
+    if (::close(parent) != 0)
+    {
+      if (!result)
+        return Error{errors::cleanup_failed, "remove_tree parent close failed",
+                     std::move(result).error()};
+      return native_error(errors::cleanup_failed, "close tree parent");
+    }
+    return result;
   }
 
   Result<void> copy_file(const Path &source, const Path &destination, CopyOptions options)
   {
-    struct stat source_status{};
-    if (::stat(detail_native_path(source).c_str(), &source_status) != 0) return native_error(errors::copy_failed, "stat source");
-    if (!S_ISREG(source_status.st_mode)) return file_error(errors::not_a_file, "copy source must resolve to a regular file");
-    struct stat destination_status{};
-    const int destination_lstat = ::lstat(detail_native_path(destination).c_str(), &destination_status);
-    const int destination_lstat_errno = errno;
-    if (destination_lstat == 0 && S_ISLNK(destination_status.st_mode))
-      return file_error(errors::symlink_not_allowed, "copy destination final symlink is rejected");
-    if (destination_lstat != 0 && destination_lstat_errno != ENOENT)
-      return native_error(errors::copy_failed, "lstat destination", destination_lstat_errno);
-
-    bool destination_created = false;
-    if (options.destination_policy() == DestinationPolicy::create_new)
-      destination_created = true;
-    else if (options.destination_policy() == DestinationPolicy::create_or_replace && destination_lstat_errno == ENOENT)
-      destination_created = true;
-
     auto input = open(source, OpenOptions::existing(FileAccess::read));
     if (!input) return std::move(input).error();
-    OpenOptions output_options = options.destination_policy() == DestinationPolicy::create_new
-        ? OpenOptions::create_new(FileAccess::write)
-        : options.destination_policy() == DestinationPolicy::replace_existing
-            ? OpenOptions::truncate_existing()
-            : OpenOptions::create_or_truncate();
-    auto output = open(destination, output_options);
-    if (!output) return std::move(output).error();
     File reader = input.take();
-    File writer = output.take();
+    const int source_fd = detail_duplicate_native_handle(reader);
+    if (source_fd < 0) return native_error(errors::copy_failed, "duplicate source");
+    struct stat source_status{};
+    const int source_stat = ::fstat(source_fd, &source_status);
+    const int source_stat_error = errno;
+    (void)::close(source_fd);
+    if (source_stat != 0) return native_error(errors::copy_failed, "fstat source", source_stat_error);
+    if (!S_ISREG(source_status.st_mode))
+      return file_error(errors::not_a_file, "copy source must be a regular file");
+    const auto &destination_name = detail_native_path(destination);
+    auto inspect_destination = [&]() -> Result<bool>
+    {
+      struct stat status{};
+      if (::lstat(destination_name.c_str(), &status) != 0)
+      {
+        if (errno == ENOENT) return false;
+        return native_error(errors::copy_failed, "lstat destination");
+      }
+      if (S_ISLNK(status.st_mode))
+        return file_error(errors::symlink_not_allowed, "copy destination final symlink is rejected");
+      if (!S_ISREG(status.st_mode))
+        return file_error(errors::not_a_file, "copy destination must be a regular file");
+      if (status.st_dev == source_status.st_dev && status.st_ino == source_status.st_ino)
+        return file_error(errors::copy_failed, "copy source and destination identify the same file");
+      return true;
+    };
+    auto destination_exists = inspect_destination();
+    if (!destination_exists) return std::move(destination_exists).error();
+    if (options.destination_policy() == DestinationPolicy::create_new && destination_exists.value())
+      return file_error(errors::already_exists, "copy destination already exists");
+    if (options.destination_policy() == DestinationPolicy::replace_existing && !destination_exists.value())
+      return file_error(errors::not_found, "copy destination does not exist");
+
+    const auto parent = destination.parent();
+    const std::string directory = parent ? detail_native_path(*parent) : ".";
+    std::string temporary;
+    int output_fd = -1;
+    for (unsigned attempt = 0; attempt < 128; ++attempt)
+    {
+      temporary = join_native(directory, ".vix-copy-" + std::to_string(::getpid()) +
+          "-" + std::to_string(copy_temporary_sequence.fetch_add(1)));
+      output_fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW
+#ifdef O_CLOEXEC
+          | O_CLOEXEC
+#endif
+          , 0600);
+      if (output_fd >= 0 || errno != EEXIST) break;
+    }
+    if (output_fd < 0) return native_error(errors::copy_failed, "create copy staging file");
     auto buffer = detail::allocation_or_terminate([] { return std::vector<std::byte>(64 * 1024); });
     Error transfer_error{errors::copy_failed};
     bool failed = false;
@@ -509,21 +615,48 @@ namespace vix::files
       std::size_t position = 0;
       while (position < read.value())
       {
-        auto write = writer.write_some(std::span<const std::byte>{buffer}.first(read.value()).subspan(position));
-        if (!write) { transfer_error = std::move(write).error(); failed = true; break; }
-        position += write.value();
+        const auto amount = ::write(output_fd, buffer.data() + position, read.value() - position);
+        if (amount <= 0)
+        {
+          transfer_error = native_error(errors::write_failed, "write copy staging file", amount == 0 ? EIO : errno);
+          failed = true;
+          break;
+        }
+        position += static_cast<std::size_t>(amount);
       }
     }
     auto reader_closed = reader.close();
-    auto writer_closed = writer.close();
+    const int output_close = ::close(output_fd);
+    const int output_close_error = errno;
     if (!failed && !reader_closed) { transfer_error = std::move(reader_closed).error(); failed = true; }
-    if (!failed && !writer_closed) { transfer_error = std::move(writer_closed).error(); failed = true; }
-    if (!failed) return Result<void>::success();
-    if (destination_created && ::unlink(detail_native_path(destination).c_str()) != 0)
+    if (!failed && output_close != 0)
+    {
+      transfer_error = native_error(errors::close_failed, "close copy staging file", output_close_error);
+      failed = true;
+    }
+    if (!failed)
+    {
+      // Recheck identity before publication; a concurrent alias must not
+      // replace the source inode. Only the staging path is owned by this copy.
+      auto current = inspect_destination();
+      if (!current) { transfer_error = std::move(current).error(); failed = true; }
+      else if (options.destination_policy() == DestinationPolicy::replace_existing && !current.value())
+      { transfer_error = file_error(errors::not_found, "copy destination disappeared"); failed = true; }
+      else if (options.destination_policy() == DestinationPolicy::create_new)
+      {
+        if (::link(temporary.c_str(), destination_name.c_str()) != 0)
+        { transfer_error = native_error(errors::copy_failed, "publish new copy"); failed = true; }
+      }
+      else if (::rename(temporary.c_str(), destination_name.c_str()) != 0)
+      { transfer_error = native_error(errors::copy_failed, "publish copy"); failed = true; }
+      else temporary.clear();
+    }
+    if (!temporary.empty() && ::unlink(temporary.c_str()) != 0)
       return detail::allocation_or_terminate([&]
       {
-        return Error{errors::cleanup_failed, std::string("copy destination cleanup failed"), std::move(transfer_error)};
+        return Error{errors::cleanup_failed, std::string("copy staging cleanup failed"), std::move(transfer_error)};
       });
+    if (!failed) return Result<void>::success();
     return transfer_error;
   }
 
