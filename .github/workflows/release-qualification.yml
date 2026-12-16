@@ -5,6 +5,7 @@ name: Vix release qualification
     branches:
       - next
       - main
+      - maintenance/v3.0
   workflow_call:
     inputs:
       complete_release_only:
@@ -167,7 +168,8 @@ jobs:
             version="${GITHUB_REF_NAME#v}"
             archive_suffix=""
           else
-            [[ "$GITHUB_REF" == "refs/heads/next" || "$GITHUB_REF" == "refs/heads/main" ]]
+            [[ "$GITHUB_REF" == "refs/heads/next" || "$GITHUB_REF" == "refs/heads/main" ||
+               "$GITHUB_REF" == "refs/heads/maintenance/v3.0" ]]
             version="$sdk_version"
             archive_suffix="-candidate-${GITHUB_SHA:0:12}"
           fi
@@ -377,7 +379,8 @@ jobs:
             candidate_identity="$GITHUB_REF_NAME"
             archive_suffix=""
           else
-            [[ "$GITHUB_REF" == "refs/heads/next" || "$GITHUB_REF" == "refs/heads/main" ]]
+            [[ "$GITHUB_REF" == "refs/heads/next" || "$GITHUB_REF" == "refs/heads/main" ||
+               "$GITHUB_REF" == "refs/heads/maintenance/v3.0" ]]
             release_version="$sdk_version"
             candidate_identity="linux-x86_64-gnu-${GITHUB_SHA:0:12}"
             archive_suffix="-candidate-${GITHUB_SHA:0:12}"
