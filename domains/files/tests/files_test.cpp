@@ -10,6 +10,11 @@
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <unistd.h>
+#if !defined(__wasi__)
+#include <csignal>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#endif
 #endif
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -123,6 +128,36 @@ int main()
   assert(!files::copy_file(root_path.joined(path("missing.txt")), existing,
                            files::CopyOptions::replace_existing()));
   assert(files::read_utf8(existing, files::ReadLimit{100}).value() == "preserve");
+  assert(!files::copy_file(child, existing, files::CopyOptions::create_new()));
+  assert(files::read_utf8(existing, files::ReadLimit{100}).value() == "preserve");
+
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__wasi__)
+  const auto relative_alias = std::filesystem::relative(root / "payload.txt");
+  assert(!files::copy_file(child, path(relative_alias.string()),
+                           files::CopyOptions::replace_existing()));
+  assert(files::read_utf8(child, files::ReadLimit{100}).value() == "hello!");
+
+  // Force a short write followed by EFBIG inside a disposable child process.
+  // The parent's existing file and file-size limit are left untouched.
+  const auto copy_child = ::fork();
+  assert(copy_child >= 0);
+  if (copy_child == 0)
+  {
+    struct rlimit limit {1, 1};
+    if (::setrlimit(RLIMIT_FSIZE, &limit) != 0 ||
+        std::signal(SIGXFSZ, SIG_IGN) == SIG_ERR) _exit(2);
+    const auto failed = files::copy_file(child, existing,
+                                        files::CopyOptions::replace_existing());
+    _exit(failed ? 3 : 0);
+  }
+  int copy_status = 0;
+  assert(::waitpid(copy_child, &copy_status, 0) == copy_child);
+  assert(WIFEXITED(copy_status) && WEXITSTATUS(copy_status) == 0);
+  assert(files::read_utf8(child, files::ReadLimit{100}).value() == "hello!");
+  assert(files::read_utf8(existing, files::ReadLimit{100}).value() == "preserve");
+  for (const auto &entry : std::filesystem::directory_iterator(root))
+    assert(entry.path().filename().string().rfind(".vix-copy-", 0) != 0);
+#endif
 
   auto copied = root_path.joined(path("copied.txt"));
   assert(files::copy_file(child, copied, files::CopyOptions::create_new()));
@@ -136,6 +171,20 @@ int main()
   assert(files::create_directory(empty_directory));
   errno = EIO;
   assert(files::remove_tree(empty_directory, files::RemoveTreeOptions::require_existing()));
+#if !defined(__wasi__)
+  auto deep_directory = root / "deep-for-limit";
+  std::filesystem::create_directory(deep_directory);
+  const auto deep_root = path(deep_directory.string());
+  for (unsigned depth = 0; depth < 258; ++depth)
+  {
+    deep_directory /= "d";
+    std::filesystem::create_directory(deep_directory);
+  }
+  std::ofstream(deep_directory / "sentinel") << "preserve";
+  assert(!files::remove_tree(deep_root, files::RemoveTreeOptions::require_existing()));
+  assert(std::filesystem::exists(deep_directory / "sentinel"));
+  std::filesystem::remove_all(root / "deep-for-limit");
+#endif
   auto linked = root_path.joined(path("entry-link"));
   assert(::symlink("payload.txt", linked.to_utf8().value().c_str()) == 0);
   assert(files::exists(linked).value());
