@@ -47,6 +47,12 @@ def main() -> None:
     publication = (root / 'scripts/publish_complete_release.sh').read_text()
     assert publication.count('".github/release-notes/$VIX_RELEASE_TAG.md"') == 2, (
         'release publication must preflight and publish the versioned notes')
+    assert '--source-repo' not in publication, 'removed GitHub CLI attestation flag returned'
+    assert '--signer-repo "$GITHUB_REPOSITORY"' in publication
+    assert '--source-ref "refs/tags/$VIX_RELEASE_TAG"' in publication
+    assert '--source-digest "$VIX_SOURCE_SHA"' in publication
+    assert 'VIX_REPLACE_INITIAL' not in publication
+    assert 'VIX_TAGGED_RELEASE_RECOVERY' not in publication
     sys.path.insert(0, str(root / 'scripts'))
     from verify_release_payloads import verify
 
