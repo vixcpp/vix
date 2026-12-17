@@ -43,7 +43,11 @@ jobs:
           if [[ "$GITHUB_REF" == "refs/heads/maintenance/v3.0" || "$GITHUB_REF" == "refs/tags/v3.0.1" ]]; then
             cli_branch=maintenance/v3.0
           fi
-          git -C modules/cli fetch --no-tags origin "refs/heads/$cli_branch"
+          if [[ "$(git -C modules/cli rev-parse --is-shallow-repository)" == true ]]; then
+            git -C modules/cli fetch --no-tags --unshallow origin "refs/heads/$cli_branch"
+          else
+            git -C modules/cli fetch --no-tags origin "refs/heads/$cli_branch"
+          fi
           git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
       - name: Provision verified OpenSSL 3.5.9
         shell: bash
@@ -176,7 +180,11 @@ jobs:
           if [[ "$GITHUB_REF" == "refs/heads/maintenance/v3.0" || "$GITHUB_REF" == "refs/tags/v3.0.1" ]]; then
             cli_branch=maintenance/v3.0
           fi
-          git -C modules/cli fetch --no-tags origin "refs/heads/$cli_branch"
+          if [[ "$(git -C modules/cli rev-parse --is-shallow-repository)" == true ]]; then
+            git -C modules/cli fetch --no-tags --unshallow origin "refs/heads/$cli_branch"
+          else
+            git -C modules/cli fetch --no-tags origin "refs/heads/$cli_branch"
+          fi
           git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
