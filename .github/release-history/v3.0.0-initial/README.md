@@ -12,6 +12,8 @@ This historical record is not an active distribution source. The initial Linux-o
 - Production release key ID: `vix-release-2026-01`
 - Production Ed25519 public key (hex): `1deb80c4346d314805a785126b99471caacd1d052860dd1b21d34bce265a32eb`
 
+The replacement was published on 2026-12-14T23:23:00Z from root revision `53e3ca96b8f89355fa272e1c937568025de93f05` and pinned CLI revision `076a8be52e91219d7ed5425770acf73f28750440`. Its signed sequence is 193. The [replacement qualification](https://github.com/vixcpp/vix/actions/runs/49364789122) and [protected publication](https://github.com/vixcpp/vix/actions/runs/49418394807) record the transition. The current release contains five complete native archives and one authoritative signed manifest. The original asset names and hashes below remain evidence for copies downloaded before the correction.
+
 The original `release-manifest.toml` and `release-signature.toml` are retained here verbatim. They were verified against the configured public Ed25519 release authority before retirement. `SHA256SUMS` and `release-build-info.toml` are also verbatim copies. The table includes every original asset, including auxiliary evidence.
 
 | Original asset | Bytes | SHA-256 |
