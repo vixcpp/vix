@@ -2,12 +2,19 @@
 #include <vix/files/detail/ProcessBridge.hpp>
 
 #include <cassert>
+#include <cerrno>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <unistd.h>
+#if !defined(__wasi__)
+#include <csignal>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#endif
 #endif
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -34,11 +41,15 @@ int main()
 {
   namespace files = vix::files;
 #if defined(__wasi__)
-  const auto root = std::filesystem::path("/workspace/vix_files_baseline_test");
+  const auto root = std::filesystem::path("/workspace") /
+      ("vix_files_baseline_test_" + std::to_string(
+          std::chrono::steady_clock::now().time_since_epoch().count()));
 #else
-  const auto root = std::filesystem::temp_directory_path() / "vix_files_baseline_test";
+  const auto root = std::filesystem::temp_directory_path() /
+      ("vix_files_baseline_test_" + std::to_string(
+          std::chrono::steady_clock::now().time_since_epoch().count()));
 #endif
-  std::filesystem::remove_all(root);
+  assert(!std::filesystem::exists(root));
   const auto root_u8 = root.u8string();
   auto root_path = path(std::string(reinterpret_cast<const char *>(root_u8.data()), root_u8.size()));
   auto invalid_utf8_path = files::Path::from_utf8(std::string{"\xff", 1});
@@ -100,6 +111,54 @@ int main()
   assert(appender.close());
   assert(files::read_utf8(child, files::ReadLimit{100}).value() == "hello!");
 
+  // A copy must never open the source inode for truncation, even through an
+  // alternate path. These checks also cover the replacement policies.
+  assert(!files::copy_file(child, child, files::CopyOptions::create_or_replace()));
+  assert(!files::copy_file(child, child, files::CopyOptions::replace_existing()));
+  assert(files::read_utf8(child, files::ReadLimit{100}).value() == "hello!");
+  auto lexical_alias = path((root / "." / "payload.txt").string());
+  assert(!files::copy_file(child, lexical_alias, files::CopyOptions::create_or_replace()));
+  assert(files::read_utf8(child, files::ReadLimit{100}).value() == "hello!");
+  auto hard_alias = root_path.joined(path("hard-alias.txt"));
+  std::filesystem::create_hard_link(root / "payload.txt", root / "hard-alias.txt");
+  assert(!files::copy_file(child, hard_alias, files::CopyOptions::create_or_replace()));
+  assert(files::read_utf8(hard_alias, files::ReadLimit{100}).value() == "hello!");
+  auto existing = root_path.joined(path("existing.txt"));
+  assert(files::write_utf8(existing, "preserve", files::WriteOptions::create_new()));
+  assert(!files::copy_file(root_path.joined(path("missing.txt")), existing,
+                           files::CopyOptions::replace_existing()));
+  assert(files::read_utf8(existing, files::ReadLimit{100}).value() == "preserve");
+  assert(!files::copy_file(child, existing, files::CopyOptions::create_new()));
+  assert(files::read_utf8(existing, files::ReadLimit{100}).value() == "preserve");
+
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__wasi__)
+  const auto relative_alias = std::filesystem::relative(root / "payload.txt");
+  assert(!files::copy_file(child, path(relative_alias.string()),
+                           files::CopyOptions::replace_existing()));
+  assert(files::read_utf8(child, files::ReadLimit{100}).value() == "hello!");
+
+  // Force a short write followed by EFBIG inside a disposable child process.
+  // The parent's existing file and file-size limit are left untouched.
+  const auto copy_child = ::fork();
+  assert(copy_child >= 0);
+  if (copy_child == 0)
+  {
+    struct rlimit limit {1, 1};
+    if (::setrlimit(RLIMIT_FSIZE, &limit) != 0 ||
+        std::signal(SIGXFSZ, SIG_IGN) == SIG_ERR) _exit(2);
+    const auto failed = files::copy_file(child, existing,
+                                        files::CopyOptions::replace_existing());
+    _exit(failed ? 3 : 0);
+  }
+  int copy_status = 0;
+  assert(::waitpid(copy_child, &copy_status, 0) == copy_child);
+  assert(WIFEXITED(copy_status) && WEXITSTATUS(copy_status) == 0);
+  assert(files::read_utf8(child, files::ReadLimit{100}).value() == "hello!");
+  assert(files::read_utf8(existing, files::ReadLimit{100}).value() == "preserve");
+  for (const auto &entry : std::filesystem::directory_iterator(root))
+    assert(entry.path().filename().string().rfind(".vix-copy-", 0) != 0);
+#endif
+
   auto copied = root_path.joined(path("copied.txt"));
   assert(files::copy_file(child, copied, files::CopyOptions::create_new()));
   auto renamed = root_path.joined(path("renamed.txt"));
@@ -108,9 +167,36 @@ int main()
   assert(files::read_utf8(renamed, files::ReadLimit{100}).value() == "hello!");
 
 #if defined(__unix__) || defined(__APPLE__)
+  const auto empty_directory = root_path.joined(path("empty-for-errno"));
+  assert(files::create_directory(empty_directory));
+  errno = EIO;
+  assert(files::remove_tree(empty_directory, files::RemoveTreeOptions::require_existing()));
+#if !defined(__wasi__)
+  auto deep_directory = root / "deep-for-limit";
+  std::filesystem::create_directory(deep_directory);
+  const auto deep_root = path(deep_directory.string());
+  for (unsigned depth = 0; depth < 258; ++depth)
+  {
+    deep_directory /= "d";
+    std::filesystem::create_directory(deep_directory);
+  }
+  std::ofstream(deep_directory / "sentinel") << "preserve";
+  assert(!files::remove_tree(deep_root, files::RemoveTreeOptions::require_existing()));
+  assert(std::filesystem::exists(deep_directory / "sentinel"));
+  std::filesystem::remove_all(root / "deep-for-limit");
+#endif
   auto linked = root_path.joined(path("entry-link"));
   assert(::symlink("payload.txt", linked.to_utf8().value().c_str()) == 0);
   assert(files::exists(linked).value());
+  assert(!files::copy_file(linked, child, files::CopyOptions::replace_existing()));
+  assert(files::read_utf8(child, files::ReadLimit{100}).value() == "hello!");
+  auto outside = root.parent_path() / (root.filename().string() + "_outside");
+  std::filesystem::create_directory(outside);
+  std::ofstream(outside / "sentinel") << "preserve";
+  auto external_link = root / "external-directory-link";
+  assert(::symlink(outside.c_str(), external_link.c_str()) == 0);
+  auto broken_link = root / "broken-link";
+  assert(::symlink("not-present", broken_link.c_str()) == 0);
   auto write_link = files::open(linked, files::OpenOptions::existing(files::FileAccess::write));
   assert(!write_link && write_link.error().identity() == files::errors::symlink_not_allowed);
 #elif defined(_WIN32)
@@ -149,4 +235,8 @@ int main()
   assert(!iterator.value().next().value().has_value());
   assert(iterator.value().close());
   assert(files::remove_tree(root_path, files::RemoveTreeOptions::require_existing()));
+#if defined(__unix__) || defined(__APPLE__)
+  assert(std::filesystem::exists(outside / "sentinel"));
+  std::filesystem::remove_all(outside);
+#endif
 }

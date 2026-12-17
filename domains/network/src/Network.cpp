@@ -979,6 +979,14 @@ namespace vix::network
     if (!created)
       return created.error();
     const auto socket = created.take();
+    if (detail::configure_listener_socket(socket) != 0)
+    {
+      const int error = detail::last_socket_error();
+      (void)detail::close_native_socket(socket);
+      return vix::Error{detail::connect_error(error, "configure listener").identity(),
+          "configure listener failed: " +
+          std::error_code(error, std::system_category()).message()};
+    }
     if (detail::bind_socket(socket, address) != 0)
     {
       const int error = detail::last_socket_error();

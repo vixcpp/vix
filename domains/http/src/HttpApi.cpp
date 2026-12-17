@@ -103,6 +103,10 @@ namespace vix::http::detail
           vix::network::OperationOptions) override
       { return std::nullopt; }
 
+      std::optional<vix::network::Operation<void>> finish_peer_close(
+          vix::network::OperationOptions) override
+      { return std::nullopt; }
+
       bool clean_peer_close(const vix::Error &error) const noexcept override
       { return error.identity() == vix::network::peer_closed; }
 
