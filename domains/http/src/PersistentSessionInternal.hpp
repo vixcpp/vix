@@ -21,6 +21,10 @@ namespace vix::http::detail
     // TCP needs no protocol close operation. TLS returns close_notify work.
     virtual std::optional<vix::network::Operation<void>> finish(
         vix::network::OperationOptions) = 0;
+    // A TLS peer close_notify needs our reciprocal alert before transport
+    // retirement; plain TCP has no corresponding protocol operation.
+    virtual std::optional<vix::network::Operation<void>> finish_peer_close(
+        vix::network::OperationOptions) = 0;
     virtual bool clean_peer_close(const vix::Error &) const noexcept = 0;
     virtual void close() noexcept = 0;
   };

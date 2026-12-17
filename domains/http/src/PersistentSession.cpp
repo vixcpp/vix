@@ -289,10 +289,29 @@ namespace vix::http::detail
           auto received = co_await prepared.take();
           if (received.status() != vix::CompletionStatus::Success)
           {
+            const bool authenticated_close =
+                received.status() != vix::CompletionStatus::Cancelled &&
+                session->transport->clean_peer_close(received.error());
+            if (authenticated_close)
+            {
+              auto closing = session->transport->finish_peer_close(read_options);
+              if (closing)
+              {
+                auto finished = co_await std::move(*closing);
+                if (finished.status() != vix::CompletionStatus::Success)
+                {
+                  retire(session);
+                  if (finished.status() == vix::CompletionStatus::Cancelled)
+                    parent->complete(vix::Completion<Request>::cancelled());
+                  else parent->complete(vix::Completion<Request>{finished.error()});
+                  co_return;
+                }
+              }
+            }
             retire(session);
             if (received.status() == vix::CompletionStatus::Cancelled)
               parent->complete(vix::Completion<Request>::cancelled());
-            else if (session->transport->clean_peer_close(received.error()))
+            else if (authenticated_close)
               parent->complete(vix::Completion<Request>{vix::Error{
                   !state->message_started && session->parser.buffered_bytes() == 0
                       ? vix::network::peer_closed : invalid_message,
@@ -457,10 +476,29 @@ namespace vix::http::detail
           auto received = co_await prepared.take();
           if (received.status() != vix::CompletionStatus::Success)
           {
+            const bool authenticated_close =
+                received.status() != vix::CompletionStatus::Cancelled &&
+                session->transport->clean_peer_close(received.error());
+            if (authenticated_close)
+            {
+              auto closing = session->transport->finish_peer_close(read_options);
+              if (closing)
+              {
+                auto finished = co_await std::move(*closing);
+                if (finished.status() != vix::CompletionStatus::Success)
+                {
+                  retire(session);
+                  if (finished.status() == vix::CompletionStatus::Cancelled)
+                    parent->complete(vix::Completion<StreamRequestHead>::cancelled());
+                  else parent->complete(vix::Completion<StreamRequestHead>{finished.error()});
+                  co_return;
+                }
+              }
+            }
             retire(session);
             if (received.status() == vix::CompletionStatus::Cancelled)
               parent->complete(vix::Completion<StreamRequestHead>::cancelled());
-            else if (session->transport->clean_peer_close(received.error()))
+            else if (authenticated_close)
               parent->complete(vix::Completion<StreamRequestHead>{vix::Error{
                   state->started ? invalid_message : vix::network::peer_closed,
                   state->started ? "peer closed during request head"
@@ -589,10 +627,29 @@ namespace vix::http::detail
           auto received = co_await prepared.take();
           if (received.status() != vix::CompletionStatus::Success)
           {
+            const bool authenticated_close =
+                received.status() != vix::CompletionStatus::Cancelled &&
+                session->transport->clean_peer_close(received.error());
+            if (authenticated_close)
+            {
+              auto closing = session->transport->finish_peer_close(state->options);
+              if (closing)
+              {
+                auto finished = co_await std::move(*closing);
+                if (finished.status() != vix::CompletionStatus::Success)
+                {
+                  retire(session);
+                  if (finished.status() == vix::CompletionStatus::Cancelled)
+                    parent->complete(vix::Completion<StreamBodyChunk>::cancelled());
+                  else parent->complete(vix::Completion<StreamBodyChunk>{finished.error()});
+                  co_return;
+                }
+              }
+            }
             retire(session);
             if (received.status() == vix::CompletionStatus::Cancelled)
               parent->complete(vix::Completion<StreamBodyChunk>::cancelled());
-            else if (session->transport->clean_peer_close(received.error()))
+            else if (authenticated_close)
               parent->complete(vix::Completion<StreamBodyChunk>{vix::Error{
                   invalid_message, "peer closed during streaming request body"}});
             else

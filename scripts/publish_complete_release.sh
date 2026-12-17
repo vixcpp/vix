@@ -34,6 +34,7 @@ git submodule status --recursive > "$RUNNER_TEMP/submodules.txt"
 ! grep -Eq '^[+-U]' "$RUNNER_TEMP/submodules.txt"
 for archive in candidates/*/*.tar.gz candidates/*/*.zip; do
   gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
+    --signer-repo "$GITHUB_REPOSITORY" \
     --source-ref "refs/tags/$VIX_RELEASE_TAG" --source-digest "$VIX_SOURCE_SHA"
 done
 cli_sha="$(git ls-tree "$VIX_SOURCE_SHA" modules/cli | awk '{print $3}')"

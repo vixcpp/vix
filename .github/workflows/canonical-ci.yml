@@ -2,7 +2,7 @@ name: Canonical Vix CI
 
 "on":
   push:
-    branches: [next, "experimental/**", "integration/**", "!integration/input-qualification", "!integration/args-qualification", "!integration/diagnostics-qualification"]
+    branches: [next, "maintenance/v3.0", "experimental/**", "integration/**", "!integration/input-qualification", "!integration/args-qualification", "!integration/diagnostics-qualification"]
   pull_request:
     branches: [main, next]
   workflow_dispatch:
@@ -39,7 +39,15 @@ jobs:
         run: |
           set -euo pipefail
           pinned="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
-          git -C modules/cli fetch --no-tags origin refs/heads/main
+          cli_branch=main
+          if [[ "$GITHUB_REF" == "refs/heads/maintenance/v3.0" || "$GITHUB_REF" == "refs/tags/v3.0.1" ]]; then
+            cli_branch=maintenance/v3.0
+          fi
+          if [[ "$(git -C modules/cli rev-parse --is-shallow-repository)" == true ]]; then
+            git -C modules/cli fetch --no-tags --unshallow origin "refs/heads/$cli_branch"
+          else
+            git -C modules/cli fetch --no-tags origin "refs/heads/$cli_branch"
+          fi
           git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
       - name: Provision verified OpenSSL 3.5.9
         shell: bash
@@ -168,7 +176,15 @@ jobs:
         run: |
           set -euo pipefail
           pinned="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
-          git -C modules/cli fetch --no-tags origin refs/heads/main
+          cli_branch=main
+          if [[ "$GITHUB_REF" == "refs/heads/maintenance/v3.0" || "$GITHUB_REF" == "refs/tags/v3.0.1" ]]; then
+            cli_branch=maintenance/v3.0
+          fi
+          if [[ "$(git -C modules/cli rev-parse --is-shallow-repository)" == true ]]; then
+            git -C modules/cli fetch --no-tags --unshallow origin "refs/heads/$cli_branch"
+          else
+            git -C modules/cli fetch --no-tags origin "refs/heads/$cli_branch"
+          fi
           git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'

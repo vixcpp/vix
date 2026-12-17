@@ -195,9 +195,18 @@ def main() -> None:
         if not location:
             raise ValueError(f"managed dependency has no artifact: {name}")
         path = relative(prefix, location)
+        runtime_identity = None
+        if system_name == "Linux" and Path(path).suffix != ".a":
+            dynamic = subprocess.run(["readelf", "-d", str(prefix / path)],
+                                     text=True, capture_output=True, check=True).stdout
+            sonames = re.findall(r"\(SONAME\).*?\[(.*?)\]", dynamic)
+            if len(sonames) != 1 or not sonames[0] or Path(sonames[0]).name != sonames[0]:
+                raise ValueError(f"managed dependency has no safe ELF SONAME: {name}")
+            runtime_identity = sonames[0]
         managed[_target] = {"library": path,
                             "sha256": hashlib.sha256((prefix / path).read_bytes()).hexdigest(),
-                            "runtime": path if Path(path).suffix != ".a" else None}
+                            "runtime": path if Path(path).suffix != ".a" else None,
+                            "runtime_identity": runtime_identity}
     standard_library, library_abi = standard_library_identity(cache, build)
     architecture = (cache_value(cache, "CMAKE_SYSTEM_PROCESSOR") or platform.machine()).lower()
     architecture = {"amd64": "x86_64", "arm64": "aarch64"}.get(architecture, architecture)

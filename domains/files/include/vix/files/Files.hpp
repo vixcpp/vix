@@ -632,6 +632,8 @@ namespace vix::files
    *
    * A final symbolic link at the destination
    * is rejected.
+   * A destination that identifies the source file,
+   * including a hard-link alias, is rejected.
    *
    * CopyOptions determines whether the destination
    * must be absent or may be replaced.
@@ -645,17 +647,19 @@ namespace vix::files
    * @endcode
    *
    * @par Failure handling
-   * When copying fails after creating a new
-   * destination, Vix attempts to remove it.
+   * Data is written to a private staging file in
+   * the destination directory. A failed transfer
+   * leaves an existing destination unchanged.
+   * Vix removes only its own staging file.
    *
    * If cleanup also fails, errors::cleanup_failed
    * preserves the original failure as its cause.
    *
    * @warning
-   * Copying is not atomic.
-   *
-   * Replacing an existing destination may leave
-   * partially copied contents if the operation fails.
+   * This operation is not a general filesystem
+   * transaction. Concurrent changes to source or
+   * destination paths can cause failure, and no
+   * universal durability guarantee is provided.
    *
    * @see CopyOptions
    * @see DestinationPolicy
