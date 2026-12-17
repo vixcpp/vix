@@ -4,7 +4,7 @@ Vix includes native code, process and network facilities, TLS and HTTP component
 
 ## Supported code
 
-The active integration branch is `next`. Published release support is defined with each release; a historical tag or archived development record is not by itself a maintenance promise. Until a new public distribution is announced, use its exact revision when reporting a problem. The [Downloads](https://vixcpp.com/downloads) page is the public entry point for release identity and verification information.
+The active integration branch is `next`. Published release maintenance follows the [public maintenance policy](https://vixcpp.com/docs/project/maintenance/); a historical tag or archived development record is not by itself a maintenance promise. Until a new public distribution is announced, use its exact revision when reporting a problem. The [Downloads](https://vixcpp.com/downloads) page is the public entry point for release identity and verification information.
 
 ## Private reporting
 

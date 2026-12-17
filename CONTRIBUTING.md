@@ -8,6 +8,10 @@ The root repository contains the Standard, Domains, assembly and qualification i
 
 The root integration branch is `next` until a release is prepared. Do not change a submodule pin to an unpublished or unqualified commit. A change to the CLI or Engine should be validated in that module first, then pinned and qualified in the root.
 
+## Public semantic changes
+
+Changes to foundational public semantics use the [Vix Evolution Proposal process](veps/README.md). Anyone may propose one. A bug fix or internal refactor does not require a VEP when the documented contract remains intact. Discuss a proposal publicly before requesting a semantic decision; report vulnerabilities through [SECURITY.md](SECURITY.md) instead. Published compatibility and maintenance policy is on [vixcpp.com](https://vixcpp.com/docs/project/).
+
 ## Build and test
 
 Use a compatible C++20 compiler and the dependencies described by the current CMake configuration. A representative Linux root build is:
