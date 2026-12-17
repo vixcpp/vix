@@ -1,0 +1,29 @@
+name: Validate VEP governance
+on:
+  pull_request:
+    paths:
+      - 'veps/**'
+      - 'scripts/check_veps.py'
+      - '.github/workflows/vep-governance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python3 scripts/check_veps.py
+      - run: python3 scripts/test_veps.py
+      - name: Preserve allocated identifiers
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch origin "${{ github.event.pull_request.base.ref }}" --depth=1
+          if git cat-file -e FETCH_HEAD:veps/index.json 2>/dev/null; then
+            python3 scripts/check_veps.py --baseline-ref FETCH_HEAD
+          fi
