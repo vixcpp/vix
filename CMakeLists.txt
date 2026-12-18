@@ -23,7 +23,7 @@ endif()
 
 # Release/package semantic version. The umbrella identity below may carry
 # additional Git metadata for development builds.
-set(_VIX_VERSION_FALLBACK "3.0.1")
+set(_VIX_VERSION_FALLBACK "3.0.2")
 
 find_package(Git QUIET)
 set(_VIX_GIT_REVISION "")
