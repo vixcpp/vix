@@ -43,6 +43,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="vix-distribution-contract-") as temporary:
         fixture = Path(temporary)
         write(fixture / "vix")
+        if sys.platform.startswith("linux"):
+            write(fixture / "vix-ubsan-report-hook.so")
         write(fixture / "releases.toml")
         write(fixture / "source.toml")
         sdk = fixture / "native"
@@ -68,6 +70,8 @@ def main() -> None:
         assert result.returncode == 0, result.stderr
         executable = "vix.exe" if os.name == "nt" else "vix"
         assert (output / "bin" / executable).is_file()
+        if sys.platform.startswith("linux"):
+            assert (output / "bin/vix-ubsan-report-hook.so").is_file()
         assert (output / "lib/libvix_fixture.a").is_file()
         assert (output / "lib/vix_fixture.lib").is_file()
         assert not (output / "bin/vix-installer").exists()
@@ -77,6 +81,10 @@ def main() -> None:
         assert mismatch.returncode != 0 and "identity does not match" in mismatch.stderr
         stale = assemble(root, fixture, output, "3.0.0")
         assert stale.returncode != 0 and "must not exist" in stale.stderr
+        if sys.platform.startswith("linux"):
+            (fixture / "vix-ubsan-report-hook.so").unlink()
+            missing_hook = assemble(root, fixture, fixture / "missing-hook", "3.0.0")
+            assert missing_hook.returncode != 0 and "missing its UBSan report hook" in missing_hook.stderr
 
         # A Visual Studio runner already has the VC runtime in System32.
         # The complete archive must still choose redistributable DLLs from
