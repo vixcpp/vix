@@ -10,10 +10,10 @@
 #include <limits>
 #include <map>
 #include <memory_resource>
+#include <new>
 #include <optional>
 #include <set>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -31,6 +31,21 @@ template <std::size_t N> struct Nested {
   using type = std::array<typename Nested<N - 1>::type, 1>;
 };
 template <> struct Nested<0> { using type = int; };
+
+#ifdef __cpp_exceptions
+template <typename T> struct FailingAllocator {
+  using value_type = T;
+  using is_always_equal = std::false_type;
+  FailingAllocator() noexcept = default;
+  FailingAllocator(const FailingAllocator &) noexcept = default;
+  template <typename U> FailingAllocator(const FailingAllocator<U> &) noexcept {}
+  FailingAllocator(FailingAllocator &&) noexcept(false) {}
+  T *allocate(std::size_t) { throw std::bad_alloc{}; }
+  void deallocate(T *pointer, std::size_t) noexcept { ::operator delete(pointer); }
+  template <typename U>
+  bool operator==(const FailingAllocator<U> &) const noexcept { return true; }
+};
+#endif
 
 template <typename F>
 std::pair<bool, std::string> capture(F callback)
@@ -273,15 +288,17 @@ int main()
   assert(invalid_utf8.first && invalid_utf8.second ==
     std::string("\xc3x [\"\xc3x\"]"));
 #ifdef __cpp_exceptions
-  std::variant<int, std::deque<int>> valueless{42};
-  try { valueless.emplace<std::deque<int>>(std::size_t(-1)); }
-  catch (const std::length_error &) {}
+  using FailingDeque = std::deque<int, FailingAllocator<int>>;
+  std::variant<int, FailingDeque> valueless{42};
+  bool allocation_failed = false;
+  try { valueless.emplace<FailingDeque>(std::size_t{1}); }
+  catch (const std::bad_alloc &) { allocation_failed = true; }
   const auto valueless_output = capture([&](auto &w) {
     return vix::print_detail::write_value(w, valueless);
   });
-  if constexpr (!std::is_nothrow_move_constructible_v<std::deque<int>>)
-    assert(valueless.valueless_by_exception() && valueless_output.first &&
-      valueless_output.second == "<valueless>");
+  assert(allocation_failed && valueless_output.first);
+  assert(valueless_output.second ==
+    (valueless.valueless_by_exception() ? "<valueless>" : "42"));
 #endif
   const auto deep = capture([](auto &w) {
     return vix::print_detail::write_value(w, std::vector<int>{1}, 16);
