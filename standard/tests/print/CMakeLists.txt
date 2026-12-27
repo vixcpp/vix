@@ -37,7 +37,10 @@ if(Python3_Interpreter_FOUND)
   endif()
 endif()
 
-foreach(source unsupported.cpp unsupported_range.cpp)
+foreach(source unsupported.cpp unsupported_range.cpp unsupported_nested.cpp
+    unsupported_function_pointer.cpp unsupported_member_pointer.cpp
+    unsupported_wide.cpp unsupported_wide_scalar.cpp unsupported_utf16.cpp
+    unsupported_utf16_string.cpp unsupported_utf32.cpp unsupported_utf32_view.cpp)
   set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
   try_compile(rejected
     "${CMAKE_CURRENT_BINARY_DIR}/reject-${source}"

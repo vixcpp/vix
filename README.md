@@ -41,6 +41,13 @@ Save this program in a file named `main.cpp`, then run it:
 vix main.cpp
 ```
 
+`vix::print` also displays finite standard containers and compound values.
+For example, `vix::print(std::vector<int>{1, 2, 3})` writes `[1, 2, 3]`,
+while `vix::print(std::optional<int>{42})` writes `optional(42)`. Text is
+unquoted at the top level and quoted inside containers. UTF-8 text is emitted
+as supplied, without validation or transcoding. Wide, UTF-16, and UTF-32 text
+is not supported by this output primitive.
+
 For programs that require multiple source files, libraries, or tests, the Toolchain allows developers to create a project with its own manifest.
 
 ```sh

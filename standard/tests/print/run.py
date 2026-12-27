@@ -11,6 +11,31 @@ base = subprocess.run([binary, "basic"], capture_output=True, check=True)
 newline = os.linesep.encode()
 expected = b"Hello, world!\n%d literal\nAge: 25\ntrue false 3.14\n[1, 2, 3]\n\n".replace(b"\n", newline)
 assert base.stdout == expected, (base.stdout, expected)
+extended = subprocess.run([binary, "extended"], capture_output=True, check=True)
+extended_expected = (
+    b"[1, 2, 3]\n[[1, 2], [3, 4]]\n[1, 2, 3]\n[1, 2, 3]\n"
+    b"[1, 2, 3]\n{\"x\": 10, \"y\": 20}\n(10, 20)\n"
+    b"(42, true, \"Vix\")\noptional(42) nullopt\nvariant[0](42)\n"
+    b"<null>\n\xc3\xa9\n[\"\xc3\xa9\"]\n"
+).replace(b"\n", newline)
+assert extended.stdout == extended_expected, (extended.stdout, extended_expected)
+audit = subprocess.run([binary, "audit"], capture_output=True, check=True)
+audit_lines = audit.stdout.splitlines()
+assert len(audit_lines) == 39, len(audit_lines)
+assert audit_lines[:7] == [b"42", b"1.25", b"true", b"x", b"narrow",
+                           b"text", b"\xc3\xa9"]
+assert audit_lines[7:10] == [b"[1, 2, 3]", b"[1, 2, 3]", b"[[1, 2], [3, 4]]"]
+assert audit_lines[10:19] == [b"[1, 2, 3]", b"[1, 2, 3]", b"[true, false]",
+                              b"[1, 2, 3]", b"[1, 2, 3]", b"[1, 2, 3]",
+                              b"[1, 2, 3]", b"[1, 2, 3]", b"[1, 2, 3]"]
+assert audit_lines[19] == b"[1, 2, 3]"
+assert set(audit_lines[20][1:-1].split(b", ")) == {b"1", b"2", b"3"}
+assert audit_lines[21:23] == [b"{\"x\": 10}", b"{\"x\": 10}"]
+assert audit_lines[23:28] == [b"(10, 20)", b"(42, true, \"Vix\")",
+                               b"optional(42)", b"nullopt", b"variant[0](42)"]
+assert audit_lines[28:32] == [b"1", b"2", b"42", b"<null>"]
+assert audit_lines[32].startswith(b"0x") and audit_lines[33] == b"<null>"
+assert audit_lines[34:] == [b"[[1, 2]]", b"[\"x\"]", b"[]", b"", b"[(1, 2)]"]
 large = subprocess.run([binary, "large"], capture_output=True, check=True)
 assert large.stdout == b"L" * (2 * 1024 * 1024 + 17) + newline
 for _ in range(10):
