@@ -323,6 +323,11 @@ jobs:
             vix_cli_native_package_content_acquisition_tests
           ctest --test-dir cli-build -C Release --output-on-failure \
             -R '^vix_cli_(diagnostic_foundations|sanitizer_evidence|clang_gcc_parser|native_package_command_runtime|native_filesystem_package_content_store|native_package_materialization|native_package_install|native_package_content_acquisition)_tests$'
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            ctest --test-dir cli-build -C Release --show-only | grep -Fq 'vix_cli_compiler_warning_policy_msvc'
+            ctest --test-dir cli-build -C Release --output-on-failure \
+              -R '^vix_cli_compiler_warning_policy_msvc$' --no-tests=error
+          fi
           cmake -S modules/engine -B diagnostics-engine \
             -DCMAKE_BUILD_TYPE=Release -DVIX_ENGINE_BUILD_TESTS=ON \
             -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_FALLBACK="$PWD/cli-build/_deps/nlohmann_json_fallback-src"
