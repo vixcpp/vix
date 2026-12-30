@@ -1209,6 +1209,38 @@ class Foundations(unittest.TestCase):
         self.observations.append({"operation": "native-frontend-candidate", "path": str(program),
                                   "sha256": identity, "source-revisions": revisions, "source-inputs": inputs})
 
+    def test_51_native_bootstrap_dependency_foundation(self):
+        manifest = tomllib.loads((self.root / "modules/engine/vix.toml").read_text())
+        targets = {target["name"]: target for target in manifest["targets"]}
+        self.assertIn("src/DependencyFile.cpp", targets["bootstrap-runtime"]["sources"])
+        self.assertNotIn("src/DependencyFile.cpp", targets["engine"]["sources"])
+        self.assertIn("src/CompilerDependencyFile.cpp", targets["engine"]["sources"])
+        self.assertEqual(targets["dependency-file-tests"]["uses"], {"private": ["bootstrap-runtime"]})
+        _, _, output = self.run_target("engine::dependency-file-tests")
+        self.assertEqual(output, "")
+        artifacts = self.observations[-1]["artifacts"]
+        self.assertNotIn("engine::engine", artifacts)
+        self.assertNotIn("engine::diagnostics", artifacts)
+        self.assertNotIn("path::path", artifacts)
+        _, tasks = self.build("engine::dependency-file-tests")
+        self.assertEqual(tasks, 0)
+
+    def test_52_native_bootstrap_wire_format(self):
+        _, _, output = self.run_target("engine::bootstrap-wire-tests")
+        self.assertRegex(output, r"^[1-9][0-9]* bootstrap wire checks passed\n$")
+        self.assertNotIn("engine::engine", self.observations[-1]["artifacts"])
+        self.assertNotIn("engine::diagnostics", self.observations[-1]["artifacts"])
+        _, tasks = self.build("engine::bootstrap-wire-tests")
+        self.assertEqual(tasks, 0)
+
+    def test_53_native_bootstrap_recipe_document(self):
+        _, _, output = self.run_target("engine::bootstrap-recipe-tests")
+        self.assertRegex(output, r"^[1-9][0-9]* bootstrap recipe document checks passed; no tool execution\n$")
+        self.assertNotIn("engine::engine", self.observations[-1]["artifacts"])
+        self.assertNotIn("engine::diagnostics", self.observations[-1]["artifacts"])
+        _, tasks = self.build("engine::bootstrap-recipe-tests")
+        self.assertEqual(tasks, 0)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

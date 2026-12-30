@@ -229,6 +229,56 @@ uses={private=["core"]}
         self.assertIn("input identity mismatch", self.launch(source=source, success=False).stderr)
         self.no_receipt()
 
+    @unittest.skipIf(os.name == "nt", "Executable script relay fixture; real Windows execution is deferred to phase 12")
+    def test_source_restored_during_compilation_has_no_receipt(self):
+        header = self.source / "include/value.hpp"
+        wrapper = self.root / "A-B-A compiler relay"
+        wrapper.write_text(
+            f"#!{sys.executable}\n"
+            "import os, subprocess, sys\n"
+            "from pathlib import Path\n"
+            f"header = Path({str(header)!r})\n"
+            "metadata = header.stat()\n"
+            "original = header.read_bytes()\n"
+            "assert b'value=41' in original\n"
+            "header.write_bytes(original.replace(b'value=41', b'value=42'))\n"
+            "try:\n"
+            f"    status = subprocess.run([{str(COMPILER)!r}, *sys.argv[1:]]).returncode\n"
+            "finally:\n"
+            "    header.write_bytes(original)\n"
+            "    os.utime(header, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))\n"
+            "sys.exit(status)\n", encoding="utf-8")
+        wrapper.chmod(0o700)
+        model = unpack(self.original)
+        locator = str(wrapper).replace("@", "@@")
+        model["inputs"].append((locator, digest(wrapper)))
+        selected = [step for step in model["steps"] if "-c" in step["arguments"] and
+                    any(argument.endswith("/core.cpp") for argument in step["arguments"])]
+        self.assertEqual(len(selected), 1, "the fixture must intercept the actual core compilation")
+        real_driver = selected[0]["arguments"][0]
+        selected[0]["arguments"][0] = locator
+        plan = self.root / "source-transition.plan"
+        plan.write_bytes(pack(model))
+        result = subprocess.run([str(LAUNCHER), str(plan), str(self.source), str(self.state)],
+                                env=self.environment, capture_output=True, text=True, timeout=40)
+        self.assertEqual(header.read_bytes(), b"inline constexpr int value=41;\n")
+        if result.returncode == 0:
+            executable = next(Path(line.removeprefix("Artifact: ")) for line in result.stdout.splitlines()
+                              if line.startswith("Artifact: ") and Path(line.removeprefix("Artifact: ")).name == "app")
+            self.assertEqual(subprocess.run([str(executable)], timeout=10).returncode, 42,
+                             "the reference failure must expose the mismatching compiled source state")
+            self.fail("bootstrap certified an A-B-A source transition: source is 41 but the executable returns 42")
+        self.assertIn("input observation changed", result.stderr)
+        self.no_receipt()
+        selected[0]["arguments"][0] = real_driver
+        plan.write_bytes(pack(model))
+        recovered = self.launch(plan=plan)
+        executable = next(Path(line.removeprefix("Artifact: ")) for line in recovered.stdout.splitlines()
+                          if line.startswith("Artifact: ") and Path(line.removeprefix("Artifact: ")).name == "app")
+        self.assertEqual(subprocess.run([str(executable)], timeout=10).returncode, 41)
+        self.assertEqual(len(list(self.state.glob("*/.bootstrap-complete"))), 1,
+                         "only the new correctly compiled operation may publish completion")
+
     def test_source_parent_escape_rejected(self):
         outside = self.root / "outside.h"
         outside.write_text("// outside the prepared source root\n", encoding="ascii")

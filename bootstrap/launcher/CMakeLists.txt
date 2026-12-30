@@ -8,8 +8,10 @@ get_filename_component(VIX_BOOTSTRAP_MODULES "${VIX_BOOTSTRAP_ENGINE}/.." ABSOLU
 find_package(Threads REQUIRED)
 add_executable(vix_bootstrap main.cpp
   "${VIX_BOOTSTRAP_ENGINE}/src/BootstrapPlan.cpp"
+  "${VIX_BOOTSTRAP_ENGINE}/src/BootstrapRecipe.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/BootstrapLauncher.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/ContentHash.cpp"
+  "${VIX_BOOTSTRAP_ENGINE}/src/DependencyFile.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/NativePlatform.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/NativeArtifactInfo.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/MsvcArgumentFile.cpp"
