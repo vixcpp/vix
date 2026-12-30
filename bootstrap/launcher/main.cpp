@@ -1,4 +1,5 @@
 #include <vix/engine/BootstrapLauncher.hpp>
+#include <vix/engine/BootstrapRecipe.hpp>
 #include <vix/bootstrap/FrontendText.hpp>
 #include <exception>
 #include <iostream>
@@ -15,9 +16,36 @@ namespace
     if (argc == 2 && std::string_view{argv[1]} == "--help")
     {
       std::cout << "Usage: vix-bootstrap PLAN SOURCE-DIRECTORY STATE-DIRECTORY\n"
+                   "       vix-bootstrap resolve RECIPE SOURCE-DIRECTORY STATE-DIRECTORY --root NAME=PATH ...\n"
                    "Execute an Engine-generated, host-specific bootstrap plan.\n"
                    "Requires its declared local toolchain and verified sources.\n";
       return 0;
+    }
+    if (argc >= 5 && std::string_view{argv[1]} == "resolve")
+    {
+      try
+      {
+        std::vector<b::RecipeRoot> roots;
+        for (int index = 5; index < argc; ++index)
+        {
+          if (std::string_view{argv[index]} != "--root" || index + 1 == argc)
+          { std::cerr << "vix-bootstrap: expected --root NAME=PATH\n"; return 2; }
+          const std::string_view binding{argv[++index]};
+          const auto equal = binding.find('=');
+          if (equal == binding.npos || equal == 0 || equal + 1 == binding.size())
+          { std::cerr << "vix-bootstrap: expected a nonempty root name and directory\n"; return 2; }
+          roots.push_back({std::string{binding.substr(0, equal)}, b::path_from_utf8(binding.substr(equal + 1))});
+        }
+        const auto read = b::read_recipe(b::path_from_utf8(argv[2]));
+        if (!read.recipe) { text(std::cerr, read.issue); std::cerr << '\n'; return 2; }
+        b::LaunchOptions options; options.forwardInterrupts = true;
+        const auto result = b::resolve_recipe(*read.recipe, b::path_from_utf8(argv[3]), b::path_from_utf8(argv[4]), roots, options);
+        if (!result.plan)
+        { text(std::cerr, result.issue); std::cerr << '\n'; return result.cancelled ? 130 : 1; }
+        std::cout << "Plan: "; text(std::cout, b::path_to_utf8(result.planFile)); std::cout << '\n';
+        return 0;
+      }
+      catch (const std::exception &error) { text(std::cerr, error.what()); std::cerr << '\n'; return 1; }
     }
     if (argc != 4) { std::cerr << "vix-bootstrap: expected a plan, source directory and state directory\n"; return 2; }
     try

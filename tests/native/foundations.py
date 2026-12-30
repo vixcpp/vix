@@ -1241,6 +1241,15 @@ class Foundations(unittest.TestCase):
         _, tasks = self.build("engine::bootstrap-recipe-tests")
         self.assertEqual(tasks, 0)
 
+    def test_54_native_bootstrap_recipe_resolution(self):
+        _, _, output = self.run_target("engine::bootstrap-recipe-resolution-tests", timeout=30)
+        self.assertRegex(output, r"^[1-9][0-9]* local bootstrap recipe resolution checks passed\n$")
+        bindings = self.observations[-1]["artifacts"]
+        for unrelated in ("engine::engine", "engine::diagnostics", "path::path"):
+            self.assertNotIn(unrelated, bindings)
+        _, tasks = self.build("engine::bootstrap-recipe-resolution-tests")
+        self.assertEqual(tasks, 0)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
