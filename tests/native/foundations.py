@@ -80,7 +80,8 @@ class Foundations(unittest.TestCase):
         artifacts, tasks = self.build(target, profile, project)
         executables = [artifact for artifact in artifacts if artifact.suffix.lower() not in (".a", ".lib")]
         self.assertEqual(len(executables), 1, artifacts)
-        result = subprocess.run([str(executables[0])], env=self.environment, capture_output=True, text=True, timeout=15)
+        result = subprocess.run([str(executables[0])], env=self.environment, cwd=executables[0].parent,
+                                capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return executables[0], tasks, result.stdout
 
@@ -263,6 +264,25 @@ class Foundations(unittest.TestCase):
         artifact, _, output = self.run_target("zlib-smoke")
         self.assertIn("Native zlib: PASS", output)
         warmed, tasks, _ = self.run_target("zlib-smoke")
+        self.assertEqual(warmed, artifact)
+        self.assertEqual(tasks, 0)
+
+    def test_17_native_logging_providers(self):
+        for name, revision in (("fmt", "e69e5f977d458f2650bb346dadf2ad30c5320281"),
+                               ("spdlog", "27cb4c76708608465c413f6d0e6b8d99a4d84302")):
+            provider = self.root / "third_party" / name
+            provenance = tomllib.loads((provider / "provenance.toml").read_text())
+            self.assertEqual(provenance["revision"], revision)
+            self.assertEqual(provenance["license"], "MIT")
+            for file in provenance["files"]:
+                self.assertEqual(hashlib.sha256((provider / file["path"]).read_bytes()).hexdigest(), file["sha256"])
+        source = self.root / "modules/log"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        library = next(target for target in manifest["targets"] if target["name"] == "log")
+        self.assertEqual(set(library["sources"]),
+                         {path.relative_to(source).as_posix() for path in (source / "src").rglob("*.cpp")})
+        artifact, _, _ = self.run_target("log::log-test")
+        warmed, tasks, _ = self.run_target("log::log-test")
         self.assertEqual(warmed, artifact)
         self.assertEqual(tasks, 0)
 

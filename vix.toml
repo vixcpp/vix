@@ -72,6 +72,18 @@ path = "modules/async"
 name = "zlib"
 path = "third_party/zlib"
 
+[[workspace.members]]
+name = "fmt"
+path = "third_party/fmt"
+
+[[workspace.members]]
+name = "spdlog"
+path = "third_party/spdlog"
+
+[[workspace.members]]
+name = "log"
+path = "modules/log"
+
 [[targets]]
 name = "foundations-smoke"
 kind = "executable"
