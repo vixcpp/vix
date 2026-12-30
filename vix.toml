@@ -88,6 +88,30 @@ path = "modules/log"
 name = "io"
 path = "modules/io"
 
+[[workspace.members]]
+name = "openssl"
+path = "third_party/openssl"
+
+[[workspace.members]]
+name = "tls"
+path = "domains/tls"
+
+[[targets]]
+name = "openssl-smoke"
+kind = "executable"
+default-build = false
+sources = ["tests/native/OpenSslSmoke.cpp"]
+
+[[targets.local-uses]]
+member = "openssl"
+target = "ssl"
+visibility = "private"
+
+[[tests]]
+name = "openssl-smoke"
+target = "openssl-smoke"
+timeout-ms = 15000
+
 [[targets]]
 name = "foundations-smoke"
 kind = "executable"

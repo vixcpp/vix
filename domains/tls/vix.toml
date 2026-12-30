@@ -1,0 +1,44 @@
+format = 2
+
+[project]
+name = "vix-tls"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "tls"
+kind = "static"
+output-name = "vix_tls_experimental"
+default-build = false
+includes = { public = ["include"], private = ["src"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+[[targets.source-groups]]
+sources = ["src/OpenSslDriver.cpp", "src/PrivateChannel.cpp", "src/HttpTlsAccess.cpp", "src/TlsConfig.cpp", "src/TlsChannel.cpp"]
+when = { os = ["linux", "macos", "windows"] }
+
+[[targets.local-uses]]
+member = "network"
+target = "network"
+visibility = "public"
+
+[[targets.local-uses]]
+member = "standard"
+target = "standard"
+visibility = "public"
+
+[[targets.local-uses]]
+member = "network"
+target = "provider-internals"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "openssl"
+target = "ssl"
+visibility = "private"
+
+# Explicit sibling implementation access; never part of the public SDK.
+[[targets]]
+name = "provider-internals"
+kind = "interface"
+default-build = false
+includes = { interface = ["src"] }

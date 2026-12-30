@@ -44,6 +44,7 @@ class Foundations(unittest.TestCase):
             (cls.root / "tests/native").mkdir(parents=True)
             for source in (repository / "tests/native").glob("*.cpp"):
                 shutil.copy2(source, cls.root / "tests/native" / source.name)
+            shutil.copytree(repository / "tests/support", cls.root / "tests/support", symlinks=True)
         cls.manifest = tomllib.loads((cls.root / "vix.toml").read_text())
         if cls.temporary:
             for member in cls.manifest["workspace"]["members"]:
@@ -298,6 +299,56 @@ class Foundations(unittest.TestCase):
         self.assertEqual(warmed, artifact)
         self.assertEqual(tasks, 0)
 
+    def test_19_native_tls_with_explicit_openssl(self):
+        provider = self.root / "third_party/openssl"
+        provenance = tomllib.loads((provider / "provenance.toml").read_text())
+        self.assertEqual(provenance["version"], "3.5.9")
+        for file in provenance["files"]:
+            self.assertEqual(hashlib.sha256((provider / file["path"]).read_bytes()).hexdigest(), file["sha256"])
+        self.assertIsNotNone(options.openssl_prefix,
+                             "TLS qualification requires an explicitly prepared --openssl-prefix")
+        prefix = options.openssl_prefix.resolve(strict=True)
+        self.assertTrue((prefix / "include/openssl/opensslv.h").is_file())
+        self.assertTrue((prefix / "lib/libcrypto.a").is_file())
+        self.assertTrue((prefix / "lib/libssl.a").is_file())
+        local = provider / "local"
+        local.mkdir(exist_ok=True)
+        shutil.copytree(prefix / "include", local / "include", dirs_exist_ok=True)
+        (local / "lib").mkdir(exist_ok=True)
+        for name in ("libcrypto.a", "libssl.a"):
+            shutil.copy2(prefix / "lib" / name, local / "lib" / name)
+        shutil.copy2(provider / "LICENSE.txt", local / "LICENSE.txt")
+        _, _, output = self.run_target("openssl-smoke")
+        self.assertIn("OpenSSL " + provenance["version"] + " ", output)
+        _, tasks, _ = self.run_target("openssl-smoke")
+        self.assertEqual(tasks, 0)
+        for member, target in (("tls", "tls"), ("http", "https")):
+            source = self.root / "domains" / member
+            manifest = tomllib.loads((source / "vix.toml").read_text())
+            library = next(item for item in manifest["targets"] if item["name"] == target)
+            expected = {"OpenSslDriver.cpp", "PrivateChannel.cpp", "HttpTlsAccess.cpp", "TlsConfig.cpp", "TlsChannel.cpp"} if member == "tls" else {"HttpsApi.cpp", "PrivateTlsExchange.cpp"}
+            self.assertEqual({Path(path).name for group in library["source-groups"] for path in group["sources"]}, expected)
+            self.assertFalse(library["default-build"])
+        artifact, _, _ = self.run_target("http::https-public-api-test")
+        warmed, tasks, _ = self.run_target("http::https-public-api-test")
+        self.assertEqual(warmed, artifact)
+        self.assertEqual(tasks, 0)
+        # Removing an optional dependency must not add it to foundation builds.
+        unavailable = provider / "unavailable-local"
+        self.assertFalse(unavailable.exists())
+        local.rename(unavailable)
+        try:
+            self.run_target("foundations-smoke")
+            _, tasks, _ = self.run_target("foundations-smoke")
+            self.assertEqual(tasks, 0)
+            resource_check()
+            missing = subprocess.run([str(options.seed), str(self.root), "--target", "openssl-smoke", "--jobs", "1"],
+                                     env=self.environment, capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("imported artifact file does not exist", missing.stdout + missing.stderr)
+        finally:
+            unavailable.rename(local)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -306,6 +357,8 @@ if __name__ == "__main__":
     parser.add_argument("--c-compiler", type=Path, required=True)
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--workspace", type=Path, help="Use a caller-owned isolated source copy; never delete it")
+    parser.add_argument("--openssl-prefix", type=Path,
+                        help="Explicit matching OpenSSL headers and static archives for the TLS fixture")
     options, remaining = parser.parse_known_args()
     # Preserve compiler invocation names: clang++ is not interchangeable with clang.
     options.seed = options.seed.absolute()

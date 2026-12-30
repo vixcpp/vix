@@ -58,3 +58,49 @@ compile = { private = { assertions = true, warnings = "strict", warnings-as-erro
 name = "protocol-test"
 target = "protocol-test"
 timeout-ms = 15000
+
+[[targets]]
+name = "https"
+kind = "static"
+output-name = "vix_http_tls_experimental"
+default-build = false
+includes = { public = ["include"], private = ["src"] }
+uses = { public = ["http"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+[[targets.source-groups]]
+sources = ["src/HttpsApi.cpp", "src/PrivateTlsExchange.cpp"]
+when = { os = ["linux", "macos", "windows"] }
+
+[[targets.local-uses]]
+member = "tls"
+target = "tls"
+visibility = "public"
+
+[[targets.local-uses]]
+member = "tls"
+target = "provider-internals"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "provider-internals"
+visibility = "private"
+
+[[targets]]
+name = "https-public-api-test"
+kind = "executable"
+default-build = false
+sources = ["tests/https_public_api_test.cpp"]
+uses = { private = ["https"] }
+compile = { private = { assertions = true } }
+
+[[targets.local-uses]]
+member = "openssl"
+target = "ssl"
+visibility = "private"
+
+[[tests]]
+name = "https-public-api-test"
+target = "https-public-api-test"
+timeout-ms = 45000

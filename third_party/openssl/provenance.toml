@@ -1,0 +1,15 @@
+format = 1
+repository = "https://github.com/openssl/openssl"
+version = "3.5.9"
+archive = "https://www.openssl.org/source/openssl-3.5.9.tar.gz"
+archive-sha256 = "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a"
+license = "Apache-2.0"
+license-path = "LICENSE.txt"
+
+# This file records the source pin, not a portable identity of generated
+# headers or libraries. Prepare local/ independently for each selected target
+# and preserve the upstream license there. No binaries are tracked in Git.
+
+[[files]]
+path = "LICENSE.txt"
+sha256 = "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"

@@ -1,0 +1,48 @@
+format = 2
+
+[project]
+name = "vix-openssl-provider"
+
+# Prepare local/ explicitly from the verified upstream release for the selected
+# target. It must contain matching headers, static libraries and licenses.
+# Generated configuration headers belong to that target, never to every host.
+# Parsing and building this manifest never downloads or installs a toolchain.
+[[targets]]
+name = "crypto"
+kind = "static"
+language = "c"
+default-build = false
+system-includes = { public = ["local/include"] }
+system = { public = ["threads"] }
+
+[[targets.platform-artifacts]]
+file = "local/lib/libcrypto.a"
+when = { os = ["linux", "macos", "android"] }
+
+[[targets.platform-artifacts]]
+file = "local/lib/libcrypto.lib"
+when = { os = ["windows"] }
+
+[[targets.platform-requirements]]
+when = { os = ["linux", "android"] }
+system = { public = ["dynamic-loader"] }
+
+[[targets.platform-requirements]]
+when = { os = ["windows"] }
+system = { public = ["ws2_32", "gdi32", "advapi32", "crypt32", "user32"] }
+
+[[targets]]
+name = "ssl"
+kind = "static"
+language = "c"
+default-build = false
+system-includes = { public = ["local/include"] }
+uses = { public = ["crypto"] }
+
+[[targets.platform-artifacts]]
+file = "local/lib/libssl.a"
+when = { os = ["linux", "macos", "android"] }
+
+[[targets.platform-artifacts]]
+file = "local/lib/libssl.lib"
+when = { os = ["windows"] }
