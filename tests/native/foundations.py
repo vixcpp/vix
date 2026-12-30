@@ -249,6 +249,23 @@ class Foundations(unittest.TestCase):
         self.assertEqual(tasks, 0)
         self.run_target("task-smoke", project=source)
 
+    def test_16_native_zlib_provider(self):
+        source = self.root / "third_party/zlib"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        library = manifest["targets"][0]
+        self.assertEqual(library["includes"]["public"], ["."])
+        self.assertEqual(len(library["sources"]), 15)
+        self.assertEqual(len(library["sources"]), len(set(library["sources"])))
+        self.assertEqual(set(library["sources"]), {path.name for path in source.glob("*.c")})
+        self.assertEqual(library["language"], "c")
+        for name in library["sources"]:
+            self.assertTrue((source / name).is_file())
+        artifact, _, output = self.run_target("zlib-smoke")
+        self.assertIn("Native zlib: PASS", output)
+        warmed, tasks, _ = self.run_target("zlib-smoke")
+        self.assertEqual(warmed, artifact)
+        self.assertEqual(tasks, 0)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

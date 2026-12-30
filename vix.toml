@@ -68,6 +68,10 @@ path = "third_party/brotli"
 name = "async"
 path = "modules/async"
 
+[[workspace.members]]
+name = "zlib"
+path = "third_party/zlib"
+
 [[targets]]
 name = "foundations-smoke"
 kind = "executable"
@@ -127,4 +131,21 @@ visibility = "private"
 [[tests]]
 name = "brotli-smoke"
 target = "brotli-smoke"
+timeout-ms = 15000
+
+[[targets]]
+name = "zlib-smoke"
+kind = "executable"
+default-build = false
+sources = ["tests/native/ZlibSmoke.cpp"]
+compile = { private = { assertions = true } }
+
+[[targets.local-uses]]
+member = "zlib"
+target = "zlib"
+visibility = "private"
+
+[[tests]]
+name = "zlib-smoke"
+target = "zlib-smoke"
 timeout-ms = 15000

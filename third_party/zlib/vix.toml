@@ -1,0 +1,41 @@
+format = 2
+
+[project]
+name = "vix-zlib"
+c-standard = "c11"
+
+# Use the official portable zconf.h from this source tree. Platform facts
+# below apply in the target compilation context, never from a host CMake cache.
+[[targets]]
+name = "zlib"
+kind = "static"
+output-name = "vix_zlib"
+default-build = false
+language = "c"
+includes = { public = ["."] }
+definitions = { private = ["ZLIB_BUILD"], public = ["HAVE_STDARG_H=1"] }
+sources = [
+  "adler32.c",
+  "compress.c",
+  "crc32.c",
+  "deflate.c",
+  "gzclose.c",
+  "gzlib.c",
+  "gzread.c",
+  "gzwrite.c",
+  "inflate.c",
+  "infback.c",
+  "inftrees.c",
+  "inffast.c",
+  "trees.c",
+  "uncompr.c",
+  "zutil.c",
+]
+
+[[targets.platform-requirements]]
+when = { os = ["linux", "macos", "android", "wasi"] }
+definitions = { public = ["HAVE_UNISTD_H=1"], private = ["_POSIX_C_SOURCE=200809L", "HAVE_HIDDEN=1"] }
+
+[[targets.platform-requirements]]
+when = { os = ["linux", "android"] }
+definitions = { public = ["_LARGEFILE64_SOURCE=1"] }
