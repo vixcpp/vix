@@ -84,6 +84,10 @@ path = "third_party/spdlog"
 name = "log"
 path = "modules/log"
 
+[[workspace.members]]
+name = "io"
+path = "modules/io"
+
 [[targets]]
 name = "foundations-smoke"
 kind = "executable"

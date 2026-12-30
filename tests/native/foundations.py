@@ -286,6 +286,18 @@ class Foundations(unittest.TestCase):
         self.assertEqual(warmed, artifact)
         self.assertEqual(tasks, 0)
 
+    def test_18_native_io_composition(self):
+        source = self.root / "modules/io"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        library = next(target for target in manifest["targets"] if target["name"] == "io")
+        self.assertEqual(set(library["sources"]),
+                         {path.relative_to(source).as_posix() for path in (source / "src").rglob("*.cpp")})
+        self.run_target("io::copy-test")
+        artifact, _, _ = self.run_target("io::console-test")
+        warmed, tasks, _ = self.run_target("io::console-test")
+        self.assertEqual(warmed, artifact)
+        self.assertEqual(tasks, 0)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
