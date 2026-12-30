@@ -1,0 +1,23 @@
+format = 2
+
+[project]
+name = "vix-standard"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "standard"
+kind = "interface"
+includes = { interface = ["include"] }
+
+[[targets]]
+name = "target-smoke-test"
+kind = "executable"
+default-build = false
+sources = ["tests/standard_target_smoke_test.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "target-smoke-test"
+target = "target-smoke-test"
+timeout-ms = 10000

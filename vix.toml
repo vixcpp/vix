@@ -1,0 +1,43 @@
+format = 2
+
+[project]
+name = "vix"
+cxx-standard = "c++20"
+
+[[workspace.members]]
+name = "standard"
+path = "standard"
+
+[[workspace.members]]
+name = "error"
+path = "modules/error"
+
+[[workspace.members]]
+name = "path"
+path = "modules/path"
+
+[[workspace.members]]
+name = "env"
+path = "modules/env"
+
+[[targets]]
+name = "foundations-smoke"
+kind = "executable"
+default-build = false
+sources = ["tests/native/FoundationsSmoke.cpp"]
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "standard"
+target = "standard"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[tests]]
+name = "foundations-smoke"
+target = "foundations-smoke"
+timeout-ms = 10000
