@@ -920,6 +920,48 @@ class Foundations(unittest.TestCase):
                                       "python": interpreter, "python-version": version.stdout.strip(),
                                       "cli-sha256": hashlib.sha256(program.read_bytes()).hexdigest()})
 
+    def test_42_native_warning_and_progress_runner_inputs(self):
+        import contextlib
+        import importlib.util
+        import io
+        from unittest.mock import patch
+
+        source = self.root / "modules/cli/tests/CompilerWarningsCliTest.py"
+        specification = importlib.util.spec_from_file_location("qualified_compiler_warnings", source)
+        module = importlib.util.module_from_spec(specification)
+        with patch.object(sys, "dont_write_bytecode", True):
+            specification.loader.exec_module(module)
+        with patch.object(module.shutil, "which", return_value=None), \
+                patch.object(module.sys, "argv", [str(source), "--cli", "unavailable-qualification-cli"]), \
+                patch.object(module.subprocess, "run") as execute, contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(module.main(), 77)
+            execute.assert_not_called()
+            self.assertIn("NOT RUN", output.getvalue())
+        manifest = tomllib.loads((self.root / "modules/cli/vix.toml").read_text())
+        declarations = {test["name"]: test for test in manifest["tests"]}
+        program = self.development_cli()
+        with tempfile.TemporaryDirectory(prefix="vix-native-runner-inputs-") as temporary:
+            environment = dict(self.environment, HOME=temporary, NO_COLOR="1", PYTHONDONTWRITEBYTECODE="1",
+                               PATH=str(Path(sys.executable).parent) + os.pathsep + self.environment.get("PATH", ""))
+            selected = declarations["compiler-warnings-workflow"]
+            environment.update(selected["environment"])
+            resource_check()
+            result = subprocess.run([*selected["runner"], str(program)], cwd=self.root / "modules/cli",
+                                    env=environment, capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertRegex(result.stdout, r"[12] compiler\(s\) passed")
+            self.observations.append({"operation": "compiler-warning-runner", "exit-code": result.returncode,
+                                      "output": result.stdout + result.stderr})
+            self.build("cli::progress-history-fixture")
+            fixture = self.observations[-1]["artifacts"]["cli::progress-history-fixture"]
+            selected = declarations["progress-resize-pty"]
+            environment.update(selected["environment"])
+            result = subprocess.run([*selected["runner"], fixture], cwd=self.root / "modules/cli",
+                                    env=environment, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.observations.append({"operation": "native-progress-resize-runner", "exit-code": result.returncode,
+                                      "output": result.stdout + result.stderr})
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
