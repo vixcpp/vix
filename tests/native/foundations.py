@@ -11,20 +11,30 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 
 if sys.version_info < (3, 11):
     raise SystemExit("Python 3.11 or newer is required")
 
+import tomllib
+
 
 def resource_check():
     # Test orchestration only; Engine remains responsible for the actual build.
+    snapshot = {}
     memory = Path("/proc/meminfo")
     if memory.exists():
-        available = re.search(r"^MemAvailable:\s+(\d+)", memory.read_text(), re.M)
-        if available and int(available[1]) < 4 * 1024 * 1024:
+        fields = {name: int(value) for name, value in
+                  re.findall(r"^(MemAvailable|SwapTotal|SwapFree):\s+(\d+)", memory.read_text(), re.M)}
+        snapshot["memory-kib"] = fields
+        if fields.get("MemAvailable", 0) < 4 * 1024 * 1024:
             raise RuntimeError("native qualification requires 4 GiB available memory")
+    if hasattr(os, "getloadavg"):
+        snapshot["load-average"] = list(os.getloadavg())
+    pressure = Path("/proc/pressure/memory")
+    if pressure.exists():
+        snapshot["memory-pressure"] = pressure.read_text()
+    return snapshot
 
 
 class Foundations(unittest.TestCase):
@@ -62,9 +72,9 @@ class Foundations(unittest.TestCase):
             cls.temporary.cleanup()
 
     def build(self, target, profile="release", project=None):
-        resource_check()
+        resources = resource_check()
         selected_project = project if project is not None else self.root
-        jobs = 1 if hasattr(os, "getloadavg") and os.getloadavg()[0] >= 4 else 2
+        jobs = 1 if resources.get("load-average", [0])[0] >= 4 else 2
         command = [str(options.seed), str(selected_project), "--profile", profile, "--jobs", str(jobs)]
         if target is not None:
             command.extend(["--target", target])
@@ -72,11 +82,14 @@ class Foundations(unittest.TestCase):
         # Individual program, test and generator deadlines are unchanged.
         result = subprocess.run(command, env=self.environment, capture_output=True, text=True, timeout=2400 // jobs)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        artifacts = [line.split(": ", 1)[1] for line in result.stdout.splitlines() if line.startswith("Artifact [")]
+        bindings = {match[1]: match[2] for match in
+                    re.finditer(r"^Artifact \[([^\]]+)\]: (.+)$", result.stdout, re.M)}
+        artifacts = list(bindings.values())
         self.assertTrue(artifacts, result.stdout)
         tasks = re.search(r"Tasks executed: (\d+)", result.stdout)
         self.assertIsNotNone(tasks, result.stdout)
-        self.observations.append({"target": target, "profile": profile, "tasks": int(tasks[1]),
+        self.observations.append({"target": target, "profile": profile, "tasks": int(tasks[1]), "artifacts": bindings,
+                                  "resources-before-build": resources, "build-jobs": jobs,
                                   "project": selected_project.relative_to(self.root).as_posix()})
         print(f"{target or 'workspace defaults'} [{profile}]: {int(tasks[1])} tasks", flush=True)
         if options.evidence:
@@ -84,14 +97,24 @@ class Foundations(unittest.TestCase):
             options.evidence.write_text(json.dumps(self.observations, indent=2) + "\n")
         return [Path(artifact) for artifact in artifacts], int(tasks[1])
 
-    def run_target(self, target, profile="release", project=None):
+    def run_target(self, target, profile="release", project=None, timeout=15):
         artifacts, tasks = self.build(target, profile, project)
-        executables = [artifact for artifact in artifacts if artifact.suffix.lower() not in (".a", ".lib")]
-        self.assertEqual(len(executables), 1, artifacts)
-        result = subprocess.run([str(executables[0])], env=self.environment, cwd=executables[0].parent,
-                                capture_output=True, text=True, timeout=15)
+        bindings = self.observations[-1]["artifacts"]
+        self.assertIn(target, bindings, artifacts)
+        executable = Path(bindings[target])
+        result = subprocess.run([str(executable)], env=self.environment, cwd=executable.parent,
+                                capture_output=True, text=True, timeout=timeout)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return executables[0], tasks, result.stdout
+        return executable, tasks, result.stdout
+
+    def development_cli(self):
+        if options.cli:
+            program = options.cli.absolute()
+            self.assertTrue(program.is_file(), program)
+            return program
+        self.prepare_openssl()
+        artifacts, _ = self.build("cli::cli")
+        return next(path for path in artifacts if path.name == "vix")
 
     def test_01_declared_library_source_inventory(self):
         for member, target in (("path", "path"), ("env", "env")):
@@ -531,12 +554,335 @@ class Foundations(unittest.TestCase):
         _, tasks = self.build(None)
         self.assertEqual(tasks, 0)
 
+    def test_27_native_test_execution_policies(self):
+        program = self.development_cli()
+        with tempfile.TemporaryDirectory(prefix="vix-native-test-policies-") as temporary:
+            root = Path(temporary)
+            project = root / "project with spaces"
+            project.mkdir()
+            (root / "home").mkdir()
+            (root / "cache").mkdir()
+            environment = dict(self.environment, HOME=str(root / "home"),
+                               XDG_CACHE_HOME=str(root / "cache"), NO_COLOR="1")
+            # One translation unit bounds compilation concurrency independently of
+            # the CLI's test execution worker count. No sanitizer is requested here.
+            (project / "main.cpp").write_text(
+                '#include <cstdlib>\n#include <cstdio>\n'
+                'int main(int argc,char** argv){std::puts("POLICY_PROCESS_EXECUTED");'
+                'return argc==2?std::atoi(argv[1]):9;}\n')
+            foreign = "windows" if sys.platform.startswith("linux") else "linux"
+            base = ('format=2\n[project]\nname="policy-consumer"\n[[targets]]\n'
+                    'name="probe"\nkind="executable"\nsources=["main.cpp"]\n')
+            registrations = (
+                '[[tests]]\nname="passing"\ntarget="probe"\narguments=["0"]\n'
+                '[[tests]]\nname="unavailable"\ntarget="probe"\narguments=["77"]\n'
+                'skip-exit-code=77\nrun-serial=true\n'
+                '[[tests]]\nname="foreign"\ntarget="probe"\narguments=["99"]\n'
+                f'when={{os=["{foreign}"]}}\n')
+            (project / "vix.toml").write_text(base + registrations)
+
+            def invoke(arguments, expected):
+                resource_check()
+                result = subprocess.run(
+                    [str(program), "test", *arguments, "--release", "--fail-fast", "--diagnostics=off"],
+                    cwd=project, env=environment, capture_output=True, text=True, timeout=60)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, expected, output)
+                self.observations.append({"operation": "native-test-policy", "arguments": arguments,
+                                          "exit-code": result.returncode, "output": output})
+                return output
+
+            output = invoke([], 0)
+            self.assertIn("1 passed, 0 failed, 1 skipped, 1 not run", output)
+            self.assertIn("unavailable ... skipped (exit 77)", output)
+            output = invoke(["unavailable"], 77)
+            self.assertIn("0 passed, 0 failed, 1 skipped", output)
+            output = invoke(["foreign"], 77)
+            self.assertIn("0 passed, 0 failed, 1 not run", output)
+            self.assertNotIn("POLICY_PROCESS_EXECUTED", output)
+            selected_compilers = {name: environment[name] for name in ("CXX", "CC")}
+            try:
+                environment.update(CXX=str(root / "absent C++ compiler"), CC=str(root / "absent C compiler"))
+                output = invoke(["--list"], 0)
+            finally:
+                environment.update(selected_compilers)
+            for name in ("passing", "unavailable", "foreign"):
+                self.assertIn(name, output)
+            self.assertNotIn("POLICY_PROCESS_EXECUTED", output)
+            (project / "vix.toml").write_text(base +
+                '[[tests]]\nname="undeclared-skip"\ntarget="probe"\narguments=["77"]\n')
+            output = invoke([], 1)
+            self.assertIn("0 passed, 1 failed", output)
+            self.assertIn("undeclared-skip ... FAILED (exit 77)", output)
+            if not options.cli:
+                _, tasks = self.build("cli::cli")
+                self.assertEqual(tasks, 0)
+
+    def test_28_native_core_network_test_declarations(self):
+        source = self.root / "modules/core"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        declarations = re.findall(
+            r"vix_core_add_network_test\((\w+)\s+(\d+)\s+([^\s)]+)\s*\)",
+            (source / "tests/CMakeLists.txt").read_text())
+        by_source = {path: target for target in manifest["targets"] for path in target.get("sources", [])}
+        registered = {test["target"]: test for test in manifest["tests"]}
+        self.assertTrue(declarations)
+        for _, port, relative in declarations:
+            target = by_source.get("tests/" + relative)
+            self.assertIsNotNone(target, relative)
+            self.assertTrue(target["compile"]["private"]["assertions"])
+            self.assertFalse(target["default-build"])
+            test = registered[target["name"]]
+            self.assertEqual(test["timeout-ms"], 20000)
+            self.assertEqual(test["skip-exit-code"], 77)
+            self.assertTrue(test["run-serial"])
+            self.assertEqual(test["environment"], {"SERVER_PORT": port})
+
+    def test_29_native_foundation_development_targets(self):
+        for target in ("env::get-int-test", "json::build-test", "json::simple-01-basic-values-example",
+                       "standard::args-multi-tu"):
+            self.run_target(target)
+        artifacts, _ = self.build("standard::result-fault-test")
+        programs = [path for path in artifacts if path.suffix.lower() not in (".a", ".lib")]
+        self.assertEqual(len(programs), 1, artifacts)
+        program = programs[0]
+        result = subprocess.run([str(program), "value"], env=self.environment,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
+        _, tasks = self.build("standard::result-fault-test")
+        self.assertEqual(tasks, 0)
+
+    def test_30_native_engine_and_cli_test_declarations(self):
+        for member in ("engine", "cli"):
+            source = self.root / "modules" / member
+            manifest = tomllib.loads((source / "vix.toml").read_text())
+            targets = {target["name"]: target for target in manifest["targets"]}
+            self.assertGreater(len(manifest["tests"]), 50)
+            for test in manifest["tests"]:
+                target = targets[test["target"]]
+                self.assertFalse(target["default-build"])
+                self.assertTrue(target["compile"]["private"]["assertions"])
+                self.assertEqual(len(target["sources"]), len(set(target["sources"])))
+        for target in ("engine::native-manifest-tests", "cli::code-frame-style-tests",
+                       "cli::native-toml-parser-tests"):
+            self.run_target(target)
+
+    def test_31_native_standard_compiler_and_exit_checks(self):
+        program = self.development_cli()
+        with tempfile.TemporaryDirectory(prefix="vix-native-standard-checks-") as temporary:
+            root = Path(temporary)
+            (root / "home").mkdir()
+            (root / "cache").mkdir()
+            environment = dict(self.environment, HOME=str(root / "home"),
+                               XDG_CACHE_HOME=str(root / "cache"), NO_COLOR="1")
+            for name, expected in (("result-value-fault-test", "expected exit 42"),
+                                   ("result-exceptions-disabled", "expected compiler acceptance"),
+                                   ("reject-empty-error-domain", "expected compiler rejection"),
+                                   ("reject-zero-error-code", "expected compiler rejection")):
+                resource_check()
+                result = subprocess.run(
+                    [str(program), "test", "standard::" + name, "--release", "--fail-fast", "--diagnostics=off"],
+                    cwd=self.root, env=environment, capture_output=True, text=True, timeout=60)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                self.assertIn("1 passed, 0 failed", output)
+                self.assertIn(expected, output)
+                self.observations.append({"operation": "native-standard-check", "name": name,
+                                          "exit-code": result.returncode, "output": output,
+                                          "cli-sha256": hashlib.sha256(program.read_bytes()).hexdigest()})
+
+    def test_32_native_core_benchmark_declarations(self):
+        source = self.root / "modules/core"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        by_source = {path: target for target in manifest["targets"] for path in target.get("sources", [])}
+        benchmarks = re.findall(r"vix_core_add_benchmark\((\w+)\s+([^\s)]+)\s*\)",
+                                (source / "benchmarks/CMakeLists.txt").read_text())
+        registered = {test["target"] for test in manifest["tests"]}
+        self.assertTrue(benchmarks)
+        for name, relative in benchmarks:
+            target = by_source.get("benchmarks/" + relative)
+            self.assertIsNotNone(target, relative)
+            self.assertEqual(target["output-name"], name)
+            self.assertEqual(target["includes"]["private"], ["benchmarks"])
+            self.assertFalse(target["default-build"])
+            self.assertNotIn(target["name"], registered)
+        # Qualify compilation/linkage only; performance runs belong to phase 12.
+        self.build("core::runtime-task-bench")
+
+    def test_33_native_crypto_example_declarations(self):
+        self.prepare_openssl()
+        source = self.root / "modules/crypto"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        expected = set(re.findall(r"(?m)^vix_crypto_example\((\w+)\)",
+                                  (source / "examples/CMakeLists.txt").read_text()))
+        actual = {Path(path).stem for target in manifest["targets"] for path in target.get("sources", [])
+                  if path.startswith("examples/")}
+        self.assertEqual(actual, expected)
+        _, _, output = self.run_target("crypto::hash-sha256-example")
+        self.assertEqual(output.strip(), hashlib.sha256(b"vix crypto: sha256 demo").hexdigest())
+
+    def test_34_native_domain_development_targets(self):
+        declarations = {
+            "concurrency": ("execution-resource-test", "exception-disabled-check"),
+            "files": ("files-test", "exceptions-disabled-check"),
+            "process": ("process-test", "exceptions-disabled-check"),
+        }
+        for member, names in declarations.items():
+            source = self.root / "domains" / member
+            manifest = tomllib.loads((source / "vix.toml").read_text())
+            targets = {target["name"]: target for target in manifest["targets"]}
+            tests = {test["name"]: test for test in manifest["tests"]}
+            for name in names:
+                target = targets[name]
+                self.assertFalse(target["default-build"])
+                self.assertTrue(target["compile"]["private"]["assertions"])
+                self.assertIn("linux", tests[name]["when"]["os"])
+            self.run_target(member + "::" + names[0])
+            self.build(member + "::" + names[1])
+        process = tomllib.loads((self.root / "domains/process/vix.toml").read_text())
+        by_name = {target["name"]: target for target in process["targets"]}
+        self.assertEqual(by_name["process-test"]["artifact-uses"], [{"target": "test-child"}])
+        self.assertEqual(by_name["test-child"]["output-name"], "vix_process_test_child")
+        probe = by_name["exceptions-disabled-provider-check"]
+        self.assertFalse(probe["compile"]["private"]["exceptions"])
+        self.assertEqual(probe["sources"], ["src/ProcessPosix.cpp"])
+        self.build("process::exceptions-disabled-provider-check")
+        _, tasks = self.build("process::process-test")
+        self.assertEqual(tasks, 0)
+
+    def test_35_native_standard_input_and_print_targets(self):
+        manifest = tomllib.loads((self.root / "standard/vix.toml").read_text())
+        by_name = {target["name"]: target for target in manifest["targets"]}
+        tests = {test["name"]: test for test in manifest["tests"]}
+        self.assertEqual(tests["print-portable"]["artifact-arguments"],
+                         [{"position": 0, "target": "print-multi-tu"}])
+        self.assertEqual(tests["print-reject-type"]["expected-diagnostic"],
+                         "vix::print does not support this type")
+        self.assertEqual(by_name["input-multi-tu"]["sources"],
+                         ["tests/input/multi_tu.cpp", "tests/input/other_tu.cpp"])
+        self.run_target("standard::input-contract")
+        self.build("standard::input-usage")
+        program = self.development_cli()
+        with tempfile.TemporaryDirectory(prefix="vix-native-print-checks-") as temporary:
+            home = Path(temporary) / "home"
+            home.mkdir()
+            environment = dict(self.environment, HOME=str(home), NO_COLOR="1", PYTHONOPTIMIZE="0")
+            public, _, _ = self.run_target("standard::print-public")
+            self.build("standard::print-multi-tu")
+            multi = self.observations[-1]["artifacts"]["standard::print-multi-tu"]
+            harness = subprocess.run(
+                [sys.executable, str(self.root / "standard/tests/print/run.py"), str(public), multi, "--portable"],
+                env=environment, capture_output=True, text=True, timeout=30)
+            self.assertEqual(harness.returncode, 0, harness.stdout + harness.stderr)
+            self.assertIn("PASS", harness.stdout)
+            self.observations.append({"operation": "native-standard-print-output-harness", "exit-code": harness.returncode,
+                                      "output": harness.stdout + harness.stderr})
+            # One-source negative check bounds CLI compilation independently of
+            # its test execution workers. Multi-source preparation above uses
+            # Seed's explicit Engine worker limit; --fail-fast is not that limit.
+            for name in ("print-reject-type",):
+                resource_check()
+                result = subprocess.run(
+                    [str(program), "test", "standard::" + name, "--release", "--fail-fast", "--diagnostics=off"],
+                    cwd=self.root, env=environment, capture_output=True, text=True, timeout=120)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                self.assertIn("1 passed, 0 failed", output)
+                self.observations.append({"operation": "native-standard-print-check", "name": name,
+                                          "exit-code": result.returncode, "output": output,
+                                          "cli-sha256": hashlib.sha256(program.read_bytes()).hexdigest()})
+
+    def test_36_native_qualification_and_cmake_fixture_targets(self):
+        self.run_target("engine::qualification-arguments-tests")
+        for selected in ("cli::cmake-file-api-tests", "cli::native-package-build-graph-tests"):
+            self.build(selected)
+            program = self.observations[-1]["artifacts"][selected]
+            resource_check()
+            result = subprocess.run(
+                [program], cwd=Path(program).parent,
+                env=dict(self.environment, CMAKE_BUILD_PARALLEL_LEVEL="1"),
+                capture_output=True, text=True, timeout=120)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.observations.append({"operation": "native-cmake-compatibility-test", "target": selected,
+                                      "exit-code": result.returncode, "output": output,
+                                      "program-sha256": hashlib.sha256(Path(program).read_bytes()).hexdigest()})
+
+    def test_37_native_network_and_private_exchange_targets(self):
+        self.prepare_openssl()
+        network = tomllib.loads((self.root / "domains/network/vix.toml").read_text())
+        tests = {test["name"]: test for test in network["tests"]}
+        self.assertEqual(tests["phase2c-test"]["skip-exit-code"], 77)
+        self.assertEqual(tests["continuations-worker-reacquire"]["arguments"], ["worker-reacquire"])
+        self.assertEqual(tests["operation-runner-test"]["timeout-ms"], 15000)
+        self.run_target("network::operation-runner-test")
+        self.build("network::network")
+        library = Path(self.observations[-1]["artifacts"]["network::network"])
+        original_identity = hashlib.sha256(library.read_bytes()).hexdigest()
+        rejected = subprocess.run(
+            [str(options.seed), str(self.root), "--target", "http::private-exchange-test", "--jobs", "1"],
+            env=self.environment, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("private-exchange-test", rejected.stdout + rejected.stderr)
+        self.assertEqual(hashlib.sha256(library.read_bytes()).hexdigest(), original_identity)
+        root_manifest = self.root / "vix.toml"
+        original = root_manifest.read_text()
+        configured = original
+        for member, feature in (("network", "test-capture"), ("http", "private-tests"), ("tls", "test-hooks")):
+            declaration = f'name = "{member}"\npath = "domains/{member}"'
+            self.assertEqual(configured.count(declaration), 1)
+            configured = configured.replace(declaration, declaration + f'\nfeatures = ["{feature}"]', 1)
+        try:
+            root_manifest.write_text(configured)
+            self.run_target("http::private-exchange-test", timeout=30)
+            # Qualify the new source/include/link declaration without executing
+            # the separate TLS runtime or memory suites in this phase.
+            self.build("tls::private-driver-test")
+            _, tasks = self.build("tls::private-driver-test")
+            self.assertEqual(tasks, 0)
+        finally:
+            root_manifest.write_text(original)
+        self.build("network::network")
+        restored = Path(self.observations[-1]["artifacts"]["network::network"])
+        self.assertEqual(hashlib.sha256(restored.read_bytes()).hexdigest(), original_identity)
+        _, tasks = self.build("network::network")
+        self.assertEqual(tasks, 0)
+
+    def test_38_native_cli_filesystem_and_elf_fixture_targets(self):
+        self.run_target("cli::format-storage-tests")
+        self.build("cli::elf-soname-fixture")
+        library = self.observations[-1]["artifacts"]["cli::elf-soname-fixture"]
+        self.build("cli::elf-dynamic-info-tests")
+        bindings = self.observations[-1]["artifacts"]
+        program = bindings["cli::elf-dynamic-info-tests"]
+        result = subprocess.run([program, library], env=self.environment,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.observations.append({"operation": "native-elf-soname-consumer", "exit-code": result.returncode,
+                                  "library-sha256": hashlib.sha256(Path(library).read_bytes()).hexdigest()})
+
+    def test_39_native_existing_example_targets(self):
+        self.prepare_openssl()
+        self.run_target("path::join-example")
+        requests = tomllib.loads((self.root / "modules/requests/vix.toml").read_text())
+        examples = [target for target in requests["targets"] if target["name"].endswith("-example")]
+        self.assertEqual(len(examples), 16)
+        self.assertTrue(all(not target["default-build"] for target in examples))
+        # These programs exercise HTTP services and ports. Compile/link one
+        # representative only; no network application is executed here.
+        self.build("requests::simple-get-example")
+
+    def test_40_native_cmake_metadata_path_boundaries(self):
+        self.run_target("cli::cmake-toolchain-metadata-tests")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=Path, required=True)
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--c-compiler", type=Path, required=True)
+    parser.add_argument("--cli", type=Path,
+                        help="Explicit already built development CLI for command-only checks")
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--workspace", type=Path, help="Use a caller-owned isolated source copy; never delete it")
     parser.add_argument("--openssl-prefix", type=Path,

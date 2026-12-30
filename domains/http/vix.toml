@@ -4,6 +4,9 @@ format = 2
 name = "vix-http"
 cxx-standard = "c++20"
 
+[[features]]
+name = "private-tests"
+
 [[targets]]
 name = "http"
 kind = "static"
@@ -104,3 +107,133 @@ visibility = "private"
 name = "https-public-api-test"
 target = "https-public-api-test"
 timeout-ms = 45000
+
+[[targets]]
+name = "private-exchange-test"
+requires-features = ["private-tests"]
+kind = "executable"
+default-build = false
+sources = ["tests/private_exchange_test.cpp", "src/Http1.cpp", "src/PrivateExchange.cpp"]
+includes = { private = ["src"] }
+definitions = { private = ["VIX_NETWORK_TEST_CAPTURE=1"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true } }
+
+[[targets.local-uses]]
+member = "standard"
+target = "standard"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "network"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "provider-internals"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "test-support"
+visibility = "private"
+
+[[tests]]
+name = "private-exchange-test"
+target = "private-exchange-test"
+when = { os = ["linux", "macos", "windows"] }
+timeout-ms = 30000
+
+[[targets]]
+name = "private-tls-exchange-test"
+requires-features = ["private-tests"]
+kind = "executable"
+default-build = false
+sources = ["tests/private_tls_exchange_test.cpp", "src/Http1.cpp", "src/PrivateTlsExchange.cpp"]
+includes = { private = ["src"] }
+definitions = { private = ["VIX_NETWORK_TEST_CAPTURE=1"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true } }
+
+[[targets.local-uses]]
+member = "standard"
+target = "standard"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "network"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "provider-internals"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "test-support"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "tls"
+target = "tls"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "tls"
+target = "provider-internals"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "openssl"
+target = "ssl"
+visibility = "private"
+
+[[tests]]
+name = "private-tls-exchange-test"
+target = "private-tls-exchange-test"
+when = { os = ["linux", "macos"] }
+timeout-ms = 60000
+
+[[targets]]
+name = "interop-peer"
+kind = "executable"
+default-build = false
+sources = ["tests/interop_peer.cpp"]
+uses = { private = ["https"] }
+compile = { private = { assertions = true } }
+
+[[targets.local-uses]]
+member = "openssl"
+target = "ssl"
+visibility = "private"
+
+[[targets]]
+name = "client-example"
+kind = "executable"
+default-build = false
+sources = ["examples/client.cpp"]
+uses = { private = ["http"] }
+
+[[targets]]
+name = "server-example"
+kind = "executable"
+default-build = false
+sources = ["examples/server.cpp"]
+uses = { private = ["http"] }
+
+[[targets]]
+name = "https-client-example"
+kind = "executable"
+default-build = false
+sources = ["examples/https_client.cpp"]
+uses = { private = ["https"] }
+
+[[targets]]
+name = "https-server-example"
+kind = "executable"
+default-build = false
+sources = ["examples/https_server.cpp"]
+uses = { private = ["https"] }

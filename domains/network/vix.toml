@@ -4,6 +4,10 @@ format = 2
 name = "vix-network"
 cxx-standard = "c++20"
 
+# Explicit private qualification capability; disabled for ordinary builds.
+[[features]]
+name = "test-capture"
+
 [[targets]]
 name = "network"
 kind = "static"
@@ -45,6 +49,11 @@ member = "standard"
 target = "standard"
 visibility = "public"
 
+[[targets.feature-uses]]
+target = "test-capture-policy"
+visibility = "private"
+requires-features = ["test-capture"]
+
 [[targets]]
 name = "public-consumer"
 kind = "executable"
@@ -65,3 +74,227 @@ name = "provider-internals"
 kind = "interface"
 default-build = false
 includes = { interface = ["src"] }
+
+[[targets.feature-uses]]
+target = "test-capture-policy"
+visibility = "interface"
+requires-features = ["test-capture"]
+
+[[targets]]
+name = "operation-runner-test"
+kind = "executable"
+default-build = false
+sources = ["tests/operation_runner_test.cpp"]
+uses = { private = ["network"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "operation-runner-test"
+target = "operation-runner-test"
+when = { os = ["linux"] }
+timeout-ms = 15000
+
+[[targets]]
+name = "phase1-test"
+requires-features = ["test-capture"]
+kind = "executable"
+default-build = false
+sources = ["tests/phase1_test.cpp"]
+uses = { private = ["network", "test-support"] }
+compile = { private = { assertions = true } }
+includes = { private = ["src"] }
+
+[[tests]]
+name = "phase1-test"
+target = "phase1-test"
+when = { os = ["linux"] }
+
+[[targets]]
+name = "phase2a-test"
+requires-features = ["test-capture"]
+kind = "executable"
+default-build = false
+sources = ["tests/phase2a_test.cpp"]
+uses = { private = ["network", "test-support"] }
+compile = { private = { assertions = true } }
+includes = { private = ["src"] }
+
+[[tests]]
+name = "phase2a-test"
+target = "phase2a-test"
+when = { os = ["linux"] }
+
+[[targets]]
+name = "phase2b-test"
+requires-features = ["test-capture"]
+kind = "executable"
+default-build = false
+sources = ["tests/phase2b_test.cpp"]
+uses = { private = ["network", "test-support"] }
+compile = { private = { assertions = true } }
+includes = { private = ["src"] }
+
+[[tests]]
+name = "phase2b-test"
+target = "phase2b-test"
+when = { os = ["linux"] }
+skip-exit-code = 77
+
+[[targets]]
+name = "phase2c-test"
+requires-features = ["test-capture"]
+kind = "executable"
+default-build = false
+sources = ["tests/phase2c_test.cpp"]
+uses = { private = ["network", "test-support"] }
+compile = { private = { assertions = true } }
+includes = { private = ["src"] }
+
+[[tests]]
+name = "phase2c-test"
+target = "phase2c-test"
+when = { os = ["linux"] }
+skip-exit-code = 77
+
+[[targets]]
+name = "phase2d-test"
+requires-features = ["test-capture"]
+kind = "executable"
+default-build = false
+sources = ["tests/phase2d_test.cpp"]
+uses = { private = ["network", "test-support"] }
+compile = { private = { assertions = true } }
+includes = { private = ["src"] }
+
+[[tests]]
+name = "phase2d-test"
+target = "phase2d-test"
+when = { os = ["linux", "macos"] }
+skip-exit-code = 77
+
+[[targets]]
+name = "windows-handle-reuse-test"
+kind = "executable"
+default-build = false
+sources = ["tests/windows_handle_reuse_test.cpp"]
+uses = { private = ["network"] }
+compile = { private = { assertions = true } }
+includes = { private = ["src"] }
+
+[[tests]]
+name = "windows-handle-reuse-test"
+target = "windows-handle-reuse-test"
+when = { os = ["windows"] }
+
+[[targets]]
+name = "cooperative-progress-test"
+requires-features = ["test-capture"]
+kind = "executable"
+default-build = false
+sources = ["tests/cooperative_progress_test.cpp"]
+uses = { private = ["network", "test-support"] }
+compile = { private = { assertions = true } }
+includes = { private = ["src"] }
+
+[[tests]]
+name = "cooperative-progress-test"
+target = "cooperative-progress-test"
+when = { os = ["linux", "macos", "windows", "android"] }
+
+[[targets]]
+name = "continuations-lifecycle-test"
+kind = "executable"
+default-build = false
+sources = ["tests/continuations_lifecycle_test.cpp"]
+uses = { private = ["network", "provider-internals"] }
+compile = { private = { assertions = true } }
+includes = { private = ["src"] }
+
+[[tests]]
+name = "continuations-partial-startup"
+target = "continuations-lifecycle-test"
+when = { os = ["linux", "macos", "windows", "android"] }
+arguments = ["partial-startup"]
+
+[[tests]]
+name = "continuations-concurrent-startup"
+target = "continuations-lifecycle-test"
+when = { os = ["linux", "macos", "windows", "android"] }
+arguments = ["concurrent-startup"]
+
+[[tests]]
+name = "continuations-process-exit-drain"
+target = "continuations-lifecycle-test"
+when = { os = ["linux", "macos", "windows", "android"] }
+arguments = ["drain-on-process-exit"]
+
+[[tests]]
+name = "continuations-provider-retirement"
+target = "continuations-lifecycle-test"
+when = { os = ["linux", "macos", "windows", "android"] }
+arguments = ["provider-retirement"]
+
+[[tests]]
+name = "continuations-worker-retirement"
+target = "continuations-lifecycle-test"
+when = { os = ["linux", "macos", "windows", "android"] }
+arguments = ["worker-retirement"]
+
+[[tests]]
+name = "continuations-worker-reacquire"
+target = "continuations-lifecycle-test"
+when = { os = ["linux", "macos", "windows", "android"] }
+arguments = ["worker-reacquire"]
+
+[[targets]]
+name = "transport-lease-test"
+requires-features = ["test-capture"]
+kind = "executable"
+default-build = false
+sources = ["tests/transport_lease_test.cpp"]
+uses = { private = ["network", "test-support"] }
+compile = { private = { assertions = true } }
+includes = { private = ["src"] }
+definitions = { private = ["VIX_NETWORK_TEST_CAPTURE=1"] }
+system = { private = ["threads"] }
+
+[[tests]]
+name = "transport-lease-test"
+target = "transport-lease-test"
+when = { os = ["linux"] }
+timeout-ms = 15000
+
+[[targets]]
+name = "transport-contract-test"
+kind = "executable"
+default-build = false
+sources = ["tests/windows_transport_test.cpp"]
+uses = { private = ["network"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "transport-contract-test"
+target = "transport-contract-test"
+when = { os = ["windows", "macos", "android"] }
+
+[[tests]]
+name = "ipv6-transport-test"
+target = "transport-contract-test"
+when = { os = ["windows", "macos", "android"] }
+arguments = ["--ipv6-only"]
+skip-exit-code = 77
+
+# Private fixture headers, never an installed SDK usage requirement.
+[[targets]]
+name = "test-support"
+kind = "interface"
+default-build = false
+includes = { interface = ["tests"] }
+uses = { interface = ["provider-internals"] }
+requires-features = ["test-capture"]
+
+[[targets]]
+name = "test-capture-policy"
+kind = "interface"
+default-build = false
+definitions = { interface = ["VIX_NETWORK_TEST_CAPTURE=1"] }

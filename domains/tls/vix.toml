@@ -4,6 +4,10 @@ format = 2
 name = "vix-tls"
 cxx-standard = "c++20"
 
+# Explicit private qualification capability; disabled for ordinary builds.
+[[features]]
+name = "test-hooks"
+
 [[targets]]
 name = "tls"
 kind = "static"
@@ -37,8 +41,117 @@ target = "ssl"
 visibility = "private"
 
 # Explicit sibling implementation access; never part of the public SDK.
+[[targets.feature-uses]]
+target = "test-hooks-policy"
+visibility = "private"
+requires-features = ["test-hooks"]
+
 [[targets]]
 name = "provider-internals"
 kind = "interface"
 default-build = false
 includes = { interface = ["src"] }
+
+[[targets.feature-uses]]
+target = "test-hooks-policy"
+visibility = "interface"
+requires-features = ["test-hooks"]
+
+[[targets]]
+name = "private-driver-test"
+kind = "executable"
+default-build = false
+sources = ["tests/private_driver_test.cpp"]
+includes = { private = ["src"] }
+uses = { private = ["tls", "provider-internals"] }
+requires-features = ["test-hooks"]
+definitions = { private = ["VIX_TLS_TEST_HOOKS=1", "VIX_NETWORK_TEST_CAPTURE=1"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true } }
+
+[[targets.local-uses]]
+member = "standard"
+target = "standard"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "network"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "provider-internals"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "openssl"
+target = "ssl"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "test-support"
+visibility = "private"
+
+[[tests]]
+name = "private-driver-test"
+target = "private-driver-test"
+when = { os = ["linux", "macos"] }
+timeout-ms = 60000
+
+[[targets]]
+name = "memory-qualification"
+kind = "executable"
+default-build = false
+sources = ["tests/memory_qualification.cpp"]
+includes = { private = ["src"] }
+uses = { private = ["tls", "provider-internals"] }
+requires-features = ["test-hooks"]
+definitions = { private = ["VIX_TLS_TEST_HOOKS=1", "VIX_NETWORK_TEST_CAPTURE=1"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true } }
+
+[[targets.local-uses]]
+member = "standard"
+target = "standard"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "network"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "provider-internals"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "openssl"
+target = "ssl"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "network"
+target = "test-support"
+visibility = "private"
+
+[[tests]]
+name = "memory-qualification"
+target = "memory-qualification"
+when = { os = ["linux"] }
+timeout-ms = 60000
+
+[[targets]]
+name = "exchange-memory-probe"
+kind = "shared"
+default-build = false
+sources = ["tests/ExchangeMemoryProbe.cpp"]
+compile = { private = { assertions = true } }
+
+[[targets]]
+name = "test-hooks-policy"
+kind = "interface"
+default-build = false
+definitions = { interface = ["VIX_TLS_TEST_HOOKS=1"] }
