@@ -660,7 +660,7 @@ class Foundations(unittest.TestCase):
             self.assertGreater(len(manifest["tests"]), 50)
             for test in manifest["tests"]:
                 target = targets[test["target"]]
-                if test.get("runner") and target["name"] == "cli":
+                if test.get("runner") and target["name"] in ("cli", "installer", "release-tool"):
                     # Integration runners consume the production frontend with
                     # its ordinary Release policy. The runner owns assertions;
                     # C++ probe targets below still require active assertions.
@@ -1055,6 +1055,48 @@ class Foundations(unittest.TestCase):
                 self.assertEqual(len(names), expected, result.stdout)
                 self.observations.append({"operation": "native-workflow-list", "selection": selection,
                                           "declarations": len(names), "test-runners-executed": 0})
+
+    def test_46_native_cmake_fixture_directory_ownership(self):
+        runner = self.root / "modules/cli/tests/CMakeFixtureRunner.py"
+        with tempfile.TemporaryDirectory(prefix="vix-cmake-runner-contract-") as temporary:
+            root = Path(temporary)
+            owner = root / "source with spaces \u03bb '"
+            owner.mkdir()
+            sentinel = owner / "sentinel"
+            sentinel.write_bytes(b"maintainer data")
+            proof = root / "proof"
+            proof.touch()
+            script = owner / "fixture.cmake"
+            body = ('if(NOT EXISTS "${VIX_BIN}" OR NOT EXISTS "${VIX_INPUT}/sentinel")\n'
+                    'message(FATAL_ERROR "declared input or executable lost")\nendif()\n'
+                    'file(WRITE "${VIX_PROOF}" "${CMAKE_CURRENT_BINARY_DIR}")\n'
+                    'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/owned-output" "temporary")\n')
+            for fail in (False, True):
+                script.write_text(body + ('message(FATAL_ERROR "expected fixture failure")\n' if fail else ''))
+                command = [sys.executable, "-B", str(runner), sys.executable, "--script", str(script),
+                           "--executable-variable", "VIX_BIN", "--input", "VIX_INPUT=" + str(owner),
+                           "--input", "VIX_PROOF=" + str(proof)]
+                result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode == 0, not fail, result.stdout + result.stderr)
+                work = Path(proof.read_text())
+                self.assertNotEqual(work, owner)
+                self.assertFalse(work.exists(), "fixture temporary directory survived completion/failure")
+                self.assertEqual(sentinel.read_bytes(), b"maintainer data")
+            program = self.development_cli()
+            registrations = {test["name"]: test for test in
+                             tomllib.loads((self.root / "modules/cli/vix.toml").read_text())["tests"]}
+            for name in ("argument-diagnostics-workflow", "diagnostic-presentation-boundary-workflow",
+                         "diagnostic-catalog-coverage-workflow", "build-target-migration-compatibility"):
+                selected = registrations[name]
+                environment = dict(self.environment, **selected["environment"],
+                                   PATH=str(Path(sys.executable).parent) + os.pathsep + self.environment.get("PATH", ""))
+                resource_check()
+                result = subprocess.run([*selected["runner"], str(program), *selected["arguments"]],
+                                        cwd=self.root / "modules/cli", env=environment,
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.observations.append({"operation": "isolated-cmake-compatibility-fixture", "name": name,
+                                          "exit-code": result.returncode, "output": result.stdout + result.stderr})
 
 
 if __name__ == "__main__":
