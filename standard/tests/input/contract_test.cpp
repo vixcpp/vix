@@ -26,6 +26,20 @@ with_file (const std::string &s, F fn)
   std::fclose (f);
   return x;
 }
+template <class T>
+void floating_contract ()
+{
+  // Use the same capability predicate as Input, independently of the build
+  // frontend. An available overload must exercise both existing contracts.
+  if constexpr (input_detail::floating_from_chars_available<T>)
+    {
+      auto overflow = with_file ("1e999", [] (input_detail::Reader &r) { return r.floating<T> (); });
+      assert (!overflow && overflow.error ().identity () == input_error::numeric_range);
+      auto limited = with_file (std::string (257, '1'),
+                                [] (input_detail::Reader &r) { return r.floating<T> (); });
+      assert (!limited && limited.error ().identity () == input_error::resource_limit);
+    }
+}
 int
 main ()
 {
@@ -45,13 +59,7 @@ main ()
   assert (!e && e.error ().identity () == input_error::numeric_range);
   auto f = with_file ("-1", [] (input_detail::Reader &r) { return r.integer<unsigned> (); });
   assert (!f && f.error ().identity () == input_error::invalid_syntax);
-#if defined(VIX_INPUT_FLOAT_FROM_CHARS_LINKS)
-  auto g = with_file ("1e999", [] (input_detail::Reader &r) { return r.floating<double> (); });
-  assert (!g && g.error ().identity () == input_error::numeric_range);
-  auto h = with_file (std::string (257, '1'),
-                      [] (input_detail::Reader &r) { return r.floating<double> (); });
-  assert (!h && h.error ().identity () == input_error::resource_limit);
-#endif
+  floating_contract<double> ();
   auto i
       = with_file (std::string (1024 * 1024 + 1, 'x') + "\nnext\n", [] (input_detail::Reader &r) {
           auto x = r.line ();

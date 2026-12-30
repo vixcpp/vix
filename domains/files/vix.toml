@@ -44,3 +44,30 @@ compile = { private = { assertions = true } }
 name = "public-consumer"
 target = "public-consumer"
 timeout-ms = 15000
+
+[[targets]]
+name = "files-test"
+kind = "executable"
+default-build = false
+sources = ["tests/files_test.cpp"]
+uses = { private = ["files"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "files-test"
+target = "files-test"
+when = { os = ["linux", "macos", "windows", "android"] }
+
+[[targets]]
+name = "exceptions-disabled-check"
+kind = "static"
+default-build = false
+sources = ["tests/exceptions_disabled.cpp"]
+uses = { private = ["files"] }
+compile = { private = { assertions = true, exceptions = false } }
+
+[[tests]]
+name = "exceptions-disabled-check"
+target = "exceptions-disabled-check"
+when = { os = ["linux", "macos", "windows", "android"] }
+kind = "compile-pass"

@@ -57,3 +57,55 @@ compile = { private = { assertions = true } }
 name = "public-consumer"
 target = "public-consumer"
 timeout-ms = 15000
+
+[[targets]]
+name = "test-child"
+output-name = "vix_process_test_child"
+kind = "executable"
+default-build = false
+sources = ["tests/process_test_child.cpp"]
+compile = { private = { assertions = true } }
+
+[[targets]]
+name = "process-test"
+kind = "executable"
+default-build = false
+sources = ["tests/process_test.cpp"]
+uses = { private = ["process"] }
+compile = { private = { assertions = true } }
+system = { private = ["threads"] }
+artifact-uses = [{"target" = "test-child"}]
+
+[[tests]]
+name = "process-test"
+target = "process-test"
+when = { os = ["linux", "macos", "windows", "android"] }
+timeout-ms = 45000
+
+[[targets]]
+name = "exceptions-disabled-check"
+kind = "static"
+default-build = false
+sources = ["tests/exceptions_disabled.cpp"]
+uses = { private = ["process"] }
+compile = { private = { assertions = true, exceptions = false } }
+
+[[tests]]
+name = "exceptions-disabled-check"
+target = "exceptions-disabled-check"
+when = { os = ["linux", "macos", "android"] }
+kind = "compile-pass"
+
+[[targets]]
+name = "exceptions-disabled-provider-check"
+kind = "static"
+default-build = false
+sources = ["src/ProcessPosix.cpp"]
+uses = { private = ["process"] }
+compile = { private = { assertions = true, exceptions = false } }
+
+[[tests]]
+name = "exceptions-disabled-provider-check"
+target = "exceptions-disabled-provider-check"
+when = { os = ["linux", "macos", "android"] }
+kind = "compile-pass"

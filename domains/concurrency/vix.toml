@@ -35,3 +35,31 @@ system = { private = ["threads"] }
 member = "standard"
 target = "standard"
 visibility = "public"
+
+[[targets]]
+name = "execution-resource-test"
+kind = "executable"
+default-build = false
+sources = ["tests/execution_resource_test.cpp"]
+uses = { private = ["concurrency"] }
+compile = { private = { assertions = true } }
+system = { private = ["threads"] }
+
+[[tests]]
+name = "execution-resource-test"
+target = "execution-resource-test"
+when = { os = ["linux", "macos", "windows", "android"] }
+
+[[targets]]
+name = "exception-disabled-check"
+kind = "static"
+default-build = false
+sources = ["tests/exception_disabled_compile.cpp"]
+uses = { private = ["concurrency"] }
+compile = { private = { assertions = true, exceptions = false } }
+
+[[tests]]
+name = "exception-disabled-check"
+target = "exception-disabled-check"
+when = { os = ["linux", "macos", "windows", "android"] }
+kind = "compile-pass"

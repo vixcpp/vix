@@ -25,3 +25,920 @@ compile = { private = { assertions = true } }
 name = "target-smoke-test"
 target = "target-smoke-test"
 timeout-ms = 10000
+
+[[targets]]
+name = "result-test"
+kind = "executable"
+default-build = false
+sources = ["tests/result_test.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "result-test"
+target = "result-test"
+timeout-ms = 15000
+
+[[targets]]
+name = "error-test"
+kind = "executable"
+default-build = false
+sources = ["tests/error_test.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+system = { private = ["threads"] }
+
+[[tests]]
+name = "error-test"
+target = "error-test"
+timeout-ms = 15000
+
+[[targets]]
+name = "time-test"
+kind = "executable"
+default-build = false
+sources = ["tests/time_test.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+system = { private = ["threads"] }
+
+[[tests]]
+name = "time-test"
+target = "time-test"
+timeout-ms = 15000
+
+[[targets]]
+name = "cancellation-test"
+kind = "executable"
+default-build = false
+sources = ["tests/cancellation_test.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+system = { private = ["threads"] }
+
+[[tests]]
+name = "cancellation-test"
+target = "cancellation-test"
+timeout-ms = 15000
+
+[[targets]]
+name = "completion-test"
+kind = "executable"
+default-build = false
+sources = ["tests/completion_test.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "completion-test"
+target = "completion-test"
+timeout-ms = 15000
+
+[[targets]]
+name = "result-fault-test"
+kind = "executable"
+default-build = false
+sources = ["tests/result_fault_test.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "result-value-fault-test"
+target = "result-fault-test"
+timeout-ms = 15000
+arguments = ["value"]
+expected-exit-code = 42
+
+[[tests]]
+name = "result-error-fault-test"
+target = "result-fault-test"
+timeout-ms = 15000
+arguments = ["error"]
+expected-exit-code = 42
+
+[[tests]]
+name = "result-taken-value-fault-test"
+target = "result-fault-test"
+timeout-ms = 15000
+arguments = ["taken_value"]
+expected-exit-code = 42
+
+[[tests]]
+name = "result-second-take-fault-test"
+target = "result-fault-test"
+timeout-ms = 15000
+arguments = ["second_take"]
+expected-exit-code = 42
+
+[[targets]]
+name = "time-fault-test"
+kind = "executable"
+default-build = false
+sources = ["tests/time_fault_test.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "time-duration-fault-test"
+target = "time-fault-test"
+timeout-ms = 15000
+arguments = ["duration"]
+expected-exit-code = 42
+
+[[tests]]
+name = "time-deadline-fault-test"
+target = "time-fault-test"
+timeout-ms = 15000
+arguments = ["deadline"]
+expected-exit-code = 42
+
+[[targets]]
+name = "completion-fault-test"
+kind = "executable"
+default-build = false
+sources = ["tests/completion_fault_test.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "completion-value-fault-test"
+target = "completion-fault-test"
+timeout-ms = 15000
+arguments = ["value"]
+expected-exit-code = 42
+
+[[tests]]
+name = "completion-error-fault-test"
+target = "completion-fault-test"
+timeout-ms = 15000
+arguments = ["error"]
+expected-exit-code = 42
+
+[[tests]]
+name = "completion-taken-value-fault-test"
+target = "completion-fault-test"
+timeout-ms = 15000
+arguments = ["taken_value"]
+expected-exit-code = 42
+
+[[tests]]
+name = "completion-second-take-fault-test"
+target = "completion-fault-test"
+timeout-ms = 15000
+arguments = ["second_take"]
+expected-exit-code = 42
+
+[[targets]]
+name = "cancellation-fault-test"
+kind = "executable"
+default-build = false
+sources = ["tests/cancellation_fault_test.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "cancellation-callback-fault-test"
+target = "cancellation-fault-test"
+timeout-ms = 15000
+expected-exit-code = 42
+
+[[targets]]
+name = "error-exceptions-disabled"
+kind = "static"
+default-build = false
+sources = ["tests/error_exceptions_disabled.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true, exceptions = false } }
+
+[[tests]]
+name = "error-exceptions-disabled"
+target = "error-exceptions-disabled"
+timeout-ms = 15000
+kind = "compile-pass"
+
+[[targets]]
+name = "result-exceptions-disabled"
+kind = "static"
+default-build = false
+sources = ["tests/result_exceptions_disabled.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true, exceptions = false } }
+
+[[tests]]
+name = "result-exceptions-disabled"
+target = "result-exceptions-disabled"
+timeout-ms = 15000
+kind = "compile-pass"
+
+[[targets]]
+name = "completion-exceptions-disabled"
+kind = "static"
+default-build = false
+sources = ["tests/completion_exceptions_disabled.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true, exceptions = false } }
+
+[[tests]]
+name = "completion-exceptions-disabled"
+target = "completion-exceptions-disabled"
+timeout-ms = 15000
+kind = "compile-pass"
+
+[[targets]]
+name = "time-exceptions-disabled"
+kind = "static"
+default-build = false
+sources = ["tests/time_exceptions_disabled.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true, exceptions = false } }
+
+[[tests]]
+name = "time-exceptions-disabled"
+target = "time-exceptions-disabled"
+timeout-ms = 15000
+kind = "compile-pass"
+
+[[targets]]
+name = "cancellation-exceptions-disabled"
+kind = "static"
+default-build = false
+sources = ["tests/cancellation_exceptions_disabled.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true, exceptions = false } }
+
+[[tests]]
+name = "cancellation-exceptions-disabled"
+target = "cancellation-exceptions-disabled"
+timeout-ms = 15000
+kind = "compile-pass"
+
+[[targets]]
+name = "reject-empty-error-domain"
+kind = "executable"
+default-build = false
+sources = ["tests/invalid_empty_error_domain.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "reject-empty-error-domain"
+target = "reject-empty-error-domain"
+timeout-ms = 15000
+kind = "compile-fail"
+expected-diagnostic = "ErrorIdentity domain must not be empty"
+
+[[targets]]
+name = "reject-zero-error-code"
+kind = "executable"
+default-build = false
+sources = ["tests/invalid_zero_error_code.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "reject-zero-error-code"
+target = "reject-zero-error-code"
+timeout-ms = 15000
+kind = "compile-fail"
+expected-diagnostic = "constexpr"
+
+[[targets]]
+name = "reject-result-reference-value"
+kind = "executable"
+default-build = false
+sources = ["tests/invalid_result_reference_value.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "reject-result-reference-value"
+target = "reject-result-reference-value"
+timeout-ms = 15000
+kind = "compile-fail"
+expected-diagnostic = "Result<T> does not support reference types"
+
+[[targets]]
+name = "reject-result-const-value"
+kind = "executable"
+default-build = false
+sources = ["tests/invalid_result_const_value.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "reject-result-const-value"
+target = "reject-result-const-value"
+timeout-ms = 15000
+kind = "compile-fail"
+expected-diagnostic = "Result<T> stores an ordinary unqualified value type"
+
+[[targets]]
+name = "reject-result-volatile-value"
+kind = "executable"
+default-build = false
+sources = ["tests/invalid_result_volatile_value.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "reject-result-volatile-value"
+target = "reject-result-volatile-value"
+timeout-ms = 15000
+kind = "compile-fail"
+expected-diagnostic = "Result<T> stores an ordinary unqualified value type"
+
+[[targets]]
+name = "reject-result-error-value"
+kind = "executable"
+default-build = false
+sources = ["tests/invalid_result_error_value.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "reject-result-error-value"
+target = "reject-result-error-value"
+timeout-ms = 15000
+kind = "compile-fail"
+expected-diagnostic = "Result<Error> is not supported"
+
+[[targets]]
+name = "reject-clock-domain-compare"
+kind = "executable"
+default-build = false
+sources = ["tests/invalid_clock_domain_compare.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "reject-clock-domain-compare"
+target = "reject-clock-domain-compare"
+timeout-ms = 15000
+kind = "compile-fail"
+expected-diagnostic = "WallInstant"
+
+[[targets]]
+name = "reject-clock-domain-subtract"
+kind = "executable"
+default-build = false
+sources = ["tests/invalid_clock_domain_subtract.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "reject-clock-domain-subtract"
+target = "reject-clock-domain-subtract"
+timeout-ms = 15000
+kind = "compile-fail"
+expected-diagnostic = "WallInstant"
+
+[[targets]]
+name = "args-basic"
+kind = "executable"
+default-build = false
+sources = ["tests/args/basic.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "args-basic"
+target = "args-basic"
+timeout-ms = 15000
+
+[[targets]]
+name = "args-multi-tu"
+kind = "executable"
+default-build = false
+sources = ["tests/args/multi_tu.cpp", "tests/args/other_tu.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "args-multi-tu"
+target = "args-multi-tu"
+timeout-ms = 15000
+
+[[targets]]
+name = "args-fault"
+kind = "executable"
+default-build = false
+sources = ["tests/args/fault.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "args-fault-negative"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["negative"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-null-metadata"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["null_metadata"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-null-program"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["null_program"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-null-user"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["null_user"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-null-iteration"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["null_iteration"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-bounds"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["bounds"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-end-dereference"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["end_dereference"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-end-increment"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["end_increment"]
+expected-exit-code = 42
+
+[[targets]]
+name = "args-fault-ndebug"
+kind = "executable"
+default-build = false
+sources = ["tests/args/fault.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = false } }
+
+[[tests]]
+name = "args-fault-ndebug-negative"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["negative"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-ndebug-null-metadata"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["null_metadata"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-ndebug-null-program"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["null_program"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-ndebug-null-user"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["null_user"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-ndebug-null-iteration"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["null_iteration"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-ndebug-bounds"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["bounds"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-ndebug-end-dereference"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["end_dereference"]
+expected-exit-code = 42
+
+[[tests]]
+name = "args-fault-ndebug-end-increment"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["end_increment"]
+expected-exit-code = 42
+
+[[targets]]
+name = "args-noexcept"
+kind = "static"
+default-build = false
+sources = ["tests/args/noexcept_usage.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { assertions = true, exceptions = false } }
+
+[[tests]]
+name = "args-noexcept"
+target = "args-noexcept"
+timeout-ms = 15000
+kind = "compile-pass"
+
+[[targets]]
+name = "print-internal"
+kind = "executable"
+default-build = false
+sources = ["tests/print/print_test.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-internal"
+target = "print-internal"
+when = { os = ["linux", "macos", "windows"] }
+
+timeout-ms = 30000
+
+[[targets]]
+name = "print-standalone"
+kind = "executable"
+default-build = false
+sources = ["tests/print/standalone.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-standalone"
+target = "print-standalone"
+when = { os = ["linux", "macos", "windows"] }
+
+timeout-ms = 30000
+
+[[targets]]
+name = "print-umbrella"
+kind = "executable"
+default-build = false
+sources = ["tests/print/umbrella.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-umbrella"
+target = "print-umbrella"
+when = { os = ["linux", "macos", "windows"] }
+
+timeout-ms = 30000
+
+[[targets]]
+name = "print-public"
+kind = "executable"
+default-build = false
+sources = ["tests/print/public_test.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets]]
+name = "print-multi-tu"
+kind = "executable"
+default-build = false
+sources = ["tests/print/multi_tu.cpp", "tests/print/other_tu.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-portable"
+target = "print-public"
+when = { os = ["linux", "macos", "windows"] }
+runner = ["python3", "tests/print/run.py"]
+artifact-arguments = [{position = 0, target = "print-multi-tu"}]
+arguments = ["--portable"]
+timeout-ms = 30000
+
+[[tests]]
+name = "print-failures"
+target = "print-public"
+when = { os = ["linux"] }
+runner = ["python3", "tests/print/run.py"]
+artifact-arguments = [{position = 0, target = "print-multi-tu"}]
+arguments = []
+timeout-ms = 30000
+
+[[targets]]
+name = "print-reject-type"
+kind = "executable"
+default-build = false
+sources = ["tests/print/unsupported.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-reject-type"
+target = "print-reject-type"
+when = { os = ["linux", "macos", "windows"] }
+kind = "compile-fail"
+expected-diagnostic = "vix::print does not support this type"
+timeout-ms = 30000
+
+[[targets]]
+name = "print-reject-range"
+kind = "executable"
+default-build = false
+sources = ["tests/print/unsupported_range.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-reject-range"
+target = "print-reject-range"
+when = { os = ["linux", "macos", "windows"] }
+kind = "compile-fail"
+expected-diagnostic = "vix::print does not support this type"
+timeout-ms = 30000
+
+[[targets]]
+name = "print-reject-nested"
+kind = "executable"
+default-build = false
+sources = ["tests/print/unsupported_nested.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-reject-nested"
+target = "print-reject-nested"
+when = { os = ["linux", "macos", "windows"] }
+kind = "compile-fail"
+expected-diagnostic = "vix::print does not support this type"
+timeout-ms = 30000
+
+[[targets]]
+name = "print-reject-function-pointer"
+kind = "executable"
+default-build = false
+sources = ["tests/print/unsupported_function_pointer.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-reject-function-pointer"
+target = "print-reject-function-pointer"
+when = { os = ["linux", "macos", "windows"] }
+kind = "compile-fail"
+expected-diagnostic = "vix::print does not support this type"
+timeout-ms = 30000
+
+[[targets]]
+name = "print-reject-member-pointer"
+kind = "executable"
+default-build = false
+sources = ["tests/print/unsupported_member_pointer.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-reject-member-pointer"
+target = "print-reject-member-pointer"
+when = { os = ["linux", "macos", "windows"] }
+kind = "compile-fail"
+expected-diagnostic = "vix::print does not support this type"
+timeout-ms = 30000
+
+[[targets]]
+name = "print-reject-wide"
+kind = "executable"
+default-build = false
+sources = ["tests/print/unsupported_wide.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-reject-wide"
+target = "print-reject-wide"
+when = { os = ["linux", "macos", "windows"] }
+kind = "compile-fail"
+expected-diagnostic = "vix::print does not support this type"
+timeout-ms = 30000
+
+[[targets]]
+name = "print-reject-wide-scalar"
+kind = "executable"
+default-build = false
+sources = ["tests/print/unsupported_wide_scalar.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-reject-wide-scalar"
+target = "print-reject-wide-scalar"
+when = { os = ["linux", "macos", "windows"] }
+kind = "compile-fail"
+expected-diagnostic = "vix::print does not support this type"
+timeout-ms = 30000
+
+[[targets]]
+name = "print-reject-utf16"
+kind = "executable"
+default-build = false
+sources = ["tests/print/unsupported_utf16.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-reject-utf16"
+target = "print-reject-utf16"
+when = { os = ["linux", "macos", "windows"] }
+kind = "compile-fail"
+expected-diagnostic = "vix::print does not support this type"
+timeout-ms = 30000
+
+[[targets]]
+name = "print-reject-utf16-string"
+kind = "executable"
+default-build = false
+sources = ["tests/print/unsupported_utf16_string.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-reject-utf16-string"
+target = "print-reject-utf16-string"
+when = { os = ["linux", "macos", "windows"] }
+kind = "compile-fail"
+expected-diagnostic = "vix::print does not support this type"
+timeout-ms = 30000
+
+[[targets]]
+name = "print-reject-utf32"
+kind = "executable"
+default-build = false
+sources = ["tests/print/unsupported_utf32.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-reject-utf32"
+target = "print-reject-utf32"
+when = { os = ["linux", "macos", "windows"] }
+kind = "compile-fail"
+expected-diagnostic = "vix::print does not support this type"
+timeout-ms = 30000
+
+[[targets]]
+name = "print-reject-utf32-view"
+kind = "executable"
+default-build = false
+sources = ["tests/print/unsupported_utf32_view.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "print-reject-utf32-view"
+target = "print-reject-utf32-view"
+when = { os = ["linux", "macos", "windows"] }
+kind = "compile-fail"
+expected-diagnostic = "vix::print does not support this type"
+timeout-ms = 30000
+
+[[targets]]
+name = "input-contract"
+kind = "executable"
+default-build = false
+sources = ["tests/input/contract_test.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "input-contract"
+target = "input-contract"
+when = { os = ["linux", "macos", "windows"] }
+
+timeout-ms = 30000
+
+[[targets]]
+name = "input-umbrella"
+kind = "executable"
+default-build = false
+sources = ["tests/input/umbrella.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "input-umbrella"
+target = "input-umbrella"
+when = { os = ["linux", "macos", "windows"] }
+
+timeout-ms = 30000
+
+[[targets]]
+name = "input-multi-tu"
+kind = "executable"
+default-build = false
+sources = ["tests/input/multi_tu.cpp", "tests/input/other_tu.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "input-multi-tu"
+target = "input-multi-tu"
+when = { os = ["linux", "macos", "windows"] }
+
+timeout-ms = 30000
+
+[[targets]]
+name = "input-multi-prompt"
+kind = "executable"
+default-build = false
+sources = ["tests/input/multi_prompt.cpp", "tests/input/other_tu.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "input-multi-prompt"
+target = "input-multi-prompt"
+when = { os = ["linux", "macos"] }
+
+timeout-ms = 30000
+
+[[targets]]
+name = "input-failures"
+kind = "executable"
+default-build = false
+sources = ["tests/input/failure_test.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "input-failures"
+target = "input-failures"
+when = { os = ["linux"] }
+
+timeout-ms = 30000
+
+[[targets]]
+name = "input-drain-failure"
+kind = "executable"
+default-build = false
+sources = ["tests/input/drain_failure.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "input-drain-failure"
+target = "input-drain-failure"
+when = { os = ["linux"] }
+
+timeout-ms = 30000
+
+[[targets]]
+name = "input-usage"
+kind = "static"
+default-build = false
+sources = ["tests/input/usage.cpp"]
+uses = { private = ["standard"] }
+system = { private = ["threads"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true, exceptions = false } }
+
+[[tests]]
+name = "input-usage"
+target = "input-usage"
+when = { os = ["linux", "macos", "windows"] }
+kind = "compile-pass"
+timeout-ms = 30000
