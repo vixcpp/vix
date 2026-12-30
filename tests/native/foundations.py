@@ -665,7 +665,10 @@ class Foundations(unittest.TestCase):
                     # its ordinary Release policy. The runner owns assertions;
                     # C++ probe targets below still require active assertions.
                     self.assertTrue(test["run-serial"])
-                    self.assertEqual(test["environment"]["PYTHONOPTIMIZE"], "0")
+                    if test["runner"][0] == "python3":
+                        self.assertEqual(test["environment"]["PYTHONOPTIMIZE"], "0")
+                    elif test["runner"][0] == "bash":
+                        self.assertEqual(test["environment"]["VIX_NATIVE_ENGINE_PLANNER"], "0")
                     continue
                 self.assertFalse(target["default-build"])
                 self.assertTrue(target["compile"]["private"]["assertions"])
@@ -961,6 +964,97 @@ class Foundations(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.observations.append({"operation": "native-progress-resize-runner", "exit-code": result.returncode,
                                       "output": result.stdout + result.stderr})
+
+    def test_43_native_individual_publication_case_registration(self):
+        import ast
+
+        source = self.root / "modules/cli"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        tests = {test["name"]: test for test in manifest["tests"]}
+        cases = [test for name, test in tests.items() if name.startswith("native-linked-artifact-identity-")]
+        self.assertEqual(len(cases), 22)
+        fixture = ast.parse((source / "tests/NativeLinkedArtifactIdentityCliTest.py").read_text())
+        methods = {node.name for node in ast.walk(fixture) if isinstance(node, ast.FunctionDef)}
+        for test in cases:
+            self.assertEqual(test["arguments"][1], "-v")
+            self.assertIn(test["arguments"][0].removeprefix("NativeLinkedArtifactIdentity."), methods)
+            self.assertEqual(test["timeout-ms"], 180000)
+        for name in ("dependency-workflow", "mixed-source-workflow", "registry-publish-consume-workflow"):
+            self.assertEqual(tests[name]["arguments"], ["--signer"])
+            self.assertEqual(tests[name]["artifact-arguments"], [{"position": 1, "target": "registry-reference-signer"}])
+        program = self.development_cli()
+        selected = tests["native-linked-artifact-identity-pure-c-does-not-require-an-unused-cxx-compiler"]
+        environment = dict(self.environment, **selected["environment"],
+                           PATH=str(Path(sys.executable).parent) + os.pathsep + self.environment.get("PATH", ""))
+        resource_check()
+        result = subprocess.run([*selected["runner"], str(program), *selected["arguments"]],
+                                cwd=source, env=environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Ran 1 test", result.stderr)
+        self.assertNotIn("skipped", result.stderr)
+        self.observations.append({"operation": "individual-native-publication-case", "exit-code": result.returncode,
+                                  "output": result.stdout + result.stderr})
+
+    def test_44_native_foreign_runner_configuration(self):
+        import contextlib
+        import importlib.util
+        import io
+        from unittest.mock import patch
+
+        source = self.root / "modules/cli"
+        helper = source / "tests/QualificationTools.py"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        registrations = {test["name"]: test for test in manifest["tests"]}
+        self.assertEqual(registrations["native-apple-toolchain-workflow"]["timeout-ms"], 90000)
+        self.assertEqual(registrations["native-wasi-toolchain-workflow"]["timeout-ms"], 120000)
+        self.assertEqual(registrations["native-cross-target-workflow"]["timeout-ms"], 120000)
+        self.assertEqual(registrations["native-cross-target-workflow"]["when"]["architecture"], ["x86_64"])
+        specification = importlib.util.spec_from_file_location("qualified_tools", helper)
+        module = importlib.util.module_from_spec(specification)
+        with patch.object(sys, "dont_write_bytecode", True):
+            specification.loader.exec_module(module)
+        with patch.dict(os.environ, {"VIX_CLI_TEST_A": "environment tool \u03c0"}, clear=True):
+            self.assertEqual(module.require_tool_inputs([("VIX_CLI_TEST_A", None)]), ["environment tool \u03c0"])
+            self.assertEqual(module.require_tool_inputs([("VIX_CLI_TEST_A", "explicit path with spaces")]),
+                             ["explicit path with spaces"])
+            with contextlib.redirect_stderr(io.StringIO()) as output, self.assertRaises(SystemExit) as missing:
+                module.require_tool_inputs([("VIX_CLI_TEST_B", None)])
+            self.assertEqual(missing.exception.code, 77)
+            self.assertIn("VIX_CLI_TEST_B", output.getvalue())
+        cases = [("NativeForeignEmissionCliTest.py", ["unavailable-cli"]),
+                 ("NativeAppleToolchainCliTest.py", ["unavailable-cli"]),
+                 ("NativeCrossTargetCliTest.py", ["unavailable-cli"]),
+                 ("NativeWasiToolchainCliTest.py", ["--cli", "unavailable-cli"]),
+                 ("ExternalAndroidToolchainCliTest.py", ["--cli", "unavailable-cli"]),
+                 ("NativeAndroidToolchainCliTest.py", ["--cli", "unavailable-cli", "--signer", "unavailable-signer"])]
+        environment = {name: value for name, value in self.environment.items() if not name.startswith("VIX_CLI_TEST_")}
+        environment.update(PYTHONDONTWRITEBYTECODE="1", PYTHONOPTIMIZE="0")
+        for script, arguments in cases:
+            result = subprocess.run([sys.executable, "-B", str(source / "tests" / script), *arguments],
+                                    env=environment, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 77, script + result.stdout + result.stderr)
+            self.assertIn("NOT RUN", result.stderr)
+            self.observations.append({"operation": "missing-foreign-qualification-input", "script": script,
+                                      "observed-exit": result.returncode, "backend-qualification": "NOT RUN"})
+        invalid = subprocess.run([sys.executable, "-B", str(source / "tests/ExternalAndroidToolchainCliTest.py"),
+                                  "--cli", "unavailable-cli", "--toolchain", str(self.root / "missing NDK/tools/prebuilt/host")],
+                                 env=environment, capture_output=True, text=True, timeout=10)
+        self.assertNotIn(invalid.returncode, (0, 77))
+        self.assertIn("android.toolchain.cmake", invalid.stderr)
+
+    def test_45_native_extended_registration_listing(self):
+        program = self.development_cli()
+        with tempfile.TemporaryDirectory(prefix="vix-native-registration-list-") as temporary:
+            environment = dict(self.environment, HOME=temporary,
+                               CXX=str(Path(temporary) / "missing CXX"), CC=str(Path(temporary) / "missing CC"))
+            for selection, expected in (("native-linked-artifact-identity-", 22), ("native-wasi-toolchain-workflow", 1)):
+                result = subprocess.run([str(program), "test", selection, "--list"],
+                                        cwd=self.root, env=environment, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                names = [line for line in result.stdout.splitlines() if line.startswith("cli::" + selection)]
+                self.assertEqual(len(names), expected, result.stdout)
+                self.observations.append({"operation": "native-workflow-list", "selection": selection,
+                                          "declarations": len(names), "test-runners-executed": 0})
 
 
 if __name__ == "__main__":
