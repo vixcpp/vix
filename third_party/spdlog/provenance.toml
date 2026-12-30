@@ -1,0 +1,538 @@
+format = 1
+repository = "https://github.com/gabime/spdlog.git"
+revision = "27cb4c76708608465c413f6d0e6b8d99a4d84302"
+upstream-tag = "v1.14.1"
+version = "1.14.1"
+license = "MIT"
+git-tree = "5e163e9936c841266c2c301d44f6c4cbe89bd664"
+archive-sha256 = "7d512b37019b61646cd6fd1e48f52a3cf3e098f36b33ba9c059fe51301ff40b3"
+
+[[files]]
+path = "LICENSE"
+upstream-path = "LICENSE"
+sha256 = "4ccecab18d1ff0b61174fe3d6c430541625d3ddb865b0d5887db296f883c76e7"
+
+[[files]]
+path = "include/spdlog/async.h"
+upstream-path = "include/spdlog/async.h"
+sha256 = "4f845bb594b36c5b6a512e38b553aec1ae0d212738ca387cadb0d7ca36dba063"
+
+[[files]]
+path = "include/spdlog/async_logger-inl.h"
+upstream-path = "include/spdlog/async_logger-inl.h"
+sha256 = "31b4b15051c19bf44105e40bc2d417c2b4a7e4f3728934109779d950d9690789"
+
+[[files]]
+path = "include/spdlog/async_logger.h"
+upstream-path = "include/spdlog/async_logger.h"
+sha256 = "6bb8528c33020e62b380ec1e3054491daecc6e13972d3f9b34b64ccbfd40cb53"
+
+[[files]]
+path = "include/spdlog/cfg/argv.h"
+upstream-path = "include/spdlog/cfg/argv.h"
+sha256 = "6f9aa40647fda08e2ad776598a7b5de1d1596ec9a73512c90c69504f6e347a2d"
+
+[[files]]
+path = "include/spdlog/cfg/env.h"
+upstream-path = "include/spdlog/cfg/env.h"
+sha256 = "91f03726533a6993a17866d046c602931baf018dd8264c82b28513490503b77e"
+
+[[files]]
+path = "include/spdlog/cfg/helpers-inl.h"
+upstream-path = "include/spdlog/cfg/helpers-inl.h"
+sha256 = "46b9768f4521a81e6423825bc131d4056ff1845e63502a4a866e0daac555899e"
+
+[[files]]
+path = "include/spdlog/cfg/helpers.h"
+upstream-path = "include/spdlog/cfg/helpers.h"
+sha256 = "359b4175a464ae487c2e48c55be9abfcfe9f10599b99410d5d55df6ade7d588e"
+
+[[files]]
+path = "include/spdlog/common-inl.h"
+upstream-path = "include/spdlog/common-inl.h"
+sha256 = "c8c7db736c3fb61ccd84b1f5d5f9c748a1e3dbfe77a986bb820fcfe20da32751"
+
+[[files]]
+path = "include/spdlog/common.h"
+upstream-path = "include/spdlog/common.h"
+sha256 = "6b8f6167ee30860cab811209bd3be976fe648de3673deae43051145d314667ab"
+
+[[files]]
+path = "include/spdlog/details/backtracer-inl.h"
+upstream-path = "include/spdlog/details/backtracer-inl.h"
+sha256 = "30891d3c75154cf278ac30dbce584bfa28dae17c0f93418c363483c7e9dc9431"
+
+[[files]]
+path = "include/spdlog/details/backtracer.h"
+upstream-path = "include/spdlog/details/backtracer.h"
+sha256 = "e0d6f5f72d5936f0fddf681b590e87ee880a2ea40ed44551b8fdf59e0868a1e5"
+
+[[files]]
+path = "include/spdlog/details/circular_q.h"
+upstream-path = "include/spdlog/details/circular_q.h"
+sha256 = "0bc4025c81425023f4d58711d6aa6231a55ee606bb1fc88f4fb3e655e807e265"
+
+[[files]]
+path = "include/spdlog/details/console_globals.h"
+upstream-path = "include/spdlog/details/console_globals.h"
+sha256 = "3dced73dc2bc5eacc678eec34af6458f910740c8949fd1bc8449808d1345467a"
+
+[[files]]
+path = "include/spdlog/details/file_helper-inl.h"
+upstream-path = "include/spdlog/details/file_helper-inl.h"
+sha256 = "494dffcc83033e2ec7ff703778e5edf14910267dfa03ab1d4efe99e10f97ad94"
+
+[[files]]
+path = "include/spdlog/details/file_helper.h"
+upstream-path = "include/spdlog/details/file_helper.h"
+sha256 = "b09a9a6543cc5703d0cdb054e15373a1d6619138f5e076a453f5830a1e2258ed"
+
+[[files]]
+path = "include/spdlog/details/fmt_helper.h"
+upstream-path = "include/spdlog/details/fmt_helper.h"
+sha256 = "d66b3ec0617a439ca7a4fd661046d5be54beed89c6fae2849d4d46c3f28ef8a9"
+
+[[files]]
+path = "include/spdlog/details/log_msg-inl.h"
+upstream-path = "include/spdlog/details/log_msg-inl.h"
+sha256 = "83e6c837a4f3094671d6745a835c718c5c0b922288be371a19429093ab856272"
+
+[[files]]
+path = "include/spdlog/details/log_msg.h"
+upstream-path = "include/spdlog/details/log_msg.h"
+sha256 = "13a78b8cc0a8b71fd6a49633792f98453aeb8844d525d10bc55b22089a120281"
+
+[[files]]
+path = "include/spdlog/details/log_msg_buffer-inl.h"
+upstream-path = "include/spdlog/details/log_msg_buffer-inl.h"
+sha256 = "c4ca45a0401b17de9f57ea65462b44ea159d152d83bdd086ff675ef9e035456f"
+
+[[files]]
+path = "include/spdlog/details/log_msg_buffer.h"
+upstream-path = "include/spdlog/details/log_msg_buffer.h"
+sha256 = "0d4b89aa2d47490f3d89d04fbba49cab751e696657f2857899f432a5919b9d26"
+
+[[files]]
+path = "include/spdlog/details/mpmc_blocking_q.h"
+upstream-path = "include/spdlog/details/mpmc_blocking_q.h"
+sha256 = "02dd3c983fb46ade993dba0f66c5171d9493fd5f33d1ebbd98d1ad3faeacad6b"
+
+[[files]]
+path = "include/spdlog/details/null_mutex.h"
+upstream-path = "include/spdlog/details/null_mutex.h"
+sha256 = "1377fde4b54417dca1b3d162d0f18c35f9418e1db91a333949952f1c877127b1"
+
+[[files]]
+path = "include/spdlog/details/os-inl.h"
+upstream-path = "include/spdlog/details/os-inl.h"
+sha256 = "6dff9ecc1e71a1962f8f2f0fcdb8d23b5a81255d4ce310ba65fa2842fd3b9e01"
+
+[[files]]
+path = "include/spdlog/details/os.h"
+upstream-path = "include/spdlog/details/os.h"
+sha256 = "87b7d26dd83e17a978bed8ea686a2dad7a40f47194e4d2cf03a7091cf2373c29"
+
+[[files]]
+path = "include/spdlog/details/periodic_worker-inl.h"
+upstream-path = "include/spdlog/details/periodic_worker-inl.h"
+sha256 = "298c84f55ac417e43974d044f5055364b4aa59fec9d2c8d24a001b73f79ae113"
+
+[[files]]
+path = "include/spdlog/details/periodic_worker.h"
+upstream-path = "include/spdlog/details/periodic_worker.h"
+sha256 = "5e514551070364a20f35b076b83820a7e577b3b23f66aa254d8bd9ea0b8c7b17"
+
+[[files]]
+path = "include/spdlog/details/registry-inl.h"
+upstream-path = "include/spdlog/details/registry-inl.h"
+sha256 = "dc04b045314a2d998f9436fe626e19adedcc762493728dd0789f011f6b2aa2d5"
+
+[[files]]
+path = "include/spdlog/details/registry.h"
+upstream-path = "include/spdlog/details/registry.h"
+sha256 = "ed45ed0bae8c7c907bb6279ce0ca1ead4a010e57e1d9b0a969372c2b18bb9edc"
+
+[[files]]
+path = "include/spdlog/details/synchronous_factory.h"
+upstream-path = "include/spdlog/details/synchronous_factory.h"
+sha256 = "3fcfcc28aa4edc2998e9e00d218362600605b89e0c58ebf2c7267950412e1cdc"
+
+[[files]]
+path = "include/spdlog/details/tcp_client-windows.h"
+upstream-path = "include/spdlog/details/tcp_client-windows.h"
+sha256 = "c434fe70e201e1a8666b516f10c6fc9fbc0c194916623bf12eeb313f6bee16c8"
+
+[[files]]
+path = "include/spdlog/details/tcp_client.h"
+upstream-path = "include/spdlog/details/tcp_client.h"
+sha256 = "931f7aa6acc1a3a9c5929380e7fcd3ec9d170e99da4a179844eb87d1f83b501c"
+
+[[files]]
+path = "include/spdlog/details/thread_pool-inl.h"
+upstream-path = "include/spdlog/details/thread_pool-inl.h"
+sha256 = "322b86d4c7002fb89923c990701cce91ea346a2fa17a064a4f2fb83dec0123a9"
+
+[[files]]
+path = "include/spdlog/details/thread_pool.h"
+upstream-path = "include/spdlog/details/thread_pool.h"
+sha256 = "a0e76eb7f2ca8cc311c967d31cd23b2a354befbf21a4db04f475bcb127a6efb9"
+
+[[files]]
+path = "include/spdlog/details/udp_client-windows.h"
+upstream-path = "include/spdlog/details/udp_client-windows.h"
+sha256 = "4b3589ef5cd882bd322c9ecb10587ec7c1dc8ba497a12c874e12472a8ccfcf1f"
+
+[[files]]
+path = "include/spdlog/details/udp_client.h"
+upstream-path = "include/spdlog/details/udp_client.h"
+sha256 = "c418b615351912eea40e041fd3e88b89a4520adf12ebf43fb1af105a4d7bbd79"
+
+[[files]]
+path = "include/spdlog/details/windows_include.h"
+upstream-path = "include/spdlog/details/windows_include.h"
+sha256 = "aaedb3b90bd662563d82887fedaf338167c951254f45f9ebfef27adade2bd186"
+
+[[files]]
+path = "include/spdlog/fmt/bin_to_hex.h"
+upstream-path = "include/spdlog/fmt/bin_to_hex.h"
+sha256 = "417f9361e0e0cbd1ea7c67913e5eafae96987c39125ac8392d157176c3489670"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/args.h"
+upstream-path = "include/spdlog/fmt/bundled/args.h"
+sha256 = "418b645e9022277a5858841c07a3c65237053d45311a8c099573ac517b43d1c2"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/chrono.h"
+upstream-path = "include/spdlog/fmt/bundled/chrono.h"
+sha256 = "a38d6c02f64e2af3684369ad4df6ab88be203a0d4bdfbf51fde542f83546eac9"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/color.h"
+upstream-path = "include/spdlog/fmt/bundled/color.h"
+sha256 = "014c9dacc521f9c3768468f46a71545d10da1f3c4a8b826b8596b8a03588a77a"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/compile.h"
+upstream-path = "include/spdlog/fmt/bundled/compile.h"
+sha256 = "69aa4297b42f273bbfacf5c9eebe4b6a26b552d06fb74cd151c47260c37b6850"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/core.h"
+upstream-path = "include/spdlog/fmt/bundled/core.h"
+sha256 = "143d591df63db5b20786eb8ca756012e0b7e2c6dab7f002488e2c701e897a91f"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/fmt.license.rst"
+upstream-path = "include/spdlog/fmt/bundled/fmt.license.rst"
+sha256 = "825c9324e70f8c839c8ba910543dd4a7daee243b86ef960594c11381a19980b8"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/format-inl.h"
+upstream-path = "include/spdlog/fmt/bundled/format-inl.h"
+sha256 = "c390df52884480b131dffd17842af3dde8eae6cd7f1aafda30b63efa369d6e61"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/format.h"
+upstream-path = "include/spdlog/fmt/bundled/format.h"
+sha256 = "63bd5a34d139bfca1727bfbaf941afbb5751c871adaaa91b77dce58a70723073"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/locale.h"
+upstream-path = "include/spdlog/fmt/bundled/locale.h"
+sha256 = "db88ca5e9b9a24abd92179241926af533b0bb71cf7b56e8677b3617e4015f2af"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/os.h"
+upstream-path = "include/spdlog/fmt/bundled/os.h"
+sha256 = "89b7a98365b90127e11d5e84c2fa58443088164ec9c99ce262ed303a7c197eed"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/ostream.h"
+upstream-path = "include/spdlog/fmt/bundled/ostream.h"
+sha256 = "f839f36281b36ac9e514e4c6d944f6f6699a2101bb36e9d4809aade4bd25ff61"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/printf.h"
+upstream-path = "include/spdlog/fmt/bundled/printf.h"
+sha256 = "d121c2b5b48f68de396ca3ac5fa32b7c7dd77dd8d8e9684e8604a88756e680e5"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/ranges.h"
+upstream-path = "include/spdlog/fmt/bundled/ranges.h"
+sha256 = "87a9911af535273e9f9bed00d6da3083b71eec3491c9a54013258a882342b6f3"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/std.h"
+upstream-path = "include/spdlog/fmt/bundled/std.h"
+sha256 = "06467b405f40291f40f26c6e46c15d756254581c397413a77c02b2b7d62dcb41"
+
+[[files]]
+path = "include/spdlog/fmt/bundled/xchar.h"
+upstream-path = "include/spdlog/fmt/bundled/xchar.h"
+sha256 = "e7b39f998679214676059671b9085d2ab2549634ac0e49f8ff94028a1a3e69dc"
+
+[[files]]
+path = "include/spdlog/fmt/chrono.h"
+upstream-path = "include/spdlog/fmt/chrono.h"
+sha256 = "c423556694f9fba3cf43c2043dafe7b0a2c261341cbc2a78c456a44d6b5d4f38"
+
+[[files]]
+path = "include/spdlog/fmt/compile.h"
+upstream-path = "include/spdlog/fmt/compile.h"
+sha256 = "70a226919802f35566bc75535153007434ecef55b064840059149ca0d29c4d0f"
+
+[[files]]
+path = "include/spdlog/fmt/fmt.h"
+upstream-path = "include/spdlog/fmt/fmt.h"
+sha256 = "dc488c1dc67d55c7b0618018f57e51c2bc84644f9da1412f5dd39506ddbcb0f1"
+
+[[files]]
+path = "include/spdlog/fmt/ostr.h"
+upstream-path = "include/spdlog/fmt/ostr.h"
+sha256 = "64bcc67495d2d66a6feec40d1c14aebd86d99b8b064c32f034abe1b674aab5a4"
+
+[[files]]
+path = "include/spdlog/fmt/ranges.h"
+upstream-path = "include/spdlog/fmt/ranges.h"
+sha256 = "a1a416fc4f5e6096df0bf89390f79f6251c97a4b034a195dedb4d28c496fbba6"
+
+[[files]]
+path = "include/spdlog/fmt/std.h"
+upstream-path = "include/spdlog/fmt/std.h"
+sha256 = "801a8f4d3246b3488f51972213d72052b54ec7e4e67e9dd100060feec7e8c28b"
+
+[[files]]
+path = "include/spdlog/fmt/xchar.h"
+upstream-path = "include/spdlog/fmt/xchar.h"
+sha256 = "f29873210b20733d85c59cd43e18563f9b48aec6bd453b4d53c2dd5ee558438d"
+
+[[files]]
+path = "include/spdlog/formatter.h"
+upstream-path = "include/spdlog/formatter.h"
+sha256 = "213631628274dc6c26fcc9a3bed36a3a9a83edea5e6b9f027baea58ca9c5eff3"
+
+[[files]]
+path = "include/spdlog/fwd.h"
+upstream-path = "include/spdlog/fwd.h"
+sha256 = "246d2754fb77dcdcb7ed4be2328944659fd154599ee09df865db5cdb33cbe349"
+
+[[files]]
+path = "include/spdlog/logger-inl.h"
+upstream-path = "include/spdlog/logger-inl.h"
+sha256 = "2b6d6c11dce4bd4cceb4e724c6ffe6a508f3ae9cff8b44438ae92438c3c35470"
+
+[[files]]
+path = "include/spdlog/logger.h"
+upstream-path = "include/spdlog/logger.h"
+sha256 = "b298ef3f9daea67f946781a6b73eec267b889191d06392b38bc602298f86e8a0"
+
+[[files]]
+path = "include/spdlog/mdc.h"
+upstream-path = "include/spdlog/mdc.h"
+sha256 = "a47ad60462005c57d550ec476d5b6009f13eb73fe5bf0c0a40769d14c84ec8ee"
+
+[[files]]
+path = "include/spdlog/pattern_formatter-inl.h"
+upstream-path = "include/spdlog/pattern_formatter-inl.h"
+sha256 = "267afdd70b6142eb46bebbed818d332dbea6fa0e918c4810634db540238d21c6"
+
+[[files]]
+path = "include/spdlog/pattern_formatter.h"
+upstream-path = "include/spdlog/pattern_formatter.h"
+sha256 = "33c08b3918f7182df15d6f1bab3f9f93fc271c178c2cb2baba69a30e0ad6ea23"
+
+[[files]]
+path = "include/spdlog/sinks/android_sink.h"
+upstream-path = "include/spdlog/sinks/android_sink.h"
+sha256 = "73031cdd8669c9f687fd9122bcb1da5dd741e9008b01f873ee392b27c9db565d"
+
+[[files]]
+path = "include/spdlog/sinks/ansicolor_sink-inl.h"
+upstream-path = "include/spdlog/sinks/ansicolor_sink-inl.h"
+sha256 = "31d0d258c9f77a2c57c1d1141ba19be72975b588218439baf8d5a89b2df89ba8"
+
+[[files]]
+path = "include/spdlog/sinks/ansicolor_sink.h"
+upstream-path = "include/spdlog/sinks/ansicolor_sink.h"
+sha256 = "918bd727ca89bc4e1ec3e46e94646c5a9863c750f7a93f336a73b63be0c21f4b"
+
+[[files]]
+path = "include/spdlog/sinks/base_sink-inl.h"
+upstream-path = "include/spdlog/sinks/base_sink-inl.h"
+sha256 = "b42fc2851ad76919aecea27cabb9487b6c6acd1522fe94751a138da55862d4f3"
+
+[[files]]
+path = "include/spdlog/sinks/base_sink.h"
+upstream-path = "include/spdlog/sinks/base_sink.h"
+sha256 = "756bccd4992695da9726f3cecea26bb7f4119fd9db10793a2721316aee9c496c"
+
+[[files]]
+path = "include/spdlog/sinks/basic_file_sink-inl.h"
+upstream-path = "include/spdlog/sinks/basic_file_sink-inl.h"
+sha256 = "247044a3e2fb35963dd44092f75b0311fec58dc10a8689798f18dfbbced1ce96"
+
+[[files]]
+path = "include/spdlog/sinks/basic_file_sink.h"
+upstream-path = "include/spdlog/sinks/basic_file_sink.h"
+sha256 = "cbc7ab268d20213055228cba9764a1c206660fba5ce4731dc3f132bc8e8ed47b"
+
+[[files]]
+path = "include/spdlog/sinks/callback_sink.h"
+upstream-path = "include/spdlog/sinks/callback_sink.h"
+sha256 = "0d32dd82dfc3cf2e9349ec04038a7f0efadc092ce40b784fdbad01439cfbf8bf"
+
+[[files]]
+path = "include/spdlog/sinks/daily_file_sink.h"
+upstream-path = "include/spdlog/sinks/daily_file_sink.h"
+sha256 = "e2b68fa34fef6c0e19c35f9d8bb5c30b97248ec4ec7064c827a78f38d8d5d7e9"
+
+[[files]]
+path = "include/spdlog/sinks/dist_sink.h"
+upstream-path = "include/spdlog/sinks/dist_sink.h"
+sha256 = "fa6b8b53368b3cc9490046f1a207c3852835f0a00f6f677005c9e52799e86247"
+
+[[files]]
+path = "include/spdlog/sinks/dup_filter_sink.h"
+upstream-path = "include/spdlog/sinks/dup_filter_sink.h"
+sha256 = "7a547f8efc1d1a564aa4f4602f9068efdf577422b6ca8e3cec45b232840f7950"
+
+[[files]]
+path = "include/spdlog/sinks/hourly_file_sink.h"
+upstream-path = "include/spdlog/sinks/hourly_file_sink.h"
+sha256 = "7c294c36c1f1fe8b0db3269f13afd60b3bfaf5f07bf1be19422292a3cf71e3b8"
+
+[[files]]
+path = "include/spdlog/sinks/kafka_sink.h"
+upstream-path = "include/spdlog/sinks/kafka_sink.h"
+sha256 = "9bb10a5ea347f2400baadf0d794d5045169fae77388132bc0cf3dcf30ec00c08"
+
+[[files]]
+path = "include/spdlog/sinks/mongo_sink.h"
+upstream-path = "include/spdlog/sinks/mongo_sink.h"
+sha256 = "df9a5c34bef34a9a55f4bec51f98c3f0527fdc61bc8ee247a9b4f4149e8ff0f0"
+
+[[files]]
+path = "include/spdlog/sinks/msvc_sink.h"
+upstream-path = "include/spdlog/sinks/msvc_sink.h"
+sha256 = "e2f1649c151cb6ea79d780076969c3a36ef815632456d304e601f9d62cce69fd"
+
+[[files]]
+path = "include/spdlog/sinks/null_sink.h"
+upstream-path = "include/spdlog/sinks/null_sink.h"
+sha256 = "eb98307308a4d936daa8ba5a1c53154b416c8f5f7437f34867887ac03da13ad9"
+
+[[files]]
+path = "include/spdlog/sinks/ostream_sink.h"
+upstream-path = "include/spdlog/sinks/ostream_sink.h"
+sha256 = "8a444e2537b82d6fe4a87c1162d4eb53f94ceb01acbc8d646828f2b24f869085"
+
+[[files]]
+path = "include/spdlog/sinks/qt_sinks.h"
+upstream-path = "include/spdlog/sinks/qt_sinks.h"
+sha256 = "04193b21cff77cd78d484dd1f79c1720abda08b10bf87af8737a05956d486143"
+
+[[files]]
+path = "include/spdlog/sinks/ringbuffer_sink.h"
+upstream-path = "include/spdlog/sinks/ringbuffer_sink.h"
+sha256 = "47446677a2d1239dea0248fbecf77be8c74b7f1b0c7d0b3d11d8aafde9eac412"
+
+[[files]]
+path = "include/spdlog/sinks/rotating_file_sink-inl.h"
+upstream-path = "include/spdlog/sinks/rotating_file_sink-inl.h"
+sha256 = "d3faa53feabe4a3627a3621962b49f39839d6142faedcfc9ff95ac86d224fcd1"
+
+[[files]]
+path = "include/spdlog/sinks/rotating_file_sink.h"
+upstream-path = "include/spdlog/sinks/rotating_file_sink.h"
+sha256 = "e12f44944c8f8da5142ad199340dbaec93248485497ffe696056864cdcc0488e"
+
+[[files]]
+path = "include/spdlog/sinks/sink-inl.h"
+upstream-path = "include/spdlog/sinks/sink-inl.h"
+sha256 = "e3efbe6fc7b15fccc046b740b061f0ab5867f8bd7d6cf30ed2180a3cdb04aefb"
+
+[[files]]
+path = "include/spdlog/sinks/sink.h"
+upstream-path = "include/spdlog/sinks/sink.h"
+sha256 = "7fa4a5c69c42f9eee9d6cd5cc4d525be4beb77299cc88b09b4a01f155f3cc215"
+
+[[files]]
+path = "include/spdlog/sinks/stdout_color_sinks-inl.h"
+upstream-path = "include/spdlog/sinks/stdout_color_sinks-inl.h"
+sha256 = "187e6472676773eb592cc4dfa9441c3aea64333be395dfc6f2741549e1da9141"
+
+[[files]]
+path = "include/spdlog/sinks/stdout_color_sinks.h"
+upstream-path = "include/spdlog/sinks/stdout_color_sinks.h"
+sha256 = "ba7831fa21239e6b52cda2b8d18c457ff1ee5e2afd730988e0b95b874939e21c"
+
+[[files]]
+path = "include/spdlog/sinks/stdout_sinks-inl.h"
+upstream-path = "include/spdlog/sinks/stdout_sinks-inl.h"
+sha256 = "79fa58d6911c47eb74e7933067075939765c3ab879470017a23368b02aac2485"
+
+[[files]]
+path = "include/spdlog/sinks/stdout_sinks.h"
+upstream-path = "include/spdlog/sinks/stdout_sinks.h"
+sha256 = "eae56abfb446f3d17025e20a56861cf27cfe49139069f265715679b603ca709e"
+
+[[files]]
+path = "include/spdlog/sinks/syslog_sink.h"
+upstream-path = "include/spdlog/sinks/syslog_sink.h"
+sha256 = "a9625971b787f38d6aa1c2f043180ee3123b1e52db90134834b310f78b5d7aa0"
+
+[[files]]
+path = "include/spdlog/sinks/systemd_sink.h"
+upstream-path = "include/spdlog/sinks/systemd_sink.h"
+sha256 = "3c9afc1eae8f317d341c05af01c9ccba687219ff36c536dfdf37fdaeade650f8"
+
+[[files]]
+path = "include/spdlog/sinks/tcp_sink.h"
+upstream-path = "include/spdlog/sinks/tcp_sink.h"
+sha256 = "5ee85948885be7001f50356c8c4415b83007e3ea24c124fd772a2d7e9125e40b"
+
+[[files]]
+path = "include/spdlog/sinks/udp_sink.h"
+upstream-path = "include/spdlog/sinks/udp_sink.h"
+sha256 = "cb5628c8daad4588e5bd3ba5ea0e6cb595cd1a5211deda1ec507f343c7b431f6"
+
+[[files]]
+path = "include/spdlog/sinks/win_eventlog_sink.h"
+upstream-path = "include/spdlog/sinks/win_eventlog_sink.h"
+sha256 = "4783a96f7b89b19d48c14eea3f82f3ffd659e8faf34a4446659cd0c2d822e39c"
+
+[[files]]
+path = "include/spdlog/sinks/wincolor_sink-inl.h"
+upstream-path = "include/spdlog/sinks/wincolor_sink-inl.h"
+sha256 = "5b0ba78fb74834d566e5e879e981f04d3c2e298f7ed27dbfd65decf25f612f98"
+
+[[files]]
+path = "include/spdlog/sinks/wincolor_sink.h"
+upstream-path = "include/spdlog/sinks/wincolor_sink.h"
+sha256 = "cbbdabbc9f7613b6c092ef1d3f279f65f0faa7a896f0a4ebb00350f477b7a72e"
+
+[[files]]
+path = "include/spdlog/spdlog-inl.h"
+upstream-path = "include/spdlog/spdlog-inl.h"
+sha256 = "1b9a282607e3dedf806f3e2b9285b6a89e3e6c06284c59f5936ea023f23a19da"
+
+[[files]]
+path = "include/spdlog/spdlog.h"
+upstream-path = "include/spdlog/spdlog.h"
+sha256 = "54e35376e5b504df65f219e961c8c94f7cec6d664e0533c50bbf2c60e391e12a"
+
+[[files]]
+path = "include/spdlog/stopwatch.h"
+upstream-path = "include/spdlog/stopwatch.h"
+sha256 = "60f3aaed933185261ae603cc589cd39ebf93ef78321548871d469fb566903c44"
+
+[[files]]
+path = "include/spdlog/tweakme.h"
+upstream-path = "include/spdlog/tweakme.h"
+sha256 = "31b76a0d5c814879a269c810b792f0100aabfddd281550c3930d05140d0fb757"
+
+[[files]]
+path = "include/spdlog/version.h"
+upstream-path = "include/spdlog/version.h"
+sha256 = "ca70b1e2ac706beda79753f6df8ec5794e57aa14d072335cf7b68522922a77eb"

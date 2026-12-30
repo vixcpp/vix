@@ -1,0 +1,12 @@
+format = 2
+
+[project]
+name = "vix-fmt-provider"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "fmt"
+kind = "interface"
+default-build = false
+system-includes = { interface = ["include"] }
+definitions = { interface = ["FMT_HEADER_ONLY=1"] }

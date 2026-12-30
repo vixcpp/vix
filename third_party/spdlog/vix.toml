@@ -1,0 +1,18 @@
+format = 2
+
+[project]
+name = "vix-spdlog-provider"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "spdlog"
+kind = "interface"
+default-build = false
+system-includes = { interface = ["include"] }
+definitions = { interface = ["SPDLOG_FMT_EXTERNAL=1"] }
+system = { interface = ["threads"] }
+
+[[targets.local-uses]]
+member = "fmt"
+target = "fmt"
+visibility = "interface"

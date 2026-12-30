@@ -1,0 +1,78 @@
+format = 1
+repository = "https://github.com/fmtlib/fmt.git"
+revision = "e69e5f977d458f2650bb346dadf2ad30c5320281"
+upstream-tag = "10.2.1"
+version = "10.2.1"
+license = "MIT"
+git-tree = "3c5d76473404bfeb51abb1e386ce211ef5a9f29f"
+archive-sha256 = "1723f27eed50e751037f49dcdf73e33b17658f1178ea1c1f829a30bb02335745"
+
+[[files]]
+path = "LICENSE"
+upstream-path = "LICENSE"
+sha256 = "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8"
+
+[[files]]
+path = "include/fmt/args.h"
+upstream-path = "include/fmt/args.h"
+sha256 = "418b645e9022277a5858841c07a3c65237053d45311a8c099573ac517b43d1c2"
+
+[[files]]
+path = "include/fmt/chrono.h"
+upstream-path = "include/fmt/chrono.h"
+sha256 = "a38d6c02f64e2af3684369ad4df6ab88be203a0d4bdfbf51fde542f83546eac9"
+
+[[files]]
+path = "include/fmt/color.h"
+upstream-path = "include/fmt/color.h"
+sha256 = "014c9dacc521f9c3768468f46a71545d10da1f3c4a8b826b8596b8a03588a77a"
+
+[[files]]
+path = "include/fmt/compile.h"
+upstream-path = "include/fmt/compile.h"
+sha256 = "69aa4297b42f273bbfacf5c9eebe4b6a26b552d06fb74cd151c47260c37b6850"
+
+[[files]]
+path = "include/fmt/core.h"
+upstream-path = "include/fmt/core.h"
+sha256 = "143d591df63db5b20786eb8ca756012e0b7e2c6dab7f002488e2c701e897a91f"
+
+[[files]]
+path = "include/fmt/format-inl.h"
+upstream-path = "include/fmt/format-inl.h"
+sha256 = "c390df52884480b131dffd17842af3dde8eae6cd7f1aafda30b63efa369d6e61"
+
+[[files]]
+path = "include/fmt/format.h"
+upstream-path = "include/fmt/format.h"
+sha256 = "63bd5a34d139bfca1727bfbaf941afbb5751c871adaaa91b77dce58a70723073"
+
+[[files]]
+path = "include/fmt/os.h"
+upstream-path = "include/fmt/os.h"
+sha256 = "89b7a98365b90127e11d5e84c2fa58443088164ec9c99ce262ed303a7c197eed"
+
+[[files]]
+path = "include/fmt/ostream.h"
+upstream-path = "include/fmt/ostream.h"
+sha256 = "f839f36281b36ac9e514e4c6d944f6f6699a2101bb36e9d4809aade4bd25ff61"
+
+[[files]]
+path = "include/fmt/printf.h"
+upstream-path = "include/fmt/printf.h"
+sha256 = "d121c2b5b48f68de396ca3ac5fa32b7c7dd77dd8d8e9684e8604a88756e680e5"
+
+[[files]]
+path = "include/fmt/ranges.h"
+upstream-path = "include/fmt/ranges.h"
+sha256 = "87a9911af535273e9f9bed00d6da3083b71eec3491c9a54013258a882342b6f3"
+
+[[files]]
+path = "include/fmt/std.h"
+upstream-path = "include/fmt/std.h"
+sha256 = "06467b405f40291f40f26c6e46c15d756254581c397413a77c02b2b7d62dcb41"
+
+[[files]]
+path = "include/fmt/xchar.h"
+upstream-path = "include/fmt/xchar.h"
+sha256 = "e7b39f998679214676059671b9085d2ab2549634ac0e49f8ff94028a1a3e69dc"

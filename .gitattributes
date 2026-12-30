@@ -1,0 +1,7 @@
+# Keep verified upstream headers and licenses byte-identical across checkouts.
+third_party/nlohmann-json/include/** -text
+third_party/nlohmann-json/LICENSE.MIT -text
+third_party/fmt/include/** -text
+third_party/fmt/LICENSE -text
+third_party/spdlog/include/** -text
+third_party/spdlog/LICENSE -text
