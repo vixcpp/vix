@@ -60,9 +60,10 @@ class Foundations(unittest.TestCase):
         if cls.temporary:
             cls.temporary.cleanup()
 
-    def build(self, target, profile="release"):
+    def build(self, target, profile="release", project=None):
         resource_check()
-        command = [str(options.seed), str(self.root), "--target", target,
+        selected_project = project if project is not None else self.root
+        command = [str(options.seed), str(selected_project), "--target", target,
                    "--profile", profile, "--jobs",
                    "1" if hasattr(os, "getloadavg") and os.getloadavg()[0] >= 4 else "2"]
         result = subprocess.run(command, env=self.environment, capture_output=True, text=True, timeout=1200)
@@ -71,11 +72,12 @@ class Foundations(unittest.TestCase):
         self.assertTrue(artifacts, result.stdout)
         tasks = re.search(r"Tasks executed: (\d+)", result.stdout)
         self.assertIsNotNone(tasks, result.stdout)
-        self.observations.append({"target": target, "profile": profile, "tasks": int(tasks[1])})
+        self.observations.append({"target": target, "profile": profile, "tasks": int(tasks[1]),
+                                  "project": selected_project.relative_to(self.root).as_posix()})
         return [Path(artifact) for artifact in artifacts], int(tasks[1])
 
-    def run_target(self, target, profile="release"):
-        artifacts, tasks = self.build(target, profile)
+    def run_target(self, target, profile="release", project=None):
+        artifacts, tasks = self.build(target, profile, project)
         executables = [artifact for artifact in artifacts if artifact.suffix.lower() not in (".a", ".lib")]
         self.assertEqual(len(executables), 1, artifacts)
         result = subprocess.run([str(executables[0])], env=self.environment, capture_output=True, text=True, timeout=15)
@@ -172,6 +174,7 @@ class Foundations(unittest.TestCase):
         warmed, tasks, _ = self.run_target("domains-smoke")
         self.assertEqual(warmed, artifact)
         self.assertEqual(tasks, 0)
+
         self.run_target("network::public-consumer")
         self.run_target("files::public-consumer")
         self.run_target("process::public-consumer")
@@ -230,6 +233,21 @@ class Foundations(unittest.TestCase):
         warmed, tasks, _ = self.run_target("brotli-smoke")
         self.assertEqual(warmed, artifact)
         self.assertEqual(tasks, 0)
+
+    def test_15_native_async_provider(self):
+        source = self.root / "modules/async"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        library = next(target for target in manifest["targets"] if target["name"] == "async")
+        self.assertEqual({path for group in library["source-groups"] for path in group["sources"]},
+                         {path.relative_to(source).as_posix() for path in (source / "src").rglob("*.cpp")})
+        self.assertEqual(library["system-includes"]["public"], ["third_party/asio/include"])
+        self.assertTrue((source / "third_party/asio/include/asio/version.hpp").is_file())
+        self.run_target("async::task-smoke")
+        artifact, _, _ = self.run_target("async::scheduler-smoke")
+        warmed, tasks, _ = self.run_target("async::scheduler-smoke")
+        self.assertEqual(warmed, artifact)
+        self.assertEqual(tasks, 0)
+        self.run_target("task-smoke", project=source)
 
 
 if __name__ == "__main__":

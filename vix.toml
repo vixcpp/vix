@@ -64,6 +64,10 @@ path = "domains/http"
 name = "brotli"
 path = "third_party/brotli"
 
+[[workspace.members]]
+name = "async"
+path = "modules/async"
+
 [[targets]]
 name = "foundations-smoke"
 kind = "executable"
