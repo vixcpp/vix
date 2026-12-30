@@ -660,6 +660,13 @@ class Foundations(unittest.TestCase):
             self.assertGreater(len(manifest["tests"]), 50)
             for test in manifest["tests"]:
                 target = targets[test["target"]]
+                if test.get("runner") and target["name"] == "cli":
+                    # Integration runners consume the production frontend with
+                    # its ordinary Release policy. The runner owns assertions;
+                    # C++ probe targets below still require active assertions.
+                    self.assertTrue(test["run-serial"])
+                    self.assertEqual(test["environment"]["PYTHONOPTIMIZE"], "0")
+                    continue
                 self.assertFalse(target["default-build"])
                 self.assertTrue(target["compile"]["private"]["assertions"])
                 self.assertEqual(len(target["sources"]), len(set(target["sources"])))
@@ -874,6 +881,44 @@ class Foundations(unittest.TestCase):
 
     def test_40_native_cmake_metadata_path_boundaries(self):
         self.run_target("cli::cmake-toolchain-metadata-tests")
+
+    def test_41_native_cli_script_registration(self):
+        manifest = tomllib.loads((self.root / "modules/cli/vix.toml").read_text())
+        declarations = {test["name"]: test for test in manifest["tests"]}
+        compatibility = declarations["native-development-runtime-tests"]
+        self.assertEqual(compatibility["environment"]["VIX_NATIVE_ENGINE_PLANNER"], "0")
+        selected = declarations["upgrade-command-ownership-workflow"]
+        self.assertEqual(selected["target"], "cli")
+        self.assertEqual(selected["runner"], ["python3", "-B", "tests/UpgradeCommandOwnershipTest.py"])
+        self.assertTrue(selected["run-serial"])
+        self.assertEqual(declarations["runtime-sanitizer-matrix-workflow"]["skip-exit-code"], 77)
+        self.assertEqual(declarations["runtime-sanitizer-matrix-workflow"]["timeout-ms"], 300000)
+        program = self.development_cli()
+        with tempfile.TemporaryDirectory(prefix="vix-native-script-registration-") as temporary:
+            home = Path(temporary)
+            environment = dict(self.environment, HOME=str(home), NO_COLOR="1",
+                               CXX=str(home / "absent compiler"), CC=str(home / "absent C compiler"))
+            listed = subprocess.run([str(program), "test", "upgrade-command-ownership-workflow", "--list"],
+                                    cwd=self.root, env=environment, capture_output=True, text=True, timeout=30)
+            self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+            self.assertIn("cli::upgrade-command-ownership-workflow", listed.stdout)
+            environment.update(selected["environment"])
+            environment["PATH"] = str(Path(sys.executable).parent) + os.pathsep + environment.get("PATH", "")
+            interpreter = shutil.which(selected["runner"][0], path=environment["PATH"])
+            self.assertIsNotNone(interpreter, "the declared Python runner must be explicitly available")
+            version = subprocess.run([interpreter, "-c", "import sys; print(*sys.version_info[:3])"],
+                                     env=environment, capture_output=True, text=True, timeout=5)
+            self.assertEqual(version.returncode, 0, version.stderr)
+            self.assertGreaterEqual(tuple(map(int, version.stdout.split()))[:2], (3, 11))
+            result = subprocess.run([*selected["runner"], str(program)],
+                                    cwd=self.root / "modules/cli", env=environment,
+                                    capture_output=True, text=True, timeout=45)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Upgrade command ownership regression PASS", result.stdout)
+            self.observations.append({"operation": "native-script-runner-arguments", "exit-code": result.returncode,
+                                      "output": result.stdout + result.stderr,
+                                      "python": interpreter, "python-version": version.stdout.strip(),
+                                      "cli-sha256": hashlib.sha256(program.read_bytes()).hexdigest()})
 
 
 if __name__ == "__main__":
