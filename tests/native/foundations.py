@@ -41,6 +41,7 @@ class Foundations(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         repository = Path(__file__).resolve().parents[2]
+        cls.repository = repository
         cls.temporary = None
         if options.workspace:
             cls.root = options.workspace.absolute()
@@ -1097,6 +1098,116 @@ class Foundations(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.observations.append({"operation": "isolated-cmake-compatibility-fixture", "name": name,
                                           "exit-code": result.returncode, "output": result.stdout + result.stderr})
+
+    def test_47_native_optional_template_benchmark_targets(self):
+        manifest = tomllib.loads((self.root / "modules/template/vix.toml").read_text())
+        targets = {target["name"]: target for target in manifest["targets"]}
+        for name in ("parse", "cache", "render"):
+            target = targets[name + "-bench"]
+            self.assertFalse(target["default-build"])
+            self.assertEqual(target["output-name"], "template_" + name + "_bench")
+            self.assertNotIn(name + "-bench", {test["target"] for test in manifest["tests"]})
+        self.assertEqual(targets["render-bench"]["requires-features"], ["benchmark"])
+        root_manifest = self.root / "vix.toml"
+        original = root_manifest.read_text()
+        declaration = 'name = "template"\npath = "modules/template"'
+        self.assertEqual(original.count(declaration), 1)
+        try:
+            root_manifest.write_text(original.replace(declaration, declaration + '\nfeatures = ["benchmark"]', 1))
+            result = subprocess.run([str(options.seed), str(self.root), "--target", "template::render-bench", "--jobs", "1"],
+                                    env=self.environment, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("benchmark", result.stdout + result.stderr)
+        finally:
+            root_manifest.write_text(original)
+        # Compile/link only; benchmark execution and the external Google
+        # Benchmark provider qualification belong to the final campaign.
+        self.build("template::cache-bench")
+        _, tasks = self.build("template::cache-bench")
+        self.assertEqual(tasks, 0)
+
+    def test_48_native_matrix_compiler_selection(self):
+        import contextlib
+        import importlib.util
+        import io
+        from unittest.mock import patch
+
+        program = self.development_cli()
+        source = self.root / "modules/cli/tests"
+        for script in ("CompilerDiagnosticMatrixCliTest.py", "CompilerWarningPolicyCliTest.py", "RuntimeSanitizerMatrixTest.py"):
+            specification = importlib.util.spec_from_file_location("qualified_" + Path(script).stem, source / script)
+            module = importlib.util.module_from_spec(specification)
+            with patch.object(sys, "dont_write_bytecode", True):
+                specification.loader.exec_module(module)
+            for selected, explicit in ((None, None), ("environment compiler", None), ("environment compiler", "explicit compiler")):
+                arguments = [script, str(program)] if script == "RuntimeSanitizerMatrixTest.py" else [script, "--cli", str(program)]
+                if explicit:
+                    arguments.extend([explicit] if script == "RuntimeSanitizerMatrixTest.py" else ["--compiler", explicit])
+                environment = dict(os.environ)
+                environment.pop("VIX_CLI_TEST_COMPILER", None)
+                if selected:
+                    environment["VIX_CLI_TEST_COMPILER"] = selected
+                with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", arguments), \
+                        patch.object(module.shutil, "which", return_value=None) as lookup, \
+                        patch.object(module.subprocess, "run") as execute, contextlib.redirect_stdout(io.StringIO()):
+                    if script == "CompilerDiagnosticMatrixCliTest.py":
+                        with self.assertRaisesRegex(AssertionError, "requested compiler is unavailable"):
+                            module.main()
+                    else:
+                        self.assertEqual(module.main(), 77)
+                    lookup.assert_called_once_with(explicit or selected or "g++")
+                    execute.assert_not_called()
+        manifest = tomllib.loads((self.root / "modules/cli/vix.toml").read_text())
+        registrations = {test["name"]: test for test in manifest["tests"]}
+        for name, timeout in (("compiler-diagnostic-matrix-clang-workflow", 180000),
+                              ("compiler-warning-policy-clang-workflow", 180000),
+                              ("runtime-sanitizer-matrix-clang-workflow", 900000)):
+            self.assertEqual(registrations[name]["environment"]["VIX_CLI_TEST_COMPILER"], "clang++")
+            self.assertEqual(registrations[name]["timeout-ms"], timeout)
+
+    def test_49_native_managed_plugin_fixture_arguments(self):
+        script = self.root / "modules/cli/tests/ManagedPluginsTest.py"
+        environment = dict(self.environment, PYTHONDONTWRITEBYTECODE="1", PYTHONOPTIMIZE="0")
+        for arguments in (["--help"], ["unused-cli", "legacy-parent", "legacy-fixture", "--help"],
+                          ["unused-cli", "--fixture", "explicit fixture", "--help"]):
+            result = subprocess.run([sys.executable, "-B", str(script), *arguments], env=environment,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("--fixture", result.stdout)
+        conflict = subprocess.run([sys.executable, "-B", str(script), "unused-cli", "legacy-parent", "legacy-fixture",
+                                   "--fixture", "explicit fixture"], env=environment,
+                                  capture_output=True, text=True, timeout=10)
+        self.assertEqual(conflict.returncode, 2)
+        self.assertIn("select either", conflict.stderr)
+        selected = next(test for test in tomllib.loads((self.root / "modules/cli/vix.toml").read_text())["tests"]
+                        if test["name"] == "managed-plugins-workflow")
+        self.assertEqual(selected["artifact-arguments"], [{"position": 1, "target": "plugin-activation-fixture"}])
+        self.assertEqual(selected["timeout-ms"], 180000)
+
+    def test_50_native_frontend_candidate_refresh(self):
+        self.prepare_openssl()
+        revisions = {name: subprocess.check_output(["git", "-C", str(self.repository / relative), "rev-parse", "HEAD"],
+                                                    text=True).strip()
+                     for name, relative in (("vix", "."), ("engine", "modules/engine"), ("cli", "modules/cli"))}
+        inputs = {}
+        for relative in ("vix.toml", "modules/engine/vix.toml", "modules/cli/vix.toml",
+                         "modules/cli/src/project/cmake/CMakeFileApi.cpp"):
+            identity = hashlib.sha256((self.root / relative).read_bytes()).hexdigest()
+            self.assertEqual(identity, hashlib.sha256((self.repository / relative).read_bytes()).hexdigest())
+            inputs[relative] = identity
+        self.build("cli::cli")
+        program = Path(self.observations[-1]["artifacts"]["cli::cli"])
+        identity = hashlib.sha256(program.read_bytes()).hexdigest()
+        for option in ("--version", "--help"):
+            result = subprocess.run([str(program), option], env=self.environment,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(result.stdout.strip() or result.stderr.strip())
+        _, tasks = self.build("cli::cli")
+        self.assertEqual(tasks, 0)
+        self.assertEqual(hashlib.sha256(program.read_bytes()).hexdigest(), identity)
+        self.observations.append({"operation": "native-frontend-candidate", "path": str(program),
+                                  "sha256": identity, "source-revisions": revisions, "source-inputs": inputs})
 
 
 if __name__ == "__main__":
