@@ -1,0 +1,10 @@
+format = 2
+
+[project]
+name = "nlohmann-json"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "json"
+kind = "interface"
+includes = { interface = ["include"] }

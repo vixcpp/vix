@@ -1,0 +1,31 @@
+format = 2
+
+[project]
+name = "vix-bootstrap"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "seed"
+kind = "executable"
+output-name = "vix-seed"
+sources = ["seed/main.cpp"]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets]]
+name = "launcher"
+kind = "executable"
+output-name = "vix-bootstrap"
+sources = ["launcher/main.cpp"]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "bootstrap-runtime"
+visibility = "private"

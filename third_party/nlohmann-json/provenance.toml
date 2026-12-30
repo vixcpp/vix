@@ -1,0 +1,21 @@
+format = 1
+repository = "https://github.com/nlohmann/json.git"
+revision = "9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03"
+upstream-tag = "v3.11.3"
+version = "3.11.3"
+license = "MIT"
+
+[[files]]
+path = "include/nlohmann/json.hpp"
+upstream-path = "single_include/nlohmann/json.hpp"
+sha256 = "9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6"
+
+[[files]]
+path = "include/nlohmann/json_fwd.hpp"
+upstream-path = "single_include/nlohmann/json_fwd.hpp"
+sha256 = "5cefbba751baf5243033fd894c70be9b37103d64b3d3a959e4173197d71137b9"
+
+[[files]]
+path = "LICENSE.MIT"
+upstream-path = "LICENSE.MIT"
+sha256 = "86b998c792894ccb911a1cb7994f7a9652894e7a094c0b5e45be2f553f45cf14"

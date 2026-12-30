@@ -20,6 +20,22 @@ path = "modules/path"
 name = "env"
 path = "modules/env"
 
+[[workspace.members]]
+name = "nlohmann-json"
+path = "third_party/nlohmann-json"
+
+[[workspace.members]]
+name = "json"
+path = "modules/json"
+
+[[workspace.members]]
+name = "engine"
+path = "modules/engine"
+
+[[workspace.members]]
+name = "bootstrap"
+path = "bootstrap"
+
 [[targets]]
 name = "foundations-smoke"
 kind = "executable"

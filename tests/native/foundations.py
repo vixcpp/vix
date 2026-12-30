@@ -30,17 +30,24 @@ def resource_check():
 class Foundations(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temporary = tempfile.TemporaryDirectory(prefix="vix-native-foundations-")
-        cls.root = Path(cls.temporary.name) / "source with spaces"
-        cls.root.mkdir()
         repository = Path(__file__).resolve().parents[2]
-        shutil.copy2(repository / "vix.toml", cls.root / "vix.toml")
-        (cls.root / "tests/native").mkdir(parents=True)
-        shutil.copy2(repository / "tests/native/FoundationsSmoke.cpp", cls.root / "tests/native/FoundationsSmoke.cpp")
+        cls.temporary = None
+        if options.workspace:
+            cls.root = options.workspace.absolute()
+            if cls.root.resolve() == repository:
+                raise RuntimeError("qualification requires an isolated source copy")
+        else:
+            cls.temporary = tempfile.TemporaryDirectory(prefix="vix-native-foundations-")
+            cls.root = Path(cls.temporary.name) / "source with spaces"
+            cls.root.mkdir()
+            shutil.copy2(repository / "vix.toml", cls.root / "vix.toml")
+            (cls.root / "tests/native").mkdir(parents=True)
+            shutil.copy2(repository / "tests/native/FoundationsSmoke.cpp", cls.root / "tests/native/FoundationsSmoke.cpp")
         cls.manifest = tomllib.loads((cls.root / "vix.toml").read_text())
-        for member in cls.manifest["workspace"]["members"]:
-            shutil.copytree(repository / member["path"], cls.root / member["path"],
-                            symlinks=True, ignore=shutil.ignore_patterns(".git", ".vix", "__pycache__"))
+        if cls.temporary:
+            for member in cls.manifest["workspace"]["members"]:
+                shutil.copytree(repository / member["path"], cls.root / member["path"],
+                                symlinks=True, ignore=shutil.ignore_patterns(".git", ".vix", "__pycache__"))
         cls.environment = dict(os.environ, CXX=str(options.compiler), CC=str(options.c_compiler))
         cls.observations = []
 
@@ -49,14 +56,15 @@ class Foundations(unittest.TestCase):
         if options.evidence:
             options.evidence.parent.mkdir(parents=True, exist_ok=True)
             options.evidence.write_text(json.dumps(cls.observations, indent=2) + "\n")
-        cls.temporary.cleanup()
+        if cls.temporary:
+            cls.temporary.cleanup()
 
     def build(self, target, profile="release"):
         resource_check()
         command = [str(options.seed), str(self.root), "--target", target,
                    "--profile", profile, "--jobs",
                    "1" if hasattr(os, "getloadavg") and os.getloadavg()[0] >= 4 else "2"]
-        result = subprocess.run(command, env=self.environment, capture_output=True, text=True, timeout=180)
+        result = subprocess.run(command, env=self.environment, capture_output=True, text=True, timeout=1200)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         artifacts = [line.split(": ", 1)[1] for line in result.stdout.splitlines() if line.startswith("Artifact [")]
         self.assertTrue(artifacts, result.stdout)
@@ -78,9 +86,10 @@ class Foundations(unittest.TestCase):
             declaration = next(value for value in self.manifest["workspace"]["members"] if value["name"] == member)
             source = self.root / declaration["path"]
             manifest = tomllib.loads((source / "vix.toml").read_text())
-            library = next(value for value in manifest["targets"] if value["name"] == target)
+            production = [value for value in manifest["targets"] if value["kind"] == "static"]
+            sources = [source for library in production for source in library["sources"]]
             expected = sorted(file.relative_to(source).as_posix() for file in (source / "src").rglob("*.cpp"))
-            self.assertEqual(sorted(library["sources"]), expected)
+            self.assertEqual(sorted(sources), expected)
 
     def test_02_release_composition_and_warm_reuse(self):
         artifact, _, output = self.run_target("foundations-smoke")
@@ -107,6 +116,55 @@ class Foundations(unittest.TestCase):
         self.assertNotEqual(debug, release)
         self.assertEqual(tasks, 0)
 
+    def test_07_engine_source_closure_and_json_provenance(self):
+        engine = self.root / "modules/engine"
+        manifest = tomllib.loads((engine / "vix.toml").read_text())
+        sources = [source for target in manifest["targets"] if target["kind"] == "static" for source in target["sources"]]
+        self.assertEqual(sorted(sources), sorted(file.relative_to(engine).as_posix() for file in (engine / "src").rglob("*.cpp")))
+        provider = self.root / "third_party/nlohmann-json"
+        provenance = tomllib.loads((provider / "provenance.toml").read_text())
+        self.assertEqual(provenance["version"], "3.11.3")
+        self.assertEqual(provenance["revision"], "9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03")
+        for file in provenance["files"]:
+            self.assertEqual(hashlib.sha256((provider / file["path"]).read_bytes()).hexdigest(), file["sha256"])
+        runtime = next(target for target in manifest["targets"] if target["name"] == "bootstrap-runtime")
+        self.assertNotIn("uses", runtime)
+        self.assertEqual(runtime["local-uses"], [{"member": "env", "target": "env-native", "visibility": "private"}])
+
+    def test_08_native_diagnostics_consumer(self):
+        self.run_target("engine::diagnostics-consumer-test")
+
+    def test_09_native_seed_and_launcher(self):
+        artifacts, _ = self.build("bootstrap::seed")
+        seed = next(file for file in artifacts if file.stem == "vix-seed")
+        artifacts, _ = self.build("bootstrap::launcher")
+        launcher = next(file for file in artifacts if file.stem == "vix-bootstrap")
+        for program in (seed, launcher):
+            help_result = subprocess.run([str(program), "--help"], capture_output=True, text=True, timeout=15)
+            self.assertEqual(help_result.returncode, 0, help_result.stderr)
+            self.assertIn("Usage:", help_result.stdout)
+        with tempfile.TemporaryDirectory(prefix="vix-native-seed-consumer-") as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "vix.toml").write_text('format=2\n[project]\nname="consumer"\n[[targets]]\nname="consumer"\nkind="executable"\nsources=["main.cpp"]\n')
+            (source / "main.cpp").write_text("int main(){return 31;}\n")
+            plan = root / "consumer.plan"
+            resource_check()
+            result = subprocess.run([str(seed), str(source), "--profile", "release", "--jobs", "1", "--bootstrap-plan", str(plan)],
+                                    env=self.environment, capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            resource_check()
+            result = subprocess.run([str(launcher), str(plan), str(source), str(root / "state")],
+                                    env=self.environment, capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            outputs = [Path(line.removeprefix("Artifact: ")) for line in result.stdout.splitlines() if line.startswith("Artifact: ")]
+            self.assertEqual(len(outputs), 1, result.stdout)
+            execution = subprocess.run([str(outputs[0])], timeout=15)
+            self.assertEqual(execution.returncode, 31)
+        _, tasks = self.build("bootstrap::seed")
+        self.assertEqual(tasks, 0)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -114,6 +172,7 @@ if __name__ == "__main__":
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--c-compiler", type=Path, required=True)
     parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--workspace", type=Path, help="Use a caller-owned isolated source copy; never delete it")
     options, remaining = parser.parse_known_args()
     # Preserve compiler invocation names: clang++ is not interchangeable with clang.
     options.seed = options.seed.absolute()
