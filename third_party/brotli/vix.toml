@@ -1,0 +1,49 @@
+format = 2
+
+[project]
+name = "vix-brotli-encoder"
+c-standard = "c99"
+
+# Same encoder/common source closure as the existing Vix vendored provider.
+[[targets]]
+name = "brotli"
+kind = "static"
+output-name = "vix_brotli"
+default-build = false
+language = "c"
+includes = { public = ["c/include"] }
+sources = [
+  "c/common/constants.c",
+  "c/common/context.c",
+  "c/common/dictionary.c",
+  "c/common/platform.c",
+  "c/common/shared_dictionary.c",
+  "c/common/transform.c",
+  "c/enc/backward_references.c",
+  "c/enc/backward_references_hq.c",
+  "c/enc/bit_cost.c",
+  "c/enc/block_splitter.c",
+  "c/enc/brotli_bit_stream.c",
+  "c/enc/cluster.c",
+  "c/enc/command.c",
+  "c/enc/compound_dictionary.c",
+  "c/enc/compress_fragment.c",
+  "c/enc/compress_fragment_two_pass.c",
+  "c/enc/dictionary_hash.c",
+  "c/enc/encode.c",
+  "c/enc/encoder_dict.c",
+  "c/enc/entropy_encode.c",
+  "c/enc/fast_log.c",
+  "c/enc/histogram.c",
+  "c/enc/literal_cost.c",
+  "c/enc/memory.c",
+  "c/enc/metablock.c",
+  "c/enc/static_dict.c",
+  "c/enc/static_dict_lut.c",
+  "c/enc/static_init.c",
+  "c/enc/utf8_util.c",
+]
+
+[[targets.platform-requirements]]
+when = { os = ["linux", "macos", "android", "wasi"] }
+system = { public = ["math"] }

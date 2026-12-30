@@ -60,6 +60,10 @@ path = "modules/template"
 name = "http"
 path = "domains/http"
 
+[[workspace.members]]
+name = "brotli"
+path = "third_party/brotli"
+
 [[targets]]
 name = "foundations-smoke"
 kind = "executable"
@@ -102,4 +106,21 @@ visibility = "private"
 [[tests]]
 name = "domains-smoke"
 target = "domains-smoke"
+timeout-ms = 15000
+
+[[targets]]
+name = "brotli-smoke"
+kind = "executable"
+default-build = false
+sources = ["tests/native/BrotliSmoke.cpp"]
+compile = { private = { assertions = true } }
+
+[[targets.local-uses]]
+member = "brotli"
+target = "brotli"
+visibility = "private"
+
+[[tests]]
+name = "brotli-smoke"
+target = "brotli-smoke"
 timeout-ms = 15000

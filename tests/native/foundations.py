@@ -213,6 +213,24 @@ class Foundations(unittest.TestCase):
         self.assertEqual(warmed, artifact)
         self.assertEqual(tasks, 0)
 
+    def test_14_native_brotli_provider(self):
+        source = self.root / "third_party/brotli"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        library = manifest["targets"][0]
+        self.assertEqual(library["language"], "c")
+        self.assertEqual(len(library["sources"]), len(set(library["sources"])))
+        self.assertEqual(set(library["sources"]),
+                         {path.relative_to(source).as_posix() for directory in ("c/common", "c/enc")
+                          for path in (source / directory).glob("*.c")})
+        for path in library["sources"]:
+            self.assertTrue((source / path).is_file())
+            self.assertFalse(path.startswith("c/dec/"))
+        artifact, _, output = self.run_target("brotli-smoke")
+        self.assertIn("Native Brotli encoder: PASS", output)
+        warmed, tasks, _ = self.run_target("brotli-smoke")
+        self.assertEqual(warmed, artifact)
+        self.assertEqual(tasks, 0)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
