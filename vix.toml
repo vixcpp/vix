@@ -96,6 +96,18 @@ path = "third_party/openssl"
 name = "tls"
 path = "domains/tls"
 
+[[workspace.members]]
+name = "crypto"
+path = "modules/crypto"
+
+[[workspace.members]]
+name = "requests"
+path = "modules/requests"
+
+[[workspace.members]]
+name = "core"
+path = "modules/core"
+
 [[targets]]
 name = "openssl-smoke"
 kind = "executable"

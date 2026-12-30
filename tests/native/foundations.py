@@ -299,14 +299,14 @@ class Foundations(unittest.TestCase):
         self.assertEqual(warmed, artifact)
         self.assertEqual(tasks, 0)
 
-    def test_19_native_tls_with_explicit_openssl(self):
+    def prepare_openssl(self):
         provider = self.root / "third_party/openssl"
         provenance = tomllib.loads((provider / "provenance.toml").read_text())
         self.assertEqual(provenance["version"], "3.5.9")
         for file in provenance["files"]:
             self.assertEqual(hashlib.sha256((provider / file["path"]).read_bytes()).hexdigest(), file["sha256"])
         self.assertIsNotNone(options.openssl_prefix,
-                             "TLS qualification requires an explicitly prepared --openssl-prefix")
+                             "Native OpenSSL qualification requires an explicitly prepared --openssl-prefix")
         prefix = options.openssl_prefix.resolve(strict=True)
         self.assertTrue((prefix / "include/openssl/opensslv.h").is_file())
         self.assertTrue((prefix / "lib/libcrypto.a").is_file())
@@ -318,6 +318,10 @@ class Foundations(unittest.TestCase):
         for name in ("libcrypto.a", "libssl.a"):
             shutil.copy2(prefix / "lib" / name, local / "lib" / name)
         shutil.copy2(provider / "LICENSE.txt", local / "LICENSE.txt")
+        return provider, provenance, local
+
+    def test_19_native_tls_with_explicit_openssl(self):
+        provider, provenance, local = self.prepare_openssl()
         _, _, output = self.run_target("openssl-smoke")
         self.assertIn("OpenSSL " + provenance["version"] + " ", output)
         _, tasks, _ = self.run_target("openssl-smoke")
@@ -348,6 +352,79 @@ class Foundations(unittest.TestCase):
             self.assertIn("imported artifact file does not exist", missing.stdout + missing.stderr)
         finally:
             unavailable.rename(local)
+
+    def test_20_native_crypto_feature_policies(self):
+        provider, _, local = self.prepare_openssl()
+        source = self.root / "modules/crypto"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        library = next(target for target in manifest["targets"] if target["name"] == "crypto")
+        self.assertEqual(set(library["sources"]),
+                         {path.relative_to(source).as_posix() for path in (source / "src").rglob("*.cpp")})
+        _, _, output = self.run_target("crypto::smoke-test")
+        self.assertIn("[crypto] smoke tests: OK", output)
+        _, tasks, _ = self.run_target("crypto::smoke-test")
+        self.assertEqual(tasks, 0)
+        root_manifest = self.root / "vix.toml"
+        original = root_manifest.read_text()
+        declaration = 'name = "crypto"\npath = "modules/crypto"'
+        self.assertEqual(original.count(declaration), 1)
+        unavailable = provider / "unavailable-local"
+        self.assertFalse(unavailable.exists())
+        local.rename(unavailable)
+        try:
+            root_manifest.write_text(original.replace(declaration, declaration + '\nfeatures = []', 1))
+            _, _, output = self.run_target("crypto::smoke-test")
+            self.assertIn("[crypto] unavailable provider: OK", output)
+            _, tasks, _ = self.run_target("crypto::smoke-test")
+            self.assertEqual(tasks, 0)
+        finally:
+            root_manifest.write_text(original)
+            unavailable.rename(local)
+        _, _, output = self.run_target("crypto::smoke-test")
+        self.assertIn("[crypto] smoke tests: OK", output)
+
+    def test_21_native_requests_composition(self):
+        self.prepare_openssl()
+        source = self.root / "modules/requests"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        library = next(target for target in manifest["targets"] if target["name"] == "requests")
+        self.assertEqual({path for group in library["source-groups"] for path in group["sources"]},
+                         {path.relative_to(source).as_posix() for path in (source / "src").rglob("*.cpp")})
+        _, _, output = self.run_target("requests::url-test")
+        self.assertIn("url_test passed", output)
+        _, _, output = self.run_target("requests::response-parser-test")
+        self.assertIn("response_parser_test passed", output)
+        _, tasks, _ = self.run_target("requests::response-parser-test")
+        self.assertEqual(tasks, 0)
+
+    def test_22_native_core_feature_isolation(self):
+        source = self.root / "modules/core"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        library = next(target for target in manifest["targets"] if target["name"] == "core")
+        self.assertEqual({path for group in library["source-groups"] for path in group["sources"]},
+                         {path.relative_to(source).as_posix() for path in (source / "src").rglob("*.cpp")})
+        self.run_target("core::config-defaults-test")
+        self.run_target("core::request-state-test")
+        _, _, output = self.run_target("core::template-policy-test")
+        self.assertIn("Core template policy: enabled", output)
+        self.run_target("core::mysql-header-test")
+        root_manifest = self.root / "vix.toml"
+        original = root_manifest.read_text()
+        declaration = 'name = "core"\npath = "modules/core"'
+        self.assertEqual(original.count(declaration), 1)
+        try:
+            root_manifest.write_text(original.replace(declaration, declaration + '\nfeatures = []', 1))
+            artifacts, _ = self.build("core::template-policy-test")
+            self.assertFalse(any("vix_template" in path.name for path in artifacts), artifacts)
+            _, _, output = self.run_target("core::template-policy-test")
+            self.assertIn("Core template policy: disabled", output)
+            _, tasks, _ = self.run_target("core::template-policy-test")
+            self.assertEqual(tasks, 0)
+            self.run_target("core::umbrella-header-test")
+        finally:
+            root_manifest.write_text(original)
+        _, _, output = self.run_target("core::template-policy-test")
+        self.assertIn("Core template policy: enabled", output)
 
 
 if __name__ == "__main__":
