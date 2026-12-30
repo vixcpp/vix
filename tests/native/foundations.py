@@ -42,7 +42,8 @@ class Foundations(unittest.TestCase):
             cls.root.mkdir()
             shutil.copy2(repository / "vix.toml", cls.root / "vix.toml")
             (cls.root / "tests/native").mkdir(parents=True)
-            shutil.copy2(repository / "tests/native/FoundationsSmoke.cpp", cls.root / "tests/native/FoundationsSmoke.cpp")
+            for source in (repository / "tests/native").glob("*.cpp"):
+                shutil.copy2(source, cls.root / "tests/native" / source.name)
         cls.manifest = tomllib.loads((cls.root / "vix.toml").read_text())
         if cls.temporary:
             for member in cls.manifest["workspace"]["members"]:
@@ -163,6 +164,40 @@ class Foundations(unittest.TestCase):
             execution = subprocess.run([str(outputs[0])], timeout=15)
             self.assertEqual(execution.returncode, 31)
         _, tasks = self.build("bootstrap::seed")
+        self.assertEqual(tasks, 0)
+
+    def test_10_native_domain_composition(self):
+        artifact, _, output = self.run_target("domains-smoke")
+        self.assertIn("Native domains: PASS", output)
+        warmed, tasks, _ = self.run_target("domains-smoke")
+        self.assertEqual(warmed, artifact)
+        self.assertEqual(tasks, 0)
+        self.run_target("network::public-consumer")
+        self.run_target("files::public-consumer")
+        self.run_target("process::public-consumer")
+
+    def test_11_domain_source_inventory(self):
+        for name in ("concurrency", "files", "process", "network"):
+            source = self.root / "domains" / name
+            manifest = tomllib.loads((source / "vix.toml").read_text())
+            target = next(value for value in manifest["targets"] if value["name"] == name)
+            declared = {file for group in target["source-groups"] for file in group["sources"]}
+            self.assertEqual(declared, {file.relative_to(source).as_posix() for file in (source / "src").rglob("*.cpp")})
+            wasi = [group for group in target["source-groups"] if "wasi" in group["when"]["os"]]
+            self.assertEqual(len(wasi), 1)
+            self.assertEqual(wasi[0]["when"]["triple"], ["wasm32-wasip2"])
+
+    def test_12_native_template_composition(self):
+        source = self.root / "modules/template"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        library = next(target for target in manifest["targets"] if target["name"] == "template")
+        self.assertEqual(set(library["sources"]),
+                         {path.relative_to(source).as_posix() for path in (source / "src").glob("*.cpp")})
+        # Exercise the existing integration consumer, with assertions retained
+        # by the native manifest in Release as well as Debug.
+        artifact, _, _ = self.run_target("template::integration-render-test")
+        warmed, tasks, _ = self.run_target("template::integration-render-test")
+        self.assertEqual(warmed, artifact)
         self.assertEqual(tasks, 0)
 
 

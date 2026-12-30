@@ -9,6 +9,10 @@ name = "standard"
 kind = "interface"
 includes = { interface = ["include"] }
 
+[[targets.platform-requirements]]
+when = { os = ["wasi"], triple = ["wasm32-wasip2"] }
+compile = { interface = { exceptions = false } }
+
 [[targets]]
 name = "target-smoke-test"
 kind = "executable"

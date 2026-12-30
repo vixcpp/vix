@@ -36,6 +36,26 @@ path = "modules/engine"
 name = "bootstrap"
 path = "bootstrap"
 
+[[workspace.members]]
+name = "concurrency"
+path = "domains/concurrency"
+
+[[workspace.members]]
+name = "files"
+path = "domains/files"
+
+[[workspace.members]]
+name = "process"
+path = "domains/process"
+
+[[workspace.members]]
+name = "network"
+path = "domains/network"
+
+[[workspace.members]]
+name = "template"
+path = "modules/template"
+
 [[targets]]
 name = "foundations-smoke"
 kind = "executable"
@@ -57,3 +77,25 @@ visibility = "private"
 name = "foundations-smoke"
 target = "foundations-smoke"
 timeout-ms = 10000
+
+[[targets]]
+name = "domains-smoke"
+kind = "executable"
+default-build = false
+sources = ["tests/native/DomainsSmoke.cpp"]
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "concurrency"
+target = "concurrency"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "process"
+target = "process"
+visibility = "private"
+
+[[tests]]
+name = "domains-smoke"
+target = "domains-smoke"
+timeout-ms = 15000

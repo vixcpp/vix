@@ -1,0 +1,59 @@
+format = 2
+
+[project]
+name = "vix-process"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "process"
+kind = "static"
+output-name = "vix_process"
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+includes = { public = ["include"] }
+
+[[targets.source-groups]]
+sources = ["src/ProcessPosix.cpp"]
+when = { os = ["linux", "macos"] }
+
+[[targets.source-groups]]
+sources = ["src/ProcessPosix.cpp"]
+when = { os = ["android"], architecture = ["aarch64", "x86_64"], android-api-min = 21 }
+
+[[targets.source-groups]]
+sources = ["src/ProcessWindows.cpp"]
+when = { os = ["windows"] }
+
+[[targets.source-groups]]
+sources = ["src/ProcessWasiUnsupported.cpp"]
+when = { os = ["wasi"], architecture = ["wasm32"], triple = ["wasm32-wasip2"] }
+
+[[targets.platform-requirements]]
+when = { os = ["linux", "macos", "windows", "android"] }
+system = { private = ["threads"] }
+
+[[targets.platform-requirements]]
+when = { os = ["macos"] }
+definitions = { private = ["_DARWIN_C_SOURCE"] }
+
+[[targets.local-uses]]
+member = "standard"
+target = "standard"
+visibility = "public"
+
+[[targets.local-uses]]
+member = "files"
+target = "files"
+visibility = "public"
+
+[[targets]]
+name = "public-consumer"
+kind = "executable"
+default-build = false
+sources = ["tests/process_public_consumer.cpp"]
+uses = { private = ["process"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "public-consumer"
+target = "public-consumer"
+timeout-ms = 15000

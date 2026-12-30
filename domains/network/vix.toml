@@ -1,0 +1,59 @@
+format = 2
+
+[project]
+name = "vix-network"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "network"
+kind = "static"
+output-name = "vix_network"
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+includes = { public = ["include"], private = ["src"] }
+
+[[targets.source-groups]]
+sources = ["src/Engine.cpp", "src/Network.cpp", "src/Address.cpp", "src/LinuxReactor.cpp", "src/PosixSocket.cpp"]
+when = { os = ["linux"] }
+
+[[targets.source-groups]]
+sources = ["src/Engine.cpp", "src/Network.cpp", "src/Address.cpp", "src/MacReactor.cpp", "src/PosixSocket.cpp"]
+when = { os = ["macos"] }
+
+[[targets.source-groups]]
+sources = ["src/Engine.cpp", "src/Network.cpp", "src/Address.cpp", "src/LinuxReactor.cpp", "src/PosixSocket.cpp"]
+when = { os = ["android"], architecture = ["aarch64", "x86_64"], android-api-min = 21 }
+
+[[targets.source-groups]]
+sources = ["src/Engine.cpp", "src/Network.cpp", "src/Address.cpp", "src/WindowsReactor.cpp", "src/WindowsSocket.cpp"]
+when = { os = ["windows"] }
+
+[[targets.source-groups]]
+sources = ["src/Engine.cpp", "src/Network.cpp", "src/Address.cpp", "src/WasiReactor.cpp", "src/PosixSocket.cpp"]
+when = { os = ["wasi"], architecture = ["wasm32"], triple = ["wasm32-wasip2"] }
+
+[[targets.platform-requirements]]
+when = { os = ["linux", "macos", "windows", "android"] }
+system = { private = ["threads"] }
+
+[[targets.platform-requirements]]
+when = { os = ["windows"] }
+definitions = { private = ["_WIN32_WINNT=0x0A00", "WIN32_LEAN_AND_MEAN", "NOMINMAX"] }
+system = { private = ["ws2_32"] }
+
+[[targets.local-uses]]
+member = "standard"
+target = "standard"
+visibility = "public"
+
+[[targets]]
+name = "public-consumer"
+kind = "executable"
+default-build = false
+sources = ["tests/public_consumer.cpp"]
+uses = { private = ["network"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "public-consumer"
+target = "public-consumer"
+timeout-ms = 15000

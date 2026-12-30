@@ -1,0 +1,37 @@
+format = 2
+
+[project]
+name = "vix-concurrency"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "concurrency"
+kind = "static"
+output-name = "vix_concurrency"
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+includes = { public = ["include"] }
+
+[[targets.source-groups]]
+sources = ["src/ExecutionResource.cpp"]
+when = { os = ["linux", "macos"] }
+
+[[targets.source-groups]]
+sources = ["src/ExecutionResource.cpp"]
+when = { os = ["android"], architecture = ["aarch64", "x86_64"], android-api-min = 21 }
+
+[[targets.source-groups]]
+sources = ["src/ExecutionResource.cpp"]
+when = { os = ["windows"] }
+
+[[targets.source-groups]]
+sources = ["src/ExecutionResourceWasi.cpp"]
+when = { os = ["wasi"], architecture = ["wasm32"], triple = ["wasm32-wasip2"] }
+
+[[targets.platform-requirements]]
+when = { os = ["linux", "macos", "windows", "android"] }
+system = { private = ["threads"] }
+
+[[targets.local-uses]]
+member = "standard"
+target = "standard"
+visibility = "public"

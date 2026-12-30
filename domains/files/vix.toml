@@ -1,0 +1,46 @@
+format = 2
+
+[project]
+name = "vix-files"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "files"
+kind = "static"
+output-name = "vix_files"
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+includes = { public = ["include"] }
+
+[[targets.source-groups]]
+sources = ["src/FilesCommon.cpp", "src/FilesPosix.cpp"]
+when = { os = ["linux", "macos"] }
+
+[[targets.source-groups]]
+sources = ["src/FilesCommon.cpp", "src/FilesPosix.cpp"]
+when = { os = ["android"], architecture = ["aarch64", "x86_64"], android-api-min = 21 }
+
+[[targets.source-groups]]
+sources = ["src/FilesCommon.cpp", "src/FilesWindows.cpp"]
+when = { os = ["windows"] }
+
+[[targets.source-groups]]
+sources = ["src/FilesCommon.cpp", "src/FilesPosix.cpp"]
+when = { os = ["wasi"], architecture = ["wasm32"], triple = ["wasm32-wasip2"] }
+
+[[targets.local-uses]]
+member = "standard"
+target = "standard"
+visibility = "public"
+
+[[targets]]
+name = "public-consumer"
+kind = "executable"
+default-build = false
+sources = ["tests/public_consumer.cpp"]
+uses = { private = ["files"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "public-consumer"
+target = "public-consumer"
+timeout-ms = 15000
