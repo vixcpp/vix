@@ -64,10 +64,13 @@ class Foundations(unittest.TestCase):
     def build(self, target, profile="release", project=None):
         resource_check()
         selected_project = project if project is not None else self.root
-        command = [str(options.seed), str(selected_project), "--target", target,
-                   "--profile", profile, "--jobs",
-                   "1" if hasattr(os, "getloadavg") and os.getloadavg()[0] >= 4 else "2"]
-        result = subprocess.run(command, env=self.environment, capture_output=True, text=True, timeout=1200)
+        jobs = 1 if hasattr(os, "getloadavg") and os.getloadavg()[0] >= 4 else 2
+        command = [str(options.seed), str(selected_project), "--profile", profile, "--jobs", str(jobs)]
+        if target is not None:
+            command.extend(["--target", target])
+        # Keep the cold-build budget proportional to allocated compiler jobs.
+        # Individual program, test and generator deadlines are unchanged.
+        result = subprocess.run(command, env=self.environment, capture_output=True, text=True, timeout=2400 // jobs)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         artifacts = [line.split(": ", 1)[1] for line in result.stdout.splitlines() if line.startswith("Artifact [")]
         self.assertTrue(artifacts, result.stdout)
@@ -75,6 +78,10 @@ class Foundations(unittest.TestCase):
         self.assertIsNotNone(tasks, result.stdout)
         self.observations.append({"target": target, "profile": profile, "tasks": int(tasks[1]),
                                   "project": selected_project.relative_to(self.root).as_posix()})
+        print(f"{target or 'workspace defaults'} [{profile}]: {int(tasks[1])} tasks", flush=True)
+        if options.evidence:
+            options.evidence.parent.mkdir(parents=True, exist_ok=True)
+            options.evidence.write_text(json.dumps(self.observations, indent=2) + "\n")
         return [Path(artifact) for artifact in artifacts], int(tasks[1])
 
     def run_target(self, target, profile="release", project=None):
@@ -425,6 +432,104 @@ class Foundations(unittest.TestCase):
             root_manifest.write_text(original)
         _, _, output = self.run_target("core::template-policy-test")
         self.assertIn("Core template policy: enabled", output)
+
+    def test_23_native_cli_and_distribution_tools(self):
+        self.prepare_openssl()
+        source = self.root / "modules/cli"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        by_name = {target["name"]: target for target in manifest["targets"]}
+        actual = [path for name in ("cli", "distribution-model", "distribution-runtime")
+                  for path in by_name[name]["sources"]]
+        expected = {path.relative_to(source).as_posix() for path in (source / "src").rglob("*.cpp")
+                    if not (path.name in {"UbsanReportHook.cpp", "Diagnostic.cpp", "Catalog.cpp",
+                                          "SanitizerDiagnostic.cpp", "ClangGccParser.cpp"}
+                            or path.relative_to(source).as_posix().startswith(("src/errors/rules/", "src/errors/template/",
+                                                                             "src/errors/ErrorPipeline")))}
+        self.assertEqual(len(actual), len(set(actual)), "shared production sources must compile once")
+        self.assertEqual(set(actual), expected)
+        artifacts, _ = self.build("cli::release-tool")
+        release = next(path for path in artifacts if path.name == "vix-release-tool")
+        self.assertFalse(any("vix_requests" in path.name or "vix_core" in path.name for path in artifacts))
+        result = subprocess.run([str(release)], env=self.environment, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("Usage: vix-release-tool", result.stdout + result.stderr)
+        _, tasks = self.build("cli::release-tool")
+        self.assertEqual(tasks, 0)
+        artifacts, _ = self.build("cli::installer")
+        installer = next(path for path in artifacts if path.name == "vix-installer")
+        result = subprocess.run([str(installer), "--validate-provisioning"], env=self.environment,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("not provisioned", result.stdout + result.stderr)
+        _, tasks = self.build("cli::installer")
+        self.assertEqual(tasks, 0)
+        artifacts, _ = self.build("cli::cli")
+        program = next(path for path in artifacts if path.name == "vix")
+        if sys.platform.startswith("linux"):
+            self.assertTrue((program.parent / "vix-ubsan-report-hook.so").is_file())
+        for flag in ("--version", "--help"):
+            result = subprocess.run([str(program), flag], env=self.environment, cwd=program.parent,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(result.stdout.strip() or result.stderr.strip())
+        _, tasks = self.build("cli::cli")
+        self.assertEqual(tasks, 0)
+
+    def test_24_native_cli_local_consumer(self):
+        self.prepare_openssl()
+        artifacts, _ = self.build("cli::cli")
+        program = next(path for path in artifacts if path.name == "vix")
+        with tempfile.TemporaryDirectory(prefix="vix-native-cli-consumer-") as temporary:
+            root = Path(temporary)
+            project = root / "project with spaces"
+            project.mkdir()
+            (root / "home").mkdir()
+            (root / "cache").mkdir()
+            (project / "vix.toml").write_text(
+                'format=2\n[project]\nname="consumer"\n[[targets]]\nname="app"\n'
+                'kind="executable"\nsources=["main.cpp"]\n')
+            (project / "main.cpp").write_text(
+                '#include <cstdio>\nint main(){std::puts("NATIVE_CLI_CONSUMER_OK");}\n')
+            environment = dict(self.environment, HOME=str(root / "home"), XDG_CACHE_HOME=str(root / "cache"), NO_COLOR="1")
+            for _ in range(2):
+                resource_check()
+                result = subprocess.run([str(program), "build", "app", "--release", "--jobs", "1"],
+                                        cwd=project, env=environment, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Up to date", result.stdout + result.stderr)
+            executables = [path for path in (project / ".vix/build").glob("*/backend/app") if path.is_file()]
+            self.assertEqual(len(executables), 1)
+            result = subprocess.run([str(executables[0])], cwd=project, env=environment,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual((result.returncode, result.stdout), (0, "NATIVE_CLI_CONSUMER_OK\n"), result.stderr)
+
+    def test_25_native_core_regular_test_declarations(self):
+        source = self.root / "modules/core"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        regular = re.findall(r"(?m)^vix_core_add_test\(([A-Za-z_]\w*)\s+([A-Za-z0-9_./]+\.cpp)\s*\)",
+                             (source / "tests/CMakeLists.txt").read_text())
+        by_source = {path: target for target in manifest["targets"] for path in target.get("sources", [])}
+        registered = {test["target"] for test in manifest["tests"]}
+        self.assertTrue(regular)
+        for _, relative in regular:
+            target = by_source.get("tests/" + relative)
+            self.assertIsNotNone(target, relative)
+            self.assertIn(target["name"], registered)
+            self.assertTrue(target["compile"]["private"]["assertions"])
+            self.assertFalse(target["default-build"])
+        self.run_target("core::router-route-options-test")
+        self.run_target("core::http-status-test")
+        _, tasks, _ = self.run_target("core::http-status-test")
+        self.assertEqual(tasks, 0)
+
+    def test_26_native_workspace_frontend_defaults(self):
+        self.prepare_openssl()
+        artifacts, _ = self.build(None)
+        names = {path.name for path in artifacts}
+        self.assertIn("vix", names)
+        self.assertIn("vix-seed", names)
+        _, tasks = self.build(None)
+        self.assertEqual(tasks, 0)
 
 
 if __name__ == "__main__":

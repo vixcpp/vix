@@ -108,6 +108,10 @@ path = "modules/requests"
 name = "core"
 path = "modules/core"
 
+[[workspace.members]]
+name = "cli"
+path = "modules/cli"
+
 [[targets]]
 name = "openssl-smoke"
 kind = "executable"
