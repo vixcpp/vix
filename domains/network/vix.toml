@@ -57,3 +57,11 @@ compile = { private = { assertions = true } }
 name = "public-consumer"
 target = "public-consumer"
 timeout-ms = 15000
+
+# Internal composition access, selected explicitly by sibling domain targets.
+# This target is not a public SDK export and owns no compiled sources.
+[[targets]]
+name = "provider-internals"
+kind = "interface"
+default-build = false
+includes = { interface = ["src"] }

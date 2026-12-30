@@ -56,6 +56,10 @@ path = "domains/network"
 name = "template"
 path = "modules/template"
 
+[[workspace.members]]
+name = "http"
+path = "domains/http"
+
 [[targets]]
 name = "foundations-smoke"
 kind = "executable"

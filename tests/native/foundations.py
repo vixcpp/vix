@@ -200,6 +200,19 @@ class Foundations(unittest.TestCase):
         self.assertEqual(warmed, artifact)
         self.assertEqual(tasks, 0)
 
+    def test_13_native_http_composition(self):
+        source = self.root / "domains/http"
+        manifest = tomllib.loads((source / "vix.toml").read_text())
+        library = next(target for target in manifest["targets"] if target["name"] == "http")
+        self.assertFalse(library["default-build"])
+        self.assertEqual(set(library["source-groups"][0]["sources"]),
+                         {"src/Http1.cpp", "src/PrivateExchange.cpp", "src/HttpApi.cpp", "src/PersistentSession.cpp"})
+        self.run_target("http::protocol-test")
+        artifact, _, _ = self.run_target("http::public-api-test")
+        warmed, tasks, _ = self.run_target("http::public-api-test")
+        self.assertEqual(warmed, artifact)
+        self.assertEqual(tasks, 0)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

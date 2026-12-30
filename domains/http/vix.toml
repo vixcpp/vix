@@ -1,0 +1,60 @@
+format = 2
+
+[project]
+name = "vix-http"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "http"
+kind = "static"
+output-name = "vix_http_experimental"
+default-build = false
+includes = { public = ["include"], private = ["src"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+[[targets.source-groups]]
+sources = ["src/Http1.cpp", "src/PrivateExchange.cpp", "src/HttpApi.cpp", "src/PersistentSession.cpp"]
+when = { os = ["linux", "macos", "windows"] }
+
+[[targets.local-uses]]
+member = "network"
+target = "network"
+visibility = "public"
+
+[[targets.local-uses]]
+member = "standard"
+target = "standard"
+visibility = "public"
+
+[[targets.local-uses]]
+member = "network"
+target = "provider-internals"
+visibility = "private"
+
+[[targets]]
+name = "public-api-test"
+kind = "executable"
+default-build = false
+sources = ["tests/public_api_test.cpp"]
+uses = { private = ["http"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "public-api-test"
+target = "public-api-test"
+timeout-ms = 30000
+
+# Keep the protocol test independent of the platform Network provider,
+# matching its existing standalone CMake test closure.
+[[targets]]
+name = "protocol-test"
+kind = "executable"
+default-build = false
+sources = ["tests/http1_protocol_test.cpp", "src/Http1.cpp"]
+includes = { private = ["src"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[tests]]
+name = "protocol-test"
+target = "protocol-test"
+timeout-ms = 15000
