@@ -32,8 +32,17 @@ MAX_SOURCE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_FILES = 100_000
 
 
+def source_git_environment() -> dict[str, str]:
+    # A partial clone must fail on unavailable objects, never acquire sources
+    # implicitly. The protocol allowlist also covers Git versions predating
+    # GIT_NO_LAZY_FETCH. Do not alter the maintainer's process environment.
+    return dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="",
+                GIT_TERMINAL_PROMPT="0")
+
+
 def git(repository: Path, *arguments: str) -> bytes:
-    return subprocess.check_output(["git", "-C", str(repository), *arguments])
+    return subprocess.check_output(["git", "--no-replace-objects", "-C", str(repository), *arguments],
+                                   env=source_git_environment())
 
 
 def source_path(name: str) -> PurePosixPath:
@@ -55,8 +64,13 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def snapshot(repository: Path, revision: str, destination: Path) -> dict:
-    """Read pinned objects, never working files, export substitutions or caches."""
+def snapshot(repository: Path, revision: str, destination: Path,
+             selected: set[str] | None = None) -> dict:
+    """Read pinned objects, optionally projecting an exact set of file paths.
+
+    Working files, replacement refs, export substitutions and caches never
+    supply source bytes. A selection still retains all content/type checks.
+    """
     revision = git(repository, "rev-parse", "--verify", "--end-of-options",
                    revision + "^{commit}").decode("ascii").strip()
     records: list[dict] = []
@@ -64,6 +78,10 @@ def snapshot(repository: Path, revision: str, destination: Path) -> dict:
     aliases: list[Path] = []
     total = 0
     source = destination.resolve()
+    if selected is not None:
+        if not selected or len(selected) > MAX_FILES:
+            raise ValueError("selected source inventory is empty or excessive")
+        selected = {source_path(name).as_posix() for name in selected}
     folded: set[str] = set()
     spellings: dict[str, str] = {}
 
@@ -75,8 +93,9 @@ def snapshot(repository: Path, revision: str, destination: Path) -> dict:
         if len(entries) > 64 * 1024 * 1024:
             raise ValueError("committed source listing exceeds its byte limit")
         children: list[tuple[Path, str, Path, PurePosixPath]] = []
-        with subprocess.Popen(["git", "-C", str(repo), "cat-file", "--batch"],
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as reader:
+        with subprocess.Popen(["git", "--no-replace-objects", "-C", str(repo), "cat-file", "--batch"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              env=source_git_environment()) as reader:
             assert reader.stdin is not None and reader.stdout is not None
             try:
                 for entry in entries.split(b"\0"):
@@ -86,6 +105,10 @@ def snapshot(repository: Path, revision: str, destination: Path) -> dict:
                     mode, kind, object_id = header.decode("ascii").split()
                     name = source_path(raw_name.decode("utf-8"))
                     relative = prefix / name
+                    if selected is not None and relative.as_posix() not in selected:
+                        if mode != "160000" or not any(
+                                item.startswith(relative.as_posix() + "/") for item in selected):
+                            continue
                     for count in range(1, len(relative.parts) + 1):
                         namespace = PurePosixPath(*relative.parts[:count]).as_posix()
                         previous = spellings.setdefault(namespace.casefold(), namespace)
@@ -145,6 +168,8 @@ def snapshot(repository: Path, revision: str, destination: Path) -> dict:
     for alias in aliases:
         if not alias.resolve(strict=True).is_relative_to(source):
             raise ValueError("committed source symlink escapes its source closure")
+    if selected is not None and selected != {record["path"] for record in records}:
+        raise ValueError("selected source inventory contains missing committed files")
     return {"format": 1, "revision": revision, "bytes": total,
             "repositories": sorted(repositories, key=lambda item: item["path"]),
             "files": sorted(records, key=lambda item: item["path"])}

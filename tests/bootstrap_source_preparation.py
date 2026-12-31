@@ -95,6 +95,13 @@ class SourcePreparation(unittest.TestCase):
         self.assertIn({"path": "member", "revision": pinned}, inventory["repositories"])
         self.assertEqual(preparation.git(child, "rev-parse", "HEAD"), head)
         self.assertEqual((child / "header.hpp").read_bytes(), b"42\n")
+        selected = self.root / "selected-member"
+        subset = preparation.snapshot(self.repository, "HEAD", selected, {"member/header.hpp"})
+        self.assertEqual([item["path"] for item in subset["files"]], ["member/header.hpp"])
+        self.assertEqual((selected / "member/header.hpp").read_bytes(), b"41\n")
+        self.assertFalse((selected / "README.md").exists())
+        preparation.verify_sources(selected, subset)
+        self.assertEqual(preparation.git(child, "rev-parse", "HEAD"), head)
 
     def test_restored_timestamp_does_not_certify_changed_sources(self):
         source = self.root / "snapshot"
@@ -105,6 +112,47 @@ class SourcePreparation(unittest.TestCase):
         os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
         with self.assertRaisesRegex(ValueError, "source content changed"):
             preparation.verify_sources(source, inventory)
+
+    def test_selected_files_keep_exact_committed_bytes(self):
+        (self.repository / "README.md").write_bytes(b"maintainer changes remain local\n")
+        source = self.root / "selected"
+        inventory = preparation.snapshot(self.repository, "HEAD", source, {"README.md"})
+        self.assertEqual([item["path"] for item in inventory["files"]], ["README.md"])
+        self.assertEqual((source / "README.md").read_bytes(), b"committed documentation\r\n")
+        self.assertFalse((source / "vix.toml").exists())
+        preparation.verify_sources(source, inventory)
+        self.assertEqual((self.repository / "README.md").read_bytes(), b"maintainer changes remain local\n")
+
+    def test_selected_inventory_refuses_missing_files(self):
+        with self.assertRaisesRegex(ValueError, "missing committed files"):
+            preparation.snapshot(self.repository, "HEAD", self.root / "missing", {"absent.hpp"})
+        with self.assertRaisesRegex(ValueError, "empty or excessive"):
+            preparation.snapshot(self.repository, "HEAD", self.root / "empty", set())
+
+    def test_replacement_refs_cannot_change_a_pinned_revision(self):
+        original = self.git("rev-parse", "HEAD").decode().strip()
+        (self.repository / "README.md").write_bytes(b"replacement content\n")
+        replacement = self.commit()
+        self.git("replace", original, replacement)
+        source = self.root / "original"
+        inventory = preparation.snapshot(self.repository, original, source)
+        self.assertEqual(inventory["revision"], original)
+        self.assertEqual((source / "README.md").read_bytes(), b"committed documentation\r\n")
+
+    def test_partial_clone_cannot_acquire_missing_source_objects(self):
+        self.git("config", "uploadpack.allowFilter", "true")
+        clone = self.root / "partial-source"
+        subprocess.run(["git", "clone", "--quiet", "--no-checkout", "--filter=blob:none",
+                        self.repository.as_uri(), str(clone)],
+                       env=dict(os.environ, GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0"),
+                       check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        blob = self.git("rev-parse", "HEAD:README.md").strip()
+        before = preparation.git(clone, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
+        self.assertNotIn(blob, before.splitlines(), "fixture did not leave the source blob unavailable")
+        with self.assertRaisesRegex(ValueError, "Git object"):
+            preparation.snapshot(clone, "HEAD", self.root / "incomplete-source", {"README.md"})
+        after = preparation.git(clone, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
+        self.assertEqual(before, after, "source preparation acquired a missing object implicitly")
 
     def test_invalid_paths(self):
         for name in ("", ".", "../escape", "/absolute", "a/../b", "a//b", "a\\b", ".git/config", "notes/private.md", "control\x1b", "C:input", "aux.hpp", "file."):
