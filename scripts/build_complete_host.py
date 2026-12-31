@@ -235,11 +235,11 @@ def archive_tree(tree: Path, archive: Path, epoch: int) -> None:
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED,
                              compresslevel=9) as output:
             for path in paths:
-                if path.is_dir():
-                    continue
                 relative = path.relative_to(tree).as_posix()
                 if path.is_symlink():
                     raise ValueError(f"ZIP distribution contains a symbolic link: {relative}")
+                if path.is_dir():
+                    continue
                 info = zipfile.ZipInfo(relative, timestamp)
                 info.external_attr = (path.stat().st_mode & 0xffff) << 16
                 info.compress_type = zipfile.ZIP_DEFLATED
