@@ -46,6 +46,14 @@ target = "test-hooks-policy"
 visibility = "private"
 requires-features = ["test-hooks"]
 
+[[targets.public-headers]]
+root = "include"
+files = [
+    "vix/tls/Errors.hpp",
+    "vix/tls/TlsConfig.hpp",
+    "vix/tls/TlsChannel.hpp",
+]
+
 [[targets]]
 name = "provider-internals"
 kind = "interface"

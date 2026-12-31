@@ -54,6 +54,18 @@ target = "test-capture-policy"
 visibility = "private"
 requires-features = ["test-capture"]
 
+[[targets.public-headers]]
+root = "include"
+files = [
+    "vix/network/Address.hpp",
+    "vix/network/Endpoint.hpp",
+    "vix/network/Errors.hpp",
+    "vix/network/Operation.hpp",
+    "vix/network/Provider.hpp",
+    "vix/network/TcpConnection.hpp",
+    "vix/network/TcpListener.hpp",
+]
+
 [[targets]]
 name = "public-consumer"
 kind = "executable"

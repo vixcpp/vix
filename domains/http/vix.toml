@@ -34,6 +34,12 @@ member = "network"
 target = "provider-internals"
 visibility = "private"
 
+[[targets.public-headers]]
+root = "include"
+files = [
+    "vix/http/Http.hpp",
+]
+
 [[targets]]
 name = "public-api-test"
 kind = "executable"
@@ -89,6 +95,12 @@ visibility = "private"
 member = "network"
 target = "provider-internals"
 visibility = "private"
+
+[[targets.public-headers]]
+root = "include"
+files = [
+    "vix/http/Https.hpp",
+]
 
 [[targets]]
 name = "https-public-api-test"

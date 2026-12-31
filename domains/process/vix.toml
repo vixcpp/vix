@@ -45,6 +45,21 @@ member = "files"
 target = "files"
 visibility = "public"
 
+[[targets.public-headers]]
+root = "include"
+files = [
+    "vix/process/ChildInput.hpp",
+    "vix/process/ChildOutput.hpp",
+    "vix/process/Environment.hpp",
+    "vix/process/Errors.hpp",
+    "vix/process/Executable.hpp",
+    "vix/process/ExitStatus.hpp",
+    "vix/process/Process.hpp",
+    "vix/process/ProcessDomain.hpp",
+    "vix/process/ProcessSpec.hpp",
+    "vix/process/Stdio.hpp",
+]
+
 [[targets]]
 name = "public-consumer"
 kind = "executable"

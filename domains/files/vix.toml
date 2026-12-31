@@ -32,6 +32,18 @@ member = "standard"
 target = "standard"
 visibility = "public"
 
+[[targets.public-headers]]
+root = "include"
+files = [
+    "vix/files/DirectoryIterator.hpp",
+    "vix/files/Errors.hpp",
+    "vix/files/File.hpp",
+    "vix/files/FileInfo.hpp",
+    "vix/files/Files.hpp",
+    "vix/files/Options.hpp",
+    "vix/files/Path.hpp",
+]
+
 [[targets]]
 name = "public-consumer"
 kind = "executable"

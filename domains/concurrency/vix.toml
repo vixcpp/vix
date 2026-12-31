@@ -36,6 +36,13 @@ member = "standard"
 target = "standard"
 visibility = "public"
 
+[[targets.public-headers]]
+root = "include"
+files = [
+    "vix/concurrency.hpp",
+    "vix/concurrency/ExecutionResource.hpp",
+]
+
 [[targets]]
 name = "execution-resource-test"
 kind = "executable"

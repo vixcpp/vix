@@ -113,6 +113,51 @@ name = "cli"
 path = "modules/cli"
 
 [[targets]]
+name = "sdk"
+kind = "interface"
+default-build = false
+
+[[targets.local-uses]]
+member = "standard"
+target = "standard"
+visibility = "interface"
+
+[[targets.local-uses]]
+member = "files"
+target = "files"
+visibility = "interface"
+
+[[targets.local-uses]]
+member = "process"
+target = "process"
+visibility = "interface"
+
+[[targets.local-uses]]
+member = "network"
+target = "network"
+visibility = "interface"
+
+[[targets.local-uses]]
+member = "concurrency"
+target = "concurrency"
+visibility = "interface"
+
+[[targets.local-uses]]
+member = "tls"
+target = "tls"
+visibility = "interface"
+
+[[targets.local-uses]]
+member = "http"
+target = "http"
+visibility = "interface"
+
+[[targets.local-uses]]
+member = "http"
+target = "https"
+visibility = "interface"
+
+[[targets]]
 name = "openssl-smoke"
 kind = "executable"
 default-build = false

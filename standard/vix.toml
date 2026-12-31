@@ -13,6 +13,28 @@ includes = { interface = ["include"] }
 when = { os = ["wasi"], triple = ["wasm32-wasip2"] }
 compile = { interface = { exceptions = false } }
 
+[[targets.public-headers]]
+root = "include"
+files = [
+    "vix/Args.hpp",
+    "vix/Cancellation.hpp",
+    "vix/Completion.hpp",
+    "vix/Deadline.hpp",
+    "vix/Duration.hpp",
+    "vix/Error.hpp",
+    "vix/ErrorIdentity.hpp",
+    "vix/Input.hpp",
+    "vix/MonotonicClock.hpp",
+    "vix/MonotonicInstant.hpp",
+    "vix/Print.hpp",
+    "vix/Result.hpp",
+    "vix/WallClock.hpp",
+    "vix/WallInstant.hpp",
+    "vix/detail/AllocationFailure.hpp",
+    "vix/detail/TimeContract.hpp",
+    "vix/standard.hpp",
+]
+
 [[targets]]
 name = "target-smoke-test"
 kind = "executable"
