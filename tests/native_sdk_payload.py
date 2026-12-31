@@ -14,6 +14,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import native_sdk_payload as payload
+import build_complete_host as host_preparation
+from write_complete_candidate import inventory
 
 TOOL = None
 
@@ -183,6 +185,71 @@ Standard='api'
         with self.assertRaisesRegex(ValueError, "outside its immutable source prefix"):
             payload.copy_native_sdk_payload(self.source, self.source / "output", "a" * 40, "1.2.3")
         self.assertFalse((self.source / "output").exists())
+
+    def test_native_host_tree_and_archive_use_publication_evidence(self):
+        # The SDK is real; CLI bytes are explicitly a nonexecuted assembly
+        # fixture. This tests packaging, never CLI or platform qualification.
+        binary = self.root / "inputs" / ("vix.exe" if os.name == "nt" else "vix")
+        binary.parent.mkdir()
+        binary.write_bytes(b"nonexecuted CLI assembly fixture\n")
+        (binary.parent / "vix-ubsan-report-hook.so").write_bytes(b"hook assembly fixture\n")
+        trust = self.root / "trust.toml"
+        trust.write_text("public trust fixture\n")
+        source_config = self.root / "source.toml"
+        source_config.write_text("public source fixture\n")
+        repository = Path(__file__).resolve().parents[1]
+        host = host_preparation.native_host()
+        with patch.object(host_preparation, "run", side_effect=RuntimeError("unexpected tool execution")):
+            host_preparation.assemble_native_host_tree(repository, self.source, binary, self.destination,
+                host, binary.name, "1.2.3", "a" * 40, trust, source_config, [], [], self.root / "targets", [])
+        self.assertEqual((self.destination / "bin" / binary.name).read_bytes(), binary.read_bytes())
+        self.assertTrue((self.destination / "share/licenses/third-party/openssl.txt").is_file())
+        self.assertFalse((self.destination / "notes").exists())
+        self.assertFalse((self.destination / "bootstrap").exists())
+        self.assertFalse((self.destination / "bin/vix-seed").exists())
+        build = self.destination / "share/vix/release-build-info.toml"
+        build.write_text('format = 1\nsource_sha = "' + 'a' * 40 + '"\nroot = "' + 'a' * 40 +
+                         '"\nhost = "' + host + '"\ncli_version = "1.2.3"\nsdk = "1.2.3"\n')
+        archive = self.root / "native-host.tar.gz"
+        host_preparation.archive_tree(self.destination, archive, 1700000000)
+        result = inventory(archive, host, "1.2.3", "a" * 40, binary.name, [])
+        self.assertEqual(result["host"], host)
+        header = self.destination / "include/api.h"
+        header.write_bytes(b"X" + header.read_bytes()[1:])
+        corrupt = self.root / "corrupt-native-host.tar.gz"
+        host_preparation.archive_tree(self.destination, corrupt, 1700000000)
+        with self.assertRaisesRegex(ValueError, "archived native SDK differs"):
+            inventory(corrupt, host, "1.2.3", "a" * 40, binary.name, [])
+        # Prebuilt target-prefix data fixture, not a WASI compilation or run.
+        targets = self.root / "targets"
+        target = targets / "wasm32-wasip2"
+        for name, content in (("include/vix/target.hpp", "target header fixture\n"),
+                              ("lib/cmake/Vix/VixConfig.cmake", "target metadata fixture\n"),
+                              ("share/vix/target-sdk.toml", "format=1\nversion='1.2.3'\ntarget='wasm32-wasip2'\n")):
+            path = target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        complete = self.root / "with-target-prefix"
+        host_preparation.assemble_native_host_tree(repository, self.source, binary, complete,
+            host, binary.name, "1.2.3", "a" * 40, trust, source_config, [], [], targets, ["wasm32-wasip2"])
+        self.assertEqual(host_preparation.tree_digest(target),
+                         host_preparation.tree_digest(complete / "target-sdks/wasm32-wasip2"))
+        previous = host_preparation.tree_digest(complete)
+        (target / "share/vix/target-sdk.toml").write_text("format=1\nversion='1.2.4'\ntarget='wasm32-wasip2'\n")
+        with self.assertRaisesRegex(ValueError, "target SDK identity differs"):
+            host_preparation.assemble_native_host_tree(repository, self.source, binary, self.root / "wrong-target-version",
+                host, binary.name, "1.2.3", "a" * 40, trust, source_config, [], [], targets, ["wasm32-wasip2"])
+        self.assertEqual(host_preparation.tree_digest(complete), previous)
+
+    def test_contradictory_sdk_host_observations_are_rejected(self):
+        usage = host_preparation.read_sdk_usage(self.source)
+        host = host_preparation.native_host()
+        for field, changed in (("platform", "Android"), ("architecture", "incompatible"), ("binary_abi", "unknown")):
+            with self.subTest(field=field):
+                altered = dict(usage)
+                altered[field] = changed
+                with self.assertRaisesRegex(ValueError, "observed SDK target facts differ"):
+                    host_preparation.validate_host_sdk(altered, host)
 
 
 if __name__ == "__main__":

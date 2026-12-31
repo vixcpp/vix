@@ -17,7 +17,7 @@ def make_archive(path: Path, host: str, version: str, source: str,
         "lib/cmake/Vix/VixConfigVersion.cmake":
             f'set(PACKAGE_VERSION "{version}")\n'.encode(),
         "share/vix/native-sdk-usage.json":
-            json.dumps({"distribution": source}).encode(),
+            json.dumps({"format": 2, "distribution": source}).encode(),
         "share/vix/release-build-info.toml":
             (f'source_sha = "{source}"\nroot = "{source}"\nhost = "{host}"\n'
              f'cli_version = "{version}"\nsdk = "{version}"\n').encode(),

@@ -9,37 +9,61 @@ import re
 import tarfile
 import zipfile
 
+from native_sdk_payload import (MAX_METADATA, MAX_PAYLOAD, PROVENANCE,
+                                parse_native_sdk_inventory, unique_object)
+from prepare_bootstrap_sources import source_path
 
-def archive_members(path: Path) -> dict[str, bytes]:
+
+def archive_members(path: Path, identities: dict | None = None) -> dict[str, bytes]:
     names: dict[str, bytes] = {}
+    total = metadata_bytes = path_bytes = 0
+
+    def consume(name, stream):
+        nonlocal total, metadata_bytes, path_bytes
+        source_path(name)
+        path_bytes += len(name.encode("utf-8"))
+        if len(name.encode("utf-8")) > 4096 or path_bytes > 16 * 1024 * 1024 or len(names) >= 100000:
+            raise ValueError("distribution archive exceeds its entry/path budget")
+        if name in names:
+            raise ValueError(f"duplicate archive path: {name}")
+        retain = name.startswith(("share/vix/", "lib/cmake/Vix/", "target-sdks/")) and \
+            name.endswith((".toml", ".json", ".cmake"))
+        digest = hashlib.sha256()
+        size = 0
+        data = bytearray()
+        while block := stream.read(65536):
+            size += len(block)
+            total += len(block)
+            if size > 256 * 1024 * 1024 or total > MAX_PAYLOAD:
+                raise ValueError("distribution archive exceeds its native reader payload budget")
+            digest.update(block)
+            if retain:
+                metadata_bytes += len(block)
+                if size > MAX_METADATA or metadata_bytes > 4 * MAX_METADATA:
+                    raise ValueError("distribution archive exceeds its metadata budget")
+                data.extend(block)
+        names[name] = bytes(data)
+        if identities is not None:
+            identities[name] = (size, digest.hexdigest())
+
     if path.name.endswith(".tar.gz"):
         with tarfile.open(path, "r:gz") as archive:
             for member in archive:
                 name = member.name.removeprefix("./")
                 if member.isfile():
-                    if name in names:
-                        raise ValueError(f"duplicate archive path: {name}")
                     source = archive.extractfile(member)
                     if source is None:
                         raise ValueError(f"archive file cannot be read: {name}")
-                    if name.startswith(("share/vix/", "lib/cmake/Vix/", "target-sdks/")) and \
-                            (name.endswith(".toml") or name.endswith(".json") or name.endswith(".cmake")):
-                        names[name] = source.read()
-                    else:
-                        names[name] = b""
+                    with source:
+                        consume(name, source)
     elif path.suffix == ".zip":
         with zipfile.ZipFile(path) as archive:
             for member in archive.infolist():
                 if member.is_dir():
                     continue
                 name = member.filename.removeprefix("./")
-                if name in names:
-                    raise ValueError(f"duplicate archive path: {name}")
-                if name.startswith(("share/vix/", "lib/cmake/Vix/", "target-sdks/")) and \
-                        (name.endswith(".toml") or name.endswith(".json") or name.endswith(".cmake")):
-                    names[name] = archive.read(member)
-                else:
-                    names[name] = b""
+                with archive.open(member) as source:
+                    consume(name, source)
     else:
         raise ValueError("unsupported host archive format")
     return names
@@ -56,7 +80,8 @@ def field(data: bytes, name: str) -> str:
 
 def inventory(archive: Path, host: str, version: str, source_sha: str,
               executable: str, targets: list[str]) -> dict:
-    members = archive_members(archive)
+    identities = {}
+    members = archive_members(archive, identities)
     required = [f"bin/{executable}", "share/vix/native-sdk-usage.json",
                 "share/vix/release-build-info.toml", "lib/cmake/Vix/VixConfig.cmake",
                 "lib/cmake/Vix/VixConfigVersion.cmake"]
@@ -71,13 +96,32 @@ def inventory(archive: Path, host: str, version: str, source_sha: str,
             field(build, "host") != host or field(build, "cli_version") != version or
             field(build, "sdk") != version):
         raise ValueError("embedded release build identity differs")
-    native = json.loads(members["share/vix/native-sdk-usage.json"])
+    native = json.loads(members["share/vix/native-sdk-usage.json"], object_pairs_hook=unique_object)
+    if not isinstance(native, dict) or type(native.get("format")) is not int or native["format"] not in (2, 3):
+        raise ValueError("unsupported native SDK metadata format in distribution")
     if native.get("distribution") != source_sha:
         raise ValueError("native SDK source revision differs")
-    version_config = members["lib/cmake/Vix/VixConfigVersion.cmake"].decode().replace("\r\n", "\n")
-    if not re.search(r'^set\(PACKAGE_VERSION "' + re.escape(version) + r'"\)$',
-                     version_config, re.M):
-        raise ValueError("native SDK package version differs")
+    if native.get("format") == 3:
+        if PROVENANCE not in members:
+            raise ValueError("native SDK publication inventory is missing")
+        files = parse_native_sdk_inventory(members[PROVENANCE], source_sha, version)
+        for name, record in files.items():
+            if identities.get(name) != (record["bytes"], record["sha256"]):
+                raise ValueError("archived native SDK differs from its publication inventory: " + name)
+        if files["vix.toml"]["sha256"] != native.get("native_project_sha256"):
+            raise ValueError("native SDK usage document identity differs")
+        artifacts = native.get("artifact_sha256")
+        if not isinstance(artifacts, dict):
+            raise ValueError("native SDK artifact inventory is missing")
+        for name, digest in artifacts.items():
+            if name not in files or files[name]["sha256"] != digest:
+                raise ValueError("native SDK artifact identity differs: " + name)
+    else:
+        # Preserve already prepared legacy SDKs. Format-3 discovery/version
+        # authority comes exclusively from its native publication inventory.
+        version_config = members["lib/cmake/Vix/VixConfigVersion.cmake"].decode().replace("\r\n", "\n")
+        if not re.search(r'^set\(PACKAGE_VERSION "' + re.escape(version) + r'"\)$', version_config, re.M):
+            raise ValueError("native SDK package version differs")
     for target in targets:
         metadata = members[f"target-sdks/{target}/share/vix/target-sdk.toml"]
         if field(metadata, "format") != "1" or field(metadata, "target") != target or field(metadata, "version") != version:

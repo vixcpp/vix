@@ -18,8 +18,12 @@ import subprocess
 import sys
 import tarfile
 import time
+import tomllib
 import zipfile
 
+from native_sdk_payload import (copy_native_sdk_payload, file_digest,
+                                MAX_METADATA, MAX_PAYLOAD, unique_object)
+from prepare_bootstrap_sources import source_path
 from write_complete_candidate import inventory
 
 
@@ -42,6 +46,29 @@ def native_host() -> str:
     raise ValueError(f"unsupported native release host: {system} {architecture}")
 
 
+def read_sdk_usage(prefix: Path) -> dict:
+    with (prefix / "share/vix/native-sdk-usage.json").open("rb") as stream:
+        data = stream.read(MAX_METADATA + 1)
+    if len(data) > MAX_METADATA:
+        raise ValueError("SDK usage metadata exceeds its preparation budget")
+    usage = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
+    if not isinstance(usage, dict) or type(usage.get("format")) is not int or usage["format"] not in (2, 3):
+        raise ValueError("unsupported installed native SDK metadata format")
+    return usage
+
+
+def validate_host_sdk(usage: dict, host: str) -> None:
+    for suffix, platform_name, abi in (("-linux-gnu", "Linux", "ELF"),
+                                       ("-windows-msvc", "Windows", "MSVC"),
+                                       ("-macos", "Darwin", "Mach-O")):
+        if host.endswith(suffix):
+            if (usage.get("platform") != platform_name or usage.get("binary_abi") != abi or
+                    usage.get("architecture") != host.removesuffix(suffix)):
+                raise ValueError("observed SDK target facts differ from the distribution host")
+            return
+    raise ValueError("unsupported native distribution host identity")
+
+
 def linux_runtime(cli: Path) -> list[Path]:
     system = re.compile(r"^(?:libc|libm|libpthread|libdl|librt|libresolv|ld-linux|linux-vdso)\b")
     dependencies = []
@@ -54,7 +81,7 @@ def linux_runtime(cli: Path) -> list[Path]:
     return sorted(set(dependencies))
 
 
-def mac_dependencies(binary: Path, sdk: Path, fmt_prefix: Path) -> dict[str, Path]:
+def mac_dependencies(binary: Path, sdk: Path, fmt_prefix: Path | None) -> dict[str, Path]:
     dependencies = {}
     for index, line in enumerate(run("otool", "-L", str(binary)).splitlines()[1:]):
         name = line.strip().split(" (", 1)[0]
@@ -69,7 +96,7 @@ def mac_dependencies(binary: Path, sdk: Path, fmt_prefix: Path) -> dict[str, Pat
         else:
             candidate = Path(name)
         approved_sdk = candidate.resolve().is_relative_to(sdk.resolve()) if candidate.is_file() else False
-        approved_fmt = (candidate.is_file() and
+        approved_fmt = (fmt_prefix is not None and candidate.is_file() and
                         candidate.resolve().is_relative_to(fmt_prefix.resolve()) and
                         re.fullmatch(r"libfmt(?:\.\d+)*\.dylib", candidate.name) is not None)
         if not (approved_sdk or approved_fmt):
@@ -206,7 +233,7 @@ def relocate_linux(tree: Path, dependencies: list[Path]) -> None:
             run("patchelf", "--set-rpath", "$ORIGIN", str(target))
 
 
-def relocate_macos(tree: Path, cli: Path, sdk: Path, fmt_prefix: Path) -> None:
+def relocate_macos(tree: Path, cli: Path, sdk: Path, fmt_prefix: Path | None) -> None:
     pending = [(cli, tree / "bin/vix", "@executable_path/../lib/")]
     for source in (sdk / "lib").glob("*.dylib"):
         staged = tree / "lib" / source.name
@@ -226,6 +253,114 @@ def relocate_macos(tree: Path, cli: Path, sdk: Path, fmt_prefix: Path) -> None:
             pending.append((dependency, staged, "@loader_path/"))
         if target.suffix == ".dylib":
             run("install_name_tool", "-id", "@rpath/" + target.name, str(target))
+
+
+def assemble_native_host_tree(repository: Path, sdk: Path, cli: Path, tree: Path,
+                              host: str, executable: str, version: str, revision: str,
+                              trust: Path, source_config: Path, libraries: list[Path],
+                              licenses: list[Path], targets_root: Path, targets: list[str]) -> None:
+    """Assemble prepared inputs without building or interpreting CMake exports.
+
+    Target SDK prefixes are independently qualified, caller-authorized inputs.
+    Their metadata/content identity is checked here; this is not a new target
+    resolver, ABI proof, compiler provisioner or source authorization service.
+    """
+    copy_native_sdk_payload(sdk, tree, revision, version)
+    validate_host_sdk(read_sdk_usage(tree), host)
+
+    def aliased_entry(path: Path) -> bool:
+        try:
+            observed = path.lstat()
+        except FileNotFoundError:
+            return False
+        return stat.S_ISLNK(observed.st_mode) or bool(
+            getattr(observed, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+    def copy_input(source: Path, relative: str, mode: int = 0o644) -> None:
+        path = source_path(relative)
+        output = tree.joinpath(*path.parts)
+        if output.exists() or output.is_symlink():
+            raise ValueError("distribution inputs collide: " + relative)
+        source = source.resolve(strict=True)
+        size = source.stat().st_size
+        if size > MAX_PAYLOAD:
+            raise ValueError("distribution input exceeds its file budget: " + relative)
+        digest = file_digest(source, size)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, output)
+        output.chmod(mode)
+        if file_digest(output, size) != digest:
+            raise ValueError("distribution input changed while being copied: " + relative)
+
+    if executable not in ("vix", "vix.exe"):
+        raise ValueError("native distribution executable must be vix or vix.exe")
+    copy_input(cli, "bin/" + executable, 0o755)
+    if platform.system() == "Linux":
+        copy_input(cli.parent / "vix-ubsan-report-hook.so", "bin/vix-ubsan-report-hook.so", 0o755)
+    for library in libraries:
+        copy_input(library, ("bin/" if platform.system() == "Windows" else "lib/") + library.name)
+    for notice in licenses:
+        copy_input(notice, "share/licenses/runtime/" + notice.name)
+    fixed = {
+        "share/vix/trust/releases.toml": trust,
+        "share/vix/distribution/source.toml": source_config,
+        "share/doc/vix/LICENSE": repository / "LICENSE",
+        "share/doc/vix/CLI-LICENSE": repository / "modules/cli/LICENSE",
+        "share/doc/vix/README.md": repository / "modules/cli/README.md",
+        "share/licenses/third-party/brotli.txt": repository / "third_party/brotli/LICENSE",
+        "share/licenses/third-party/zlib.txt": repository / "third_party/zlib/LICENSE",
+        "share/licenses/third-party/nlohmann-json.txt": repository / "third_party/nlohmann-json/LICENSE.MIT",
+        "share/licenses/third-party/fmt.txt": repository / "third_party/fmt/LICENSE",
+        "share/licenses/third-party/spdlog.txt": repository / "third_party/spdlog/LICENSE",
+        "share/licenses/third-party/openssl.txt": repository / "third_party/openssl/LICENSE.txt",
+        "share/licenses/third-party/asio.txt": repository / "modules/async/third_party/asio/LICENSE_1_0.txt",
+        "share/licenses/third-party/asio-COPYING.txt": repository / "modules/async/third_party/asio/COPYING",
+        "share/licenses/third-party/tomlplusplus.txt": repository / "modules/engine/include/vix/engine/detail/tomlplusplus/LICENSE",
+    }
+    # Legal inventory for the complete Vix CLI product, separate from its
+    # compilation graph and the independently distributed Engine/Diagnostics API.
+    for module in ("core", "async", "crypto", "engine", "env", "error", "io", "json", "log", "path", "requests", "template"):
+        fixed["share/licenses/vix/" + module + ".txt"] = repository / "modules" / module / "LICENSE"
+    for shell, name in (("bash", "vix"), ("zsh", "_vix"), ("fish", "vix.fish")):
+        fixed["share/completions/" + shell + '/' + name] = repository / "modules/cli/share/completions" / shell / name
+    for relative, source in fixed.items():
+        copy_input(source, relative)
+    if len(set(targets)) != len(targets) or any(not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", target) for target in targets):
+        raise ValueError("qualified target SDK identities must be unique portable tokens")
+    if targets and (not targets_root.is_dir() or aliased_entry(targets_root) or
+                    {path.name for path in targets_root.iterdir()} != set(targets)):
+        raise ValueError("target SDK inputs differ from the qualified release inventory")
+    for target in targets:
+        source = targets_root / target
+        metadata = source / "share/vix/target-sdk.toml"
+        if (aliased_entry(source) or aliased_entry(metadata) or not metadata.is_file() or
+                metadata.stat().st_size > 65536 or not (source / "include").is_dir() or
+                not (source / "lib/cmake/Vix/VixConfig.cmake").is_file()):
+            raise ValueError("qualified target SDK is incomplete or aliased: " + target)
+        with metadata.open("rb") as stream:
+            identity = tomllib.load(stream)
+        if type(identity.get("format")) is not int or identity["format"] != 1 or \
+                identity.get("target") != target or identity.get("version") != version:
+            raise ValueError("target SDK identity differs from the release: " + target)
+        count = 0
+        for entry in source.rglob("*"):
+            count += 1
+            if count > 100000:
+                raise ValueError("qualified target SDK exceeds its entry budget")
+            relative = source_path(entry.relative_to(source).as_posix())
+            if aliased_entry(entry) and not entry.is_symlink():
+                raise ValueError("target SDK contains an unsupported Windows reparse entry: " + target)
+            if relative.parts[0] not in ("include", "lib", "bin", "share") and relative.as_posix() != "vix.toml":
+                raise ValueError("target SDK contains development-only files: " + target)
+            if entry.is_symlink() and (Path(os.readlink(entry)).is_absolute() or
+                                       not entry.resolve(strict=True).is_relative_to(source.resolve(strict=True))):
+                raise ValueError("target SDK alias resolves outside its qualified prefix: " + target)
+        before = tree_digest(source)
+        output = tree / "target-sdks" / target
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source, output, symlinks=True)
+        if tree_digest(output) != before or tree_digest(source) != before:
+            raise ValueError("qualified target SDK changed during distribution assembly: " + target)
 
 
 def archive_tree(tree: Path, archive: Path, epoch: int) -> None:
@@ -266,9 +401,10 @@ def archive_tree(tree: Path, archive: Path, epoch: int) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     for name in ("definitions", "host", "version", "source-sha", "cli-sha", "cli",
-                 "sdk", "sdk-build", "targets", "trust", "source-config", "openssl-license",
+                 "sdk", "targets", "trust", "source-config", "openssl-license",
                  "output", "source-ref"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--sdk-build", help="CMake build evidence for legacy format-2 SDKs only")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.source_sha) or \
             not re.fullmatch(r"[0-9a-f]{40}", args.cli_sha):
@@ -286,6 +422,12 @@ def main() -> None:
     tree = output / "tree"
     sdk = Path(args.sdk).resolve()
     cli = Path(args.cli).resolve()
+    usage = read_sdk_usage(sdk)
+    native_sdk = usage["format"] == 3
+    if native_sdk and args.sdk_build:
+        raise ValueError("format-3 SDK assembly uses native publication evidence; omit --sdk-build")
+    if not native_sdk and not args.sdk_build:
+        raise ValueError("legacy format-2 SDK assembly requires --sdk-build")
     system = platform.system()
     fmt_prefix = None
     if system == "Linux":
@@ -293,7 +435,8 @@ def main() -> None:
     elif system == "Windows":
         libraries = windows_runtime(cli, sdk)
     else:
-        fmt_prefix = Path(run("brew", "--prefix", "fmt").strip()).resolve()
+        if not native_sdk:
+            fmt_prefix = Path(run("brew", "--prefix", "fmt").strip()).resolve()
         libraries = []
     openssl_license = Path(args.openssl_license).resolve()
     licenses = runtime_licenses(libraries, openssl_license, sdk)
@@ -311,18 +454,26 @@ def main() -> None:
             raise ValueError(f"runtime license notice name collides: {name}")
         shutil.copy2(notice, destination)
         staged_licenses.append(destination)
-    command = ["cmake", f"-DVIX_CLI_BINARY={cli}", f"-DVIX_SDK_PREFIX={sdk}",
-               "-DVIX_SDK_LIBRARIES=" + ";".join(map(str, openssl_libraries(sdk))),
-               "-DVIX_CLI_RUNTIME_LIBRARIES=" + ";".join(map(str, libraries)),
-               "-DVIX_RUNTIME_LICENSE_FILES=" + ";".join(map(str, staged_licenses)),
-               f"-DVIX_RELEASE_TRUST={Path(args.trust).resolve()}",
-               f"-DVIX_DISTRIBUTION_SOURCE={Path(args.source_config).resolve()}",
-               f"-DVIX_TARGET_SDK_ROOT={Path(args.targets).resolve()}",
-               f"-DVIX_TARGET_SDK_VERSION={args.version}",
-               "-DVIX_TARGET_SDK_TARGETS=" + ";".join(definitions["target_sdks"]),
-               f"-DVIX_OUTPUT_ROOT={tree}", "-P",
-               str(Path(args.definitions).resolve().parent / "AssembleVixDistribution.cmake")]
-    subprocess.run(command, check=True)
+    if native_sdk:
+        assemble_native_host_tree(Path(args.definitions).resolve().parent.parent,
+                                  sdk, cli, tree, args.host, host["executable"], args.version, args.source_sha,
+                                  Path(args.trust).resolve(), Path(args.source_config).resolve(),
+                                  libraries, staged_licenses, Path(args.targets).resolve(), definitions["target_sdks"])
+    else:
+        # Explicit compatibility path for already prepared legacy SDKs. It is
+        # never used as a fallback for missing format-3 publication evidence.
+        command = ["cmake", f"-DVIX_CLI_BINARY={cli}", f"-DVIX_SDK_PREFIX={sdk}",
+                   "-DVIX_SDK_LIBRARIES=" + ";".join(map(str, openssl_libraries(sdk))),
+                   "-DVIX_CLI_RUNTIME_LIBRARIES=" + ";".join(map(str, libraries)),
+                   "-DVIX_RUNTIME_LICENSE_FILES=" + ";".join(map(str, staged_licenses)),
+                   f"-DVIX_RELEASE_TRUST={Path(args.trust).resolve()}",
+                   f"-DVIX_DISTRIBUTION_SOURCE={Path(args.source_config).resolve()}",
+                   f"-DVIX_TARGET_SDK_ROOT={Path(args.targets).resolve()}",
+                   f"-DVIX_TARGET_SDK_VERSION={args.version}",
+                   "-DVIX_TARGET_SDK_TARGETS=" + ";".join(definitions["target_sdks"]),
+                   f"-DVIX_OUTPUT_ROOT={tree}", "-P",
+                   str(Path(args.definitions).resolve().parent / "AssembleVixDistribution.cmake")]
+        subprocess.run(command, check=True)
     for target in definitions["target_sdks"]:
         original = Path(args.targets).resolve() / target
         bundled = tree / "target-sdks" / target
@@ -335,11 +486,12 @@ def main() -> None:
     # Relocation changes the exact library bytes. Regenerate the installed
     # usage contract only after all binary fixups, so direct consumers validate
     # the libraries that are actually inside the archive.
-    run(sys.executable,
-        str(Path(args.definitions).resolve().parent / "GenerateNativeSdkUsage.py"),
-        "--prefix", str(tree), "--sdk-build", str(Path(args.sdk_build).resolve()),
-        "--distribution", args.source_sha,
-        "--output", str(tree / "share/vix/native-sdk-usage.json"))
+    if not native_sdk:
+        run(sys.executable,
+            str(Path(args.definitions).resolve().parent / "GenerateNativeSdkUsage.py"),
+            "--prefix", str(tree), "--sdk-build", str(Path(args.sdk_build).resolve()),
+            "--distribution", args.source_sha,
+            "--output", str(tree / "share/vix/native-sdk-usage.json"))
     if run(str(tree / "bin" / host["executable"]), "--version").strip() != "vix " + args.version:
         raise ValueError("staged CLI version differs from the requested release")
     metadata = tree / "share/vix/release-build-info.toml"
@@ -350,7 +502,8 @@ def main() -> None:
         f'host = "{args.host}"\nroot = "{args.source_sha}"\n'
         f'cli = "{args.cli_sha}"\nsdk = "{args.version}"\n')
     archive = output / f"vix-{args.host}-{args.version}-distribution-{args.source_sha[:12]}.{host['archive']}"
-    epoch = int(run("git", "log", "-1", "--format=%ct").strip())
+    epoch = int(run("git", "-C", str(Path(__file__).resolve().parent.parent),
+                    "show", "-s", "--format=%ct", args.source_sha).strip())
     archive_tree(tree, archive, epoch)
     result = inventory(archive, args.host, args.version, args.source_sha,
                        host["executable"], definitions["target_sdks"])

@@ -84,7 +84,8 @@ def parse_native_sdk_inventory(data: bytes, distribution: str, version: str) -> 
 
 def file_digest(path: Path, expected_bytes: int) -> str:
     observed = path.lstat()
-    if not stat.S_ISREG(observed.st_mode) or observed.st_size != expected_bytes:
+    if (not stat.S_ISREG(observed.st_mode) or observed.st_size != expected_bytes or
+            getattr(observed, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
         raise ValueError("native SDK payload file is missing, nonregular or has changed size")
     result = hashlib.sha256()
     size = 0
