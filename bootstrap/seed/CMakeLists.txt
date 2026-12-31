@@ -40,6 +40,10 @@ option(VIX_SEED_BUILD_TESTS "Build targeted Seed frontend tests" OFF)
 if (VIX_SEED_BUILD_TESTS)
   enable_testing()
   find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME vix_bootstrap_source_preparation
+    COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/bootstrap_source_preparation.py")
+  set_tests_properties(vix_bootstrap_source_preparation PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
   add_test(NAME vix_seed_frontend
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/frontend.py"
       --seed "$<TARGET_FILE:vix_seed>" --compiler "${CMAKE_CXX_COMPILER}")
