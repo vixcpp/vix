@@ -81,6 +81,13 @@ class Frontend(unittest.TestCase):
                           ("--jobs", "1", "--jobs", "2"), ("--profile", "debug", "--profile", "debug")):
             with self.subTest(arguments=arguments):
                 self.assertEqual(self.run_seed(*arguments, success=False).returncode, 2)
+        for arguments in (("--bootstrap-recipe", "recipe"), ("--bootstrap-root", "invalid"),
+                          ("--bootstrap-variant", "profile"), ("--bootstrap-root", "system=tools"),
+                          ("--bootstrap-plan", "plan", "--bootstrap-recipe", "recipe"),
+                          ("--bootstrap-recipe", "a", "--bootstrap-recipe", "b"),
+                          ("--bootstrap-root", "tools=a", "--bootstrap-root", "tools=b")):
+            with self.subTest(bootstrap_arguments=arguments):
+                self.assertEqual(self.run_seed(*arguments, success=False).returncode, 2)
         for raw, escaped in (("--bad-\x1b[31m", r"\x1b[31m"), ("--bad-\u009b31m", r"\u009b31m")):
             result = self.run_seed(raw, success=False)
             self.assertIn(escaped, result.stderr)

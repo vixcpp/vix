@@ -49,6 +49,22 @@ if (VIX_SEED_BUILD_TESTS)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/bootstrap.py"
       --seed "$<TARGET_FILE:vix_seed>" --launcher "$<TARGET_FILE:vix_bootstrap>" --compiler "${CMAKE_CXX_COMPILER}")
   set_tests_properties(vix_seed_bootstrap PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+  # Real recipe fixture for the installed Linux /usr tool/SDK profile. Other
+  # layouts and host platforms require their own qualified recipe variants.
+  if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
+      AND CMAKE_CXX_COMPILER MATCHES "^/usr/" AND NOT CMAKE_CROSSCOMPILING)
+    get_filename_component(_seed_compiler_directory "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+      find_program(VIX_SEED_RECIPE_TEST_CC NAMES gcc cc HINTS "${_seed_compiler_directory}" REQUIRED)
+    else()
+      find_program(VIX_SEED_RECIPE_TEST_CC NAMES clang cc HINTS "${_seed_compiler_directory}" REQUIRED)
+    endif()
+    add_test(NAME vix_seed_bootstrap_recipe
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/recipe.py"
+        --seed "$<TARGET_FILE:vix_seed>" --launcher "$<TARGET_FILE:vix_bootstrap>"
+        --compiler "${CMAKE_CXX_COMPILER}" --c-compiler "${VIX_SEED_RECIPE_TEST_CC}" --tool-root /usr)
+    set_tests_properties(vix_seed_bootstrap_recipe PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+  endif()
   add_executable(vix_seed_engine_bootstrap_contract "${CMAKE_CURRENT_SOURCE_DIR}/../../modules/engine/tests/NativeBootstrapPlanTests.cpp")
   target_compile_definitions(vix_seed_engine_bootstrap_contract PRIVATE VIX_ENGINE_TEST_COMPILER="${CMAKE_CXX_COMPILER}")
   target_link_libraries(vix_seed_engine_bootstrap_contract PRIVATE vix::engine vix::env)

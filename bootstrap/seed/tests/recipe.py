@@ -1,0 +1,169 @@
+"""Small GNU-compatible Engine recipe export/resolution/launcher integration."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+if sys.version_info < (3, 11):
+    raise SystemExit("Recipe tests require Python 3.11 or newer")
+parser = argparse.ArgumentParser()
+parser.add_argument("--seed", type=Path, required=True)
+parser.add_argument("--launcher", type=Path, required=True)
+parser.add_argument("--compiler", type=Path, required=True)
+parser.add_argument("--c-compiler", type=Path, required=True)
+parser.add_argument("--tool-root", type=Path, required=True)
+options, remaining = parser.parse_known_args()
+SEED, LAUNCHER = options.seed.absolute(), options.launcher.absolute()
+
+
+class Recipe(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temporary = tempfile.TemporaryDirectory(prefix="vix recipe @ \u03a9 ")
+        cls.root = Path(cls.temporary.name)
+        cls.source = cls.root / "original sources"
+        cls.source.mkdir()
+        cls.home = cls.root / "isolated home"
+        cls.home.mkdir()
+        cls.environment = os.environ.copy()
+        for key in ("VIX_ROOT", "VIX_HOME", "VIX_SDK_ROOT", "VIX_REGISTRY_TOKEN", "CXXFLAGS", "CFLAGS", "LDFLAGS"):
+            cls.environment.pop(key, None)
+        cls.environment.update(HOME=str(cls.home), USERPROFILE=str(cls.home),
+                               XDG_CACHE_HOME=str(cls.home / "cache"), CXX=str(options.compiler), CC=str(options.c_compiler))
+        if os.name != "nt":
+            cls.environment["PATH"] = os.pathsep.join(dict.fromkeys((str(options.compiler.parent), "/usr/bin", "/bin")))
+            if shutil.which("vix", path=cls.environment["PATH"]):
+                raise AssertionError("recipe fixture PATH must not expose an installed Vix")
+        (cls.source / "vix.toml").write_text('''format=2
+[project]
+name="recipe-integration"
+c-standard="c17"
+cxx-standard="c++20"
+[[targets]]
+name="core"
+kind="static"
+sources=["core.c"]
+[[targets]]
+name="app"
+kind="executable"
+sources=["main.cpp"]
+uses={private=["core"]}
+''', encoding="utf-8")
+        (cls.source / "core.c").write_text('#include "value.h"\nint core(void){return VALUE;}\n', encoding="ascii")
+        (cls.source / "value.h").write_text("#define VALUE 41\n", encoding="ascii")
+        (cls.source / "main.cpp").write_text('extern "C" int core(void); int main(){return core();}\n', encoding="ascii")
+        cls.recipe = cls.root / "portable.recipe"
+        cls.export_arguments = [str(SEED), str(cls.source), "--target", "app", "--profile", "release", "-j", "1",
+                                "--bootstrap-recipe", str(cls.recipe), "--bootstrap-root", "system=" + str(options.tool_root),
+                                "--bootstrap-variant", "local-gnu-mixed-fixture"]
+        built = subprocess.run(cls.export_arguments, env=cls.environment, capture_output=True, text=True, timeout=60)
+        if built.returncode:
+            raise AssertionError(built.stdout + built.stderr)
+        cls.bytes = cls.recipe.read_bytes()
+        if str(cls.source).encode() in cls.bytes or b"/usr/bin/" in cls.bytes:
+            raise AssertionError("recipe retained producer source or tool paths")
+        if (cls.source / ".vix").exists():
+            raise AssertionError("cold recipe export contaminated its source directory")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temporary.cleanup()
+
+    def setUp(self):
+        self.operation = self.root / self.id().split(".")[-1]
+        self.operation.mkdir()
+
+    def resolve(self, source, recipe=None, success=True, binding=None):
+        state = self.operation / "resolved"
+        argv = [str(LAUNCHER), "resolve", str(recipe or self.recipe), str(source), str(state),
+                "--root", "system=" + str(binding or options.tool_root)]
+        ran = subprocess.run(argv, env=self.environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.returncode == 0, success, ran.stdout + ran.stderr)
+        if not success:
+            self.assertFalse(list(state.glob("*/bootstrap.plan")))
+            self.assertFalse(list(state.glob("*/.bootstrap-complete")))
+            return ran
+        paths = [Path(line.removeprefix("Plan: ")) for line in ran.stdout.splitlines() if line.startswith("Plan: ")]
+        self.assertEqual(len(paths), 1, ran.stdout)
+        self.assertTrue(paths[0].is_file())
+        self.assertFalse((paths[0].parent / ".bootstrap-complete").exists())
+        return paths[0]
+
+    def build(self, plan, source):
+        state = self.operation / "built"
+        ran = subprocess.run([str(LAUNCHER), str(plan), str(source), str(state)], env=self.environment,
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        artifacts = [Path(line.removeprefix("Artifact: ")) for line in ran.stdout.splitlines() if line.startswith("Artifact: ")]
+        executable = next(path for path in artifacts if path.name in ("app", "app.exe"))
+        self.assertEqual(subprocess.run([str(executable)], env=self.environment, timeout=10).returncode, 41)
+        receipts = list(state.glob("*/.bootstrap-complete"))
+        self.assertEqual(len(receipts), 1)
+        self.assertEqual(receipts[0].read_text().splitlines()[2], hashlib.sha256(plan.read_bytes()).hexdigest())
+        self.assertFalse((source / ".vix").exists())
+
+    def test_export_resolve_and_relocated_archive(self):
+        archive = self.operation / "fixture.tar"
+        with tarfile.open(archive, "w") as stream:
+            stream.add(self.source, arcname="sources")
+            stream.add(self.recipe, arcname="bootstrap/portable.recipe")
+        extracted = self.operation / "extracted elsewhere"
+        # This is our own finite fixture archive, not external acquisition.
+        with tarfile.open(archive) as stream:
+            members = stream.getmembers()
+            self.assertEqual({member.name for member in members}, {
+                "sources", "sources/vix.toml", "sources/core.c", "sources/value.h", "sources/main.cpp", "bootstrap/portable.recipe"})
+            self.assertTrue(all(member.isfile() or member.isdir() for member in members))
+            if hasattr(tarfile, "data_filter"):
+                stream.extractall(extracted, filter="data")
+            else:
+                # Python 3.11 before the filter backport: exact fixture names
+                # and regular/directory-only types were checked above.
+                stream.extractall(extracted)
+        source = extracted / "sources"
+        original = self.source.with_name("temporarily unavailable original")
+        self.source.rename(original)
+        try:
+            plan = self.resolve(source, extracted / "bootstrap/portable.recipe")
+            self.build(plan, source)
+        finally:
+            original.rename(self.source)
+        self.assertEqual(self.recipe.read_bytes(), self.bytes)
+
+    def test_stale_recipe_and_recovery(self):
+        source = self.operation / "sources"
+        shutil.copytree(self.source, source)
+        header = source / "value.h"
+        stamp = header.stat()
+        header.write_text("#define VALUE 42\n", encoding="ascii")
+        os.utime(header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertIn("input identity mismatch", self.resolve(source, success=False).stderr)
+        header.write_text("#define VALUE 41\n", encoding="ascii")
+        os.utime(header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.build(self.resolve(source), source)
+
+    def test_invalid_recipe_and_root_rejected(self):
+        invalid = self.operation / "invalid.recipe"
+        invalid.write_bytes(self.bytes + b"trailing data")
+        self.assertIn("trailing", self.resolve(self.source, invalid, success=False).stderr)
+        self.assertIn("separate bounded", self.resolve(self.source, binding=self.source, success=False).stderr)
+
+    def test_source_destination_rejected(self):
+        destination = self.source / "forbidden.recipe"
+        argv = list(self.export_arguments)
+        argv[argv.index("--bootstrap-recipe") + 1] = str(destination)
+        ran = subprocess.run(argv, env=self.environment, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertIn("outside its immutable source tree", ran.stderr)
+        self.assertFalse(destination.exists())
+        self.assertEqual(self.recipe.read_bytes(), self.bytes)
+
+
+if __name__ == "__main__":
+    unittest.main(argv=[sys.argv[0], *remaining])

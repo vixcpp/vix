@@ -164,8 +164,19 @@ class Foundations(unittest.TestCase):
         for file in provenance["files"]:
             self.assertEqual(hashlib.sha256((provider / file["path"]).read_bytes()).hexdigest(), file["sha256"])
         runtime = next(target for target in manifest["targets"] if target["name"] == "bootstrap-runtime")
-        self.assertNotIn("uses", runtime)
+        self.assertEqual(runtime["uses"], {"public": ["native-runtime"]})
         self.assertEqual(runtime["local-uses"], [{"member": "env", "target": "env-native", "visibility": "private"}])
+        shared = next(target for target in manifest["targets"] if target["name"] == "native-runtime")
+        self.assertNotIn("uses", shared)
+        self.assertEqual(shared["local-uses"], [
+            {"member": "env", "target": "env-native", "visibility": "private"},
+            {"member": "path", "target": "path", "visibility": "private"},
+            {"member": "json", "target": "json", "visibility": "private"},
+        ])
+        for forbidden in ("src/NativeManifest.cpp", "src/NativeBuildPlanner.cpp", "src/BuildScheduler.cpp"):
+            self.assertNotIn(forbidden, shared["sources"])
+        self.assertIn("src/NativeToolchain.cpp", shared["sources"])
+        self.assertIn("src/NativeDriverLinkInputs.cpp", shared["sources"])
 
     def test_08_native_diagnostics_consumer(self):
         self.run_target("engine::diagnostics-consumer-test")
@@ -1212,10 +1223,11 @@ class Foundations(unittest.TestCase):
     def test_51_native_bootstrap_dependency_foundation(self):
         manifest = tomllib.loads((self.root / "modules/engine/vix.toml").read_text())
         targets = {target["name"]: target for target in manifest["targets"]}
-        self.assertIn("src/DependencyFile.cpp", targets["bootstrap-runtime"]["sources"])
+        self.assertIn("src/DependencyFile.cpp", targets["native-runtime"]["sources"])
         self.assertNotIn("src/DependencyFile.cpp", targets["engine"]["sources"])
         self.assertIn("src/CompilerDependencyFile.cpp", targets["engine"]["sources"])
-        self.assertEqual(targets["dependency-file-tests"]["uses"], {"private": ["bootstrap-runtime"]})
+        self.assertNotIn("uses", targets["dependency-file-tests"])
+        self.assertEqual(targets["dependency-file-tests"]["sources"], ["tests/DependencyFileTests.cpp", "src/DependencyFile.cpp"])
         _, _, output = self.run_target("engine::dependency-file-tests")
         self.assertEqual(output, "")
         artifacts = self.observations[-1]["artifacts"]
@@ -1245,7 +1257,7 @@ class Foundations(unittest.TestCase):
         _, _, output = self.run_target("engine::bootstrap-recipe-resolution-tests", timeout=30)
         self.assertRegex(output, r"^[1-9][0-9]* local bootstrap recipe resolution checks passed\n$")
         bindings = self.observations[-1]["artifacts"]
-        for unrelated in ("engine::engine", "engine::diagnostics", "path::path"):
+        for unrelated in ("engine::engine", "engine::diagnostics"):
             self.assertNotIn(unrelated, bindings)
         _, tasks = self.build("engine::bootstrap-recipe-resolution-tests")
         self.assertEqual(tasks, 0)

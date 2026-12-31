@@ -1,9 +1,11 @@
 #include <vix/engine/Engine.hpp>
 #include <vix/engine/ArtifactPublication.hpp>
 #include <vix/engine/NativeBootstrapPlan.hpp>
+#include <vix/engine/NativeBootstrapRecipe.hpp>
 #include <vix/bootstrap/FrontendText.hpp>
 
 #include <charconv>
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <filesystem>
@@ -28,10 +30,10 @@ namespace
       const auto root = fs::temp_directory_path();
       for (unsigned attempt = 0; attempt < 100; ++attempt)
       {
-        const auto next = root / ("vix-seed-plan-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(attempt));
+        const auto next = root / ("vix-seed-export-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(attempt));
         if (fs::create_directory(next)) { path = next; return; }
       }
-      throw std::runtime_error("cannot create private bootstrap-plan build state");
+      throw std::runtime_error("cannot create private bootstrap export build state");
     }
     ~TemporaryState() { std::error_code error; fs::remove_all(path, error); }
     TemporaryState(const TemporaryState &) = delete;
@@ -57,6 +59,10 @@ namespace
                  "  --profile debug|release   Build profile (default: debug)\n"
                  "  -j, --jobs N              Positive maximum number of build workers\n"
                  "  --bootstrap-plan FILE     Export a complete cold build for Stage 0\n"
+                 "  --bootstrap-recipe FILE   Export a portable recipe outside the source tree\n"
+                 "  --bootstrap-root NAME=DIR Explicit local tool/SDK root (repeatable)\n"
+                 "  --bootstrap-variant NAME  Explicit qualified recipe profile name\n"
+                 "                            Root paths are relative to the invocation directory\n"
                  "  --help                    Show this help\n"
                  "  --                        Treat the following argument as a directory\n";
   }
@@ -115,6 +121,9 @@ namespace
     bool jobsSeen = false;
     bool positionalOnly = false;
     std::optional<fs::path> bootstrapPlan;
+    std::optional<fs::path> bootstrapRecipe;
+    std::vector<vix::engine::bootstrap::RecipeRoot> bootstrapRoots;
+    std::optional<std::string> bootstrapVariant;
     int index = 1;
     if (index < argc && std::string_view{argv[index]} == "build") ++index;
     for (; index < argc; ++index)
@@ -123,12 +132,32 @@ namespace
       if (!positionalOnly && argument == "--help") { help(); return 0; }
       if (!positionalOnly && argument == "--") { positionalOnly = true; continue; }
       if (!positionalOnly && (argument == "--target" || argument == "--profile" ||
-                              argument == "--jobs" || argument == "-j" || argument == "--bootstrap-plan"))
+                              argument == "--jobs" || argument == "-j" || argument == "--bootstrap-plan" ||
+                              argument == "--bootstrap-recipe" || argument == "--bootstrap-root" || argument == "--bootstrap-variant"))
       {
         if (++index == argc || std::string_view{argv[index]}.empty())
           throw std::invalid_argument(std::string{argument} + " requires a value");
         const std::string_view value{argv[index]};
-        if (argument == "--bootstrap-plan")
+        if (argument == "--bootstrap-recipe")
+        {
+          if (bootstrapRecipe) throw std::invalid_argument("--bootstrap-recipe may occur only once");
+          bootstrapRecipe = fs::absolute(argument_path(value));
+        }
+        else if (argument == "--bootstrap-root")
+        {
+          const auto equal = value.find('=');
+          if (equal == value.npos || equal == 0 || equal + 1 == value.size())
+            throw std::invalid_argument("--bootstrap-root requires NAME=DIR");
+          if (std::any_of(bootstrapRoots.begin(), bootstrapRoots.end(), [&](const auto &root) { return root.name == value.substr(0, equal); }))
+            throw std::invalid_argument("bootstrap root names must be unique");
+          bootstrapRoots.push_back({std::string{value.substr(0, equal)}, fs::absolute(argument_path(value.substr(equal + 1)))});
+        }
+        else if (argument == "--bootstrap-variant")
+        {
+          if (bootstrapVariant) throw std::invalid_argument("--bootstrap-variant may occur only once");
+          bootstrapVariant = value;
+        }
+        else if (argument == "--bootstrap-plan")
         {
           if (bootstrapPlan) throw std::invalid_argument("--bootstrap-plan may occur only once");
           bootstrapPlan = fs::absolute(argument_path(value));
@@ -166,8 +195,13 @@ namespace
       }
     }
 
+    if (bootstrapRecipe && bootstrapPlan) throw std::invalid_argument("select either --bootstrap-recipe or --bootstrap-plan");
+    if (bootstrapRecipe && (!bootstrapVariant || bootstrapRoots.empty()))
+      throw std::invalid_argument("--bootstrap-recipe requires --bootstrap-variant and at least one --bootstrap-root");
+    if (!bootstrapRecipe && (bootstrapVariant || !bootstrapRoots.empty()))
+      throw std::invalid_argument("bootstrap roots and variant require --bootstrap-recipe");
     std::unique_ptr<TemporaryState> coldState;
-    if (bootstrapPlan)
+    if (bootstrapPlan || bootstrapRecipe)
     {
       coldState = std::make_unique<TemporaryState>();
       request.stateDirectory = coldState->path;
@@ -184,7 +218,16 @@ namespace
       }
       return result.execution.status == vix::engine::ExecutionStatus::Cancelled ? 130 : 1;
     }
-    if (bootstrapPlan)
+    if (bootstrapRecipe)
+    {
+      vix::engine::bootstrap::LaunchOptions policy; policy.forwardInterrupts = true;
+      const auto published = vix::engine::bootstrap::publish_native_recipe(result, bootstrapRoots,
+          *bootstrapVariant, *bootstrapRecipe, policy);
+      if (!published.recipe)
+      { text(std::cerr, published.issue); std::cerr << '\n'; return published.cancelled ? 130 : 1; }
+      std::cout << "Bootstrap recipe: "; text(std::cout, path_text(published.output)); std::cout << '\n';
+    }
+    else if (bootstrapPlan)
     {
       const auto exported = vix::engine::bootstrap::export_native_plan(result);
       std::string issue = exported.issue;
