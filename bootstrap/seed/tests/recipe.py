@@ -80,7 +80,7 @@ uses={private=["core"]}
         self.operation.mkdir()
 
     def resolve(self, source, recipe=None, success=True, binding=None):
-        state = self.operation / "resolved"
+        state = Path(tempfile.mkdtemp(prefix="resolved-", dir=self.operation))
         argv = [str(LAUNCHER), "resolve", str(recipe or self.recipe), str(source), str(state),
                 "--root", "system=" + str(binding or options.tool_root)]
         ran = subprocess.run(argv, env=self.environment, capture_output=True, text=True, timeout=60)
@@ -95,14 +95,14 @@ uses={private=["core"]}
         self.assertFalse((paths[0].parent / ".bootstrap-complete").exists())
         return paths[0]
 
-    def build(self, plan, source):
-        state = self.operation / "built"
+    def build(self, plan, source, expected=41):
+        state = Path(tempfile.mkdtemp(prefix="built-", dir=self.operation))
         ran = subprocess.run([str(LAUNCHER), str(plan), str(source), str(state)], env=self.environment,
                              capture_output=True, text=True, timeout=60)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
         artifacts = [Path(line.removeprefix("Artifact: ")) for line in ran.stdout.splitlines() if line.startswith("Artifact: ")]
         executable = next(path for path in artifacts if path.name in ("app", "app.exe"))
-        self.assertEqual(subprocess.run([str(executable)], env=self.environment, timeout=10).returncode, 41)
+        self.assertEqual(subprocess.run([str(executable)], env=self.environment, timeout=10).returncode, expected)
         receipts = list(state.glob("*/.bootstrap-complete"))
         self.assertEqual(len(receipts), 1)
         self.assertEqual(receipts[0].read_text().splitlines()[2], hashlib.sha256(plan.read_bytes()).hexdigest())
@@ -176,6 +176,60 @@ uses={private=["core"]}
         header.write_text("#define VALUE 41\n", encoding="ascii")
         os.utime(header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
         self.build(self.resolve(source), source)
+
+    def test_reference_source_changes_and_recipe_regeneration(self):
+        source = self.operation / "working sources"
+        shutil.copytree(self.source, source)
+        outside = source / "outside.cpp"
+        outside.write_text("int unrelated(){return 1;}\n", encoding="ascii")
+        manifest = (source / "vix.toml").read_text()
+        main = (source / "main.cpp").read_text()
+
+        def export(name):
+            recipe = self.operation / name
+            argv = list(self.export_arguments)
+            argv[1] = str(source)
+            argv[argv.index("--bootstrap-recipe") + 1] = str(recipe)
+            ran = subprocess.run(argv, env=self.environment, capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertTrue(recipe.is_file())
+            return recipe
+
+        original = export("original.recipe")
+        # Content outside the declared compilation closure is not silently read
+        # or made an input just because it shares the project's directory.
+        outside.write_text("int unrelated(){return 2;}\n", encoding="ascii")
+        self.build(self.resolve(source, original), source)
+        added = source / "added.cpp"
+        added.write_text("int added(){return 1;}\n", encoding="ascii")
+        (source / "main.cpp").write_text(
+            'extern "C" int core(void); int added(); int main(){return core()+added();}\n', encoding="ascii")
+        (source / "vix.toml").write_text(manifest.replace('sources=["main.cpp"]', 'sources=["main.cpp","added.cpp"]'), encoding="utf-8")
+        self.assertRegex(self.resolve(source, original, success=False).stderr,
+                         r"bootstrap (?:input identity mismatch|lookup namespace changed)")
+        extended = export("added.recipe")
+        self.build(self.resolve(source, extended), source, expected=42)
+        added.unlink()
+        (source / "main.cpp").write_text(main, encoding="ascii")
+        (source / "vix.toml").write_text(manifest, encoding="utf-8")
+        self.assertRegex(self.resolve(source, extended, success=False).stderr,
+                         r"bootstrap (?:input identity mismatch|lookup namespace changed)")
+        reduced = export("removed.recipe")
+        self.build(self.resolve(source, reduced), source)
+        self.assertFalse((source / ".vix").exists())
+        self.assertEqual(self.recipe.read_bytes(), self.bytes)
+
+    def test_reference_seed_rejects_future_manifest_format(self):
+        source = self.operation / "future sources"
+        shutil.copytree(self.source, source)
+        manifest = source / "vix.toml"
+        manifest.write_text(manifest.read_text().replace("format=2", "format=999"), encoding="utf-8")
+        ran = subprocess.run([str(SEED), str(source), "--target", "app"], env=self.environment,
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(ran.returncode, 1, ran.stdout + ran.stderr)
+        self.assertIn("unsupported format version", ran.stderr.lower())
+        self.assertIn("field: format", ran.stderr)
+        self.assertIn("vix.toml", ran.stderr)
 
     def test_invalid_recipe_and_root_rejected(self):
         invalid = self.operation / "invalid.recipe"
