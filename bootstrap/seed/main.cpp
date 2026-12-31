@@ -61,7 +61,7 @@ namespace
                  "  -j, --jobs N              Positive maximum number of build workers\n"
                  "  --bootstrap-plan FILE     Export a complete cold build for Stage 0\n"
                  "  --bootstrap-recipe FILE   Export a portable recipe outside the source tree\n"
-                 "  --bootstrap-entrypoint FILE  Export a provisional POSIX entrypoint\n"
+                 "  --bootstrap-entrypoint FILE  Export a provisional host entrypoint\n"
                  "  --bootstrap-root NAME=DIR Explicit local tool/SDK root (repeatable)\n"
                  "  --bootstrap-variant NAME  Explicit qualified recipe profile name\n"
                  "                            Root paths are relative to the invocation directory\n"

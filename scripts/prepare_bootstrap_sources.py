@@ -316,10 +316,11 @@ def prepare(repository: Path, revision: str, output: Path, seed: Path,
                   "--bootstrap-variant", variant]
         for binding in roots:
             common += ["--bootstrap-root", binding]
+        entrypoint = f"stage0-{variant}." + ("ps1" if os.name == "nt" else "sh")
         for target, option, name in (
                 ("bootstrap::seed", "--bootstrap-recipe", f"seed-{variant}.recipe"),
                 ("bootstrap::launcher", "--bootstrap-recipe", f"launcher-{variant}.recipe"),
-                ("bootstrap::launcher", "--bootstrap-entrypoint", f"stage0-{variant}.sh")):
+                ("bootstrap::launcher", "--bootstrap-entrypoint", entrypoint)):
             run_seed(common + ["--target", target, option, str(metadata / name)])
         verify_sources(source, inventory)
         # Explicit inventory: no recursive archive of build directories, homes,
@@ -328,12 +329,13 @@ def prepare(repository: Path, revision: str, output: Path, seed: Path,
         members += ["dependencies/openssl.tar.gz"]
         members += ["bootstrap/" + name for name in (
             "source-inventory.json", "dependencies.json", f"seed-{variant}.recipe",
-            f"launcher-{variant}.recipe", f"stage0-{variant}.sh")]
+            f"launcher-{variant}.recipe", entrypoint)]
         manifest = {"format": 1, "revision": inventory["revision"], "variant": variant,
                     "files": [{"path": name, "sha256": digest(bundle / name)} for name in members
                               if not (bundle / name).is_symlink()],
                     "system_prerequisites": ["compatible system C/C++ toolchain and SDK",
-                                             "POSIX shell/core utilities for this entrypoint",
+                                             ("authorized PowerShell 5.1 or newer and a configured MSVC developer environment" if os.name == "nt"
+                                              else "POSIX shell/core utilities for this entrypoint"),
                                              "OpenSSL build prerequisites from dependencies.json"],
                     "bootstrap_tools_in_binary_distribution": False}
         write_json(metadata / "source-bundle.json", manifest)

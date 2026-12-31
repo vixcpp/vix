@@ -34,6 +34,8 @@ add_executable(vix_bootstrap main.cpp
   "${VIX_BOOTSTRAP_ENGINE}/src/MsvcCompilerProbe.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/MsvcCompilerFacts.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/MsvcDependencyFile.cpp"
+  "${VIX_BOOTSTRAP_ENGINE}/src/MsvcNativeLinkInputs.cpp"
+  "${VIX_BOOTSTRAP_ENGINE}/src/NativeLinkOptions.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/AppleTextStub.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/AppleJsonTextStub.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/CompileCommands.cpp"
