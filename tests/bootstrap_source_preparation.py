@@ -107,7 +107,7 @@ class SourcePreparation(unittest.TestCase):
             preparation.verify_sources(source, inventory)
 
     def test_invalid_paths(self):
-        for name in ("../escape", "/absolute", "a/../b", "a//b", "a\\b", ".git/config", "notes/private.md", "control\x1b", "C:input", "aux.hpp", "file."):
+        for name in ("", ".", "../escape", "/absolute", "a/../b", "a//b", "a\\b", ".git/config", "notes/private.md", "control\x1b", "C:input", "aux.hpp", "file."):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 preparation.source_path(name)
 

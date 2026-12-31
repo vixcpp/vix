@@ -38,7 +38,7 @@ def git(repository: Path, *arguments: str) -> bytes:
 
 def source_path(name: str) -> PurePosixPath:
     path = PurePosixPath(name)
-    if (not name or path.is_absolute() or path.as_posix() != name or
+    if (not name or not path.parts or path.is_absolute() or path.as_posix() != name or
             any(part in (".", "..") or part.casefold() in (".git", "notes")
                 for part in path.parts) or "\\" in name or ":" in name or
             any(ord(character) < 32 or ord(character) == 127 for character in name)):
