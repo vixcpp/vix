@@ -108,6 +108,35 @@ uses={private=["core"]}
         self.assertEqual(receipts[0].read_text().splitlines()[2], hashlib.sha256(plan.read_bytes()).hexdigest())
         self.assertFalse((source / ".vix").exists())
 
+    def test_provisional_entrypoint_export(self):
+        script = self.operation / "entrypoint ' @.sh"
+        argv = [str(SEED), str(self.source), "--target", "app", "--profile", "release", "--jobs", "1",
+                "--bootstrap-entrypoint", str(script), "--bootstrap-root", "system=" + str(options.tool_root),
+                "--bootstrap-variant", "local-gnu-mixed-fixture"]
+        exported = subprocess.run(argv, env=self.environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(exported.returncode, 0, exported.stdout + exported.stderr)
+        self.assertTrue(script.is_file())
+        self.assertIn("Bootstrap entrypoint: ", exported.stdout)
+        self.assertRegex(script.read_text(), r"recipe SHA-256 [0-9a-f]{64}\n")
+        self.assertNotIn(str(self.source), script.read_text())
+        state = self.operation / "initial state"
+        state.mkdir()
+        initial = subprocess.run(["/bin/sh", str(script), str(self.source), str(state), str(options.tool_root)],
+                                 env=self.environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(initial.returncode, 0, initial.stdout + initial.stderr)
+        paths = [Path(line.removeprefix("Stage 0 executable: ")) for line in initial.stdout.splitlines()
+                 if line.startswith("Stage 0 executable: ")]
+        self.assertEqual(len(paths), 1, initial.stdout)
+        self.assertEqual(subprocess.run([str(paths[0])], env=self.environment, timeout=10).returncode, 41)
+        self.assertFalse(list(state.glob("*/.bootstrap-complete")))
+        self.assertFalse((self.source / ".vix").exists())
+        invalid = argv.copy()
+        invalid[invalid.index("--bootstrap-entrypoint") + 1] = str(self.source / "generated.sh")
+        rejected = subprocess.run(invalid, env=self.environment, capture_output=True, text=True, timeout=30)
+        self.assertEqual(rejected.returncode, 1, rejected.stdout + rejected.stderr)
+        self.assertIn("outside its source tree", rejected.stderr)
+        self.assertFalse((self.source / "generated.sh").exists())
+
     def test_export_resolve_and_relocated_archive(self):
         archive = self.operation / "fixture.tar"
         with tarfile.open(archive, "w") as stream:

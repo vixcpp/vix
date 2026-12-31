@@ -2,6 +2,7 @@
 #include <vix/engine/ArtifactPublication.hpp>
 #include <vix/engine/NativeBootstrapPlan.hpp>
 #include <vix/engine/NativeBootstrapRecipe.hpp>
+#include <vix/engine/NativeBootstrapEntry.hpp>
 #include <vix/bootstrap/FrontendText.hpp>
 
 #include <charconv>
@@ -60,6 +61,7 @@ namespace
                  "  -j, --jobs N              Positive maximum number of build workers\n"
                  "  --bootstrap-plan FILE     Export a complete cold build for Stage 0\n"
                  "  --bootstrap-recipe FILE   Export a portable recipe outside the source tree\n"
+                 "  --bootstrap-entrypoint FILE  Export a provisional POSIX entrypoint\n"
                  "  --bootstrap-root NAME=DIR Explicit local tool/SDK root (repeatable)\n"
                  "  --bootstrap-variant NAME  Explicit qualified recipe profile name\n"
                  "                            Root paths are relative to the invocation directory\n"
@@ -122,6 +124,7 @@ namespace
     bool positionalOnly = false;
     std::optional<fs::path> bootstrapPlan;
     std::optional<fs::path> bootstrapRecipe;
+    std::optional<fs::path> bootstrapEntry;
     std::vector<vix::engine::bootstrap::RecipeRoot> bootstrapRoots;
     std::optional<std::string> bootstrapVariant;
     int index = 1;
@@ -133,12 +136,17 @@ namespace
       if (!positionalOnly && argument == "--") { positionalOnly = true; continue; }
       if (!positionalOnly && (argument == "--target" || argument == "--profile" ||
                               argument == "--jobs" || argument == "-j" || argument == "--bootstrap-plan" ||
-                              argument == "--bootstrap-recipe" || argument == "--bootstrap-root" || argument == "--bootstrap-variant"))
+                              argument == "--bootstrap-recipe" || argument == "--bootstrap-entrypoint" || argument == "--bootstrap-root" || argument == "--bootstrap-variant"))
       {
         if (++index == argc || std::string_view{argv[index]}.empty())
           throw std::invalid_argument(std::string{argument} + " requires a value");
         const std::string_view value{argv[index]};
-        if (argument == "--bootstrap-recipe")
+        if (argument == "--bootstrap-entrypoint")
+        {
+          if (bootstrapEntry) throw std::invalid_argument("--bootstrap-entrypoint may occur only once");
+          bootstrapEntry = fs::absolute(argument_path(value));
+        }
+        else if (argument == "--bootstrap-recipe")
         {
           if (bootstrapRecipe) throw std::invalid_argument("--bootstrap-recipe may occur only once");
           bootstrapRecipe = fs::absolute(argument_path(value));
@@ -195,13 +203,14 @@ namespace
       }
     }
 
-    if (bootstrapRecipe && bootstrapPlan) throw std::invalid_argument("select either --bootstrap-recipe or --bootstrap-plan");
-    if (bootstrapRecipe && (!bootstrapVariant || bootstrapRoots.empty()))
-      throw std::invalid_argument("--bootstrap-recipe requires --bootstrap-variant and at least one --bootstrap-root");
-    if (!bootstrapRecipe && (bootstrapVariant || !bootstrapRoots.empty()))
-      throw std::invalid_argument("bootstrap roots and variant require --bootstrap-recipe");
+    if (bootstrapRecipe.has_value() + bootstrapPlan.has_value() + bootstrapEntry.has_value() > 1)
+      throw std::invalid_argument("select exactly one bootstrap export mode");
+    if ((bootstrapRecipe || bootstrapEntry) && (!bootstrapVariant || bootstrapRoots.empty()))
+      throw std::invalid_argument("bootstrap recipe/entrypoint export requires --bootstrap-variant and at least one --bootstrap-root");
+    if (!bootstrapRecipe && !bootstrapEntry && (bootstrapVariant || !bootstrapRoots.empty()))
+      throw std::invalid_argument("bootstrap roots and variant require recipe or entrypoint export");
     std::unique_ptr<TemporaryState> coldState;
-    if (bootstrapPlan || bootstrapRecipe)
+    if (bootstrapPlan || bootstrapRecipe || bootstrapEntry)
     {
       coldState = std::make_unique<TemporaryState>();
       request.stateDirectory = coldState->path;
@@ -218,7 +227,15 @@ namespace
       }
       return result.execution.status == vix::engine::ExecutionStatus::Cancelled ? 130 : 1;
     }
-    if (bootstrapRecipe)
+    if (bootstrapEntry)
+    {
+      vix::engine::bootstrap::LaunchOptions policy; policy.forwardInterrupts = true;
+      const auto published = vix::engine::bootstrap::publish_native_stage0(result, bootstrapRoots, *bootstrapVariant, *bootstrapEntry, policy);
+      if (!published.recipe)
+      { text(std::cerr, published.issue); std::cerr << '\n'; return published.cancelled ? 130 : 1; }
+      std::cout << "Bootstrap entrypoint: "; text(std::cout, path_text(published.output)); std::cout << '\n';
+    }
+    else if (bootstrapRecipe)
     {
       vix::engine::bootstrap::LaunchOptions policy; policy.forwardInterrupts = true;
       const auto published = vix::engine::bootstrap::publish_native_recipe(result, bootstrapRoots,
