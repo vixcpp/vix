@@ -55,6 +55,9 @@ def unpack(data):
     plan["inputs"] = [(text(), text()) for _ in range(number())]
     plan["directories"] = [(text(), text()) for _ in range(number())]
     plan["environment"] = [(text(), text()) for _ in range(number())]
+    if plan["format"] >= 2:
+        plan["lookup_access"] = text()
+        plan["lookup_directories"] = [(text(), text()) for _ in range(number())]
     plan["steps"] = []
     for _ in range(number()):
         step = dict(id=text(), arguments=strings(), directory=text(), outputs=strings(), dependencies=strings())
@@ -65,6 +68,8 @@ def unpack(data):
         step["archive"] = number()
         step["linked"] = number()
         step["shared"] = number()
+        if plan["format"] >= 3:
+            step["compile_evidence"] = dict(format=number(), source=text(), report=text()) if number() else None
         plan["steps"].append(step)
     plan["artifacts"] = strings()
     if position != len(data):
@@ -96,6 +101,12 @@ def pack(plan):
         for path, hash_value in plan[key]:
             text(path)
             text(hash_value)
+    if plan["format"] >= 2:
+        text(plan["lookup_access"])
+        number(len(plan["lookup_directories"]))
+        for path, hash_value in plan["lookup_directories"]:
+            text(path)
+            text(hash_value)
     number(len(plan["steps"]))
     for step in plan["steps"]:
         text(step["id"])
@@ -111,6 +122,13 @@ def pack(plan):
         number(step["msvc"])
         for key in ("machine", "archive", "linked", "shared"):
             number(step[key])
+        if plan["format"] >= 3:
+            evidence = step.get("compile_evidence")
+            number(int(evidence is not None))
+            if evidence:
+                number(evidence["format"])
+                text(evidence["source"])
+                text(evidence["report"])
     strings(plan["artifacts"])
     return b"".join(chunks)
 
@@ -161,6 +179,8 @@ uses={private=["core"]}
             raise AssertionError(built.stdout + built.stderr)
         cls.original = cls.plan.read_bytes()
         cls.model = unpack(cls.original)
+        if pack(cls.model) != cls.original:
+            raise AssertionError("test wire inspection did not preserve exported plan bytes")
         if (cls.source / ".vix").exists():
             raise AssertionError("plan export contaminated the immutable source root")
 
@@ -347,7 +367,8 @@ uses={private=["core"]}
         for index in range(70):
             item = copy.deepcopy(step)
             item.update(id=f"bounded-{index}", arguments=[step["arguments"][0], *([""] * 3999)],
-                        outputs=[f"output-{index}"], dependencies=[])
+                        outputs=[f"output-{index}"], dependencies=[], compile_evidence=None,
+                        machine=1, archive=0, linked=1, shared=0)
             model["steps"].append(item)
         model["artifacts"] = ["output-69"]
         plan = self.root / "field-limit.plan"
@@ -362,6 +383,24 @@ uses={private=["core"]}
                 plan.write_bytes(content)
                 self.launch(plan=plan, success=False)
                 self.no_receipt()
+
+    def test_actual_compilation_evidence_admission(self):
+        self.assertEqual(self.model["format"], 3)
+        missing = self.altered("missing-evidence.plan", lambda model: model["steps"][0].update(compile_evidence=None))
+        self.assertIn("explicit dependency report", self.launch(plan=missing, success=False).stderr)
+        self.no_receipt()
+        for field, value in (("source", "@source@/unverified.cpp"), ("report", "unlisted.d")):
+            plan = self.altered("invalid-" + field + ".plan", lambda model: model["steps"][0]["compile_evidence"].update({field: value}))
+            self.assertIn("compilation evidence", self.launch(plan=plan, success=False).stderr)
+            self.no_receipt()
+        model = unpack(self.original)
+        model["format"] = 2
+        for step in model["steps"]:
+            step["compile_evidence"] = None
+        plan = self.root / "legacy-compilation.plan"
+        plan.write_bytes(pack(model))
+        self.assertIn("regenerate", self.launch(plan=plan, success=False).stderr)
+        self.assertFalse(self.state.exists(), "legacy plan created build state before admission")
 
     def test_changed_inherited_tool_environment(self):
         environment = self.environment.copy()
