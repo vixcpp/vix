@@ -46,6 +46,8 @@ def git(repository: Path, *arguments: str) -> bytes:
 
 
 def source_path(name: str) -> PurePosixPath:
+    if not isinstance(name, str):
+        raise ValueError("committed source path must be a string")
     path = PurePosixPath(name)
     if (not name or not path.parts or path.is_absolute() or path.as_posix() != name or
             any(part in (".", "..") or part.casefold() in (".git", "notes")

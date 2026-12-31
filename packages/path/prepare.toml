@@ -1,0 +1,15 @@
+format = 1
+contract = "packages/path/vix.package.toml"
+primary-member = "path"
+
+[exports]
+"path::path" = "path"
+
+[external-targets]
+"error::error" = "error/error"
+
+[headers]
+"path" = ["include/vix/path"]
+
+[cmake.dependencies]
+"error" = "vix_error"

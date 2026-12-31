@@ -1,0 +1,9 @@
+format = 1
+contract = "packages/error/vix.package.toml"
+primary-member = "error"
+
+[exports]
+"error::error" = "error"
+
+[headers]
+"error" = ["include/vix/error"]

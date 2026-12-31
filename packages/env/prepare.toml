@@ -1,0 +1,18 @@
+format = 1
+contract = "packages/env/vix.package.toml"
+primary-member = "env"
+
+[exports]
+"env::env" = "env"
+"env::env-native" = "env-native"
+
+[external-targets]
+"error::error" = "error/error"
+"path::path" = "path/path"
+
+[headers]
+"env" = ["include/vix/env"]
+
+[cmake.dependencies]
+"error" = "vix_error"
+"path" = "vix_path"

@@ -1,0 +1,19 @@
+# Source candidate metadata; preparation never publishes to a Registry.
+format = 1
+
+[package]
+source = "registry"
+registry = "vix"
+publisher = "vixcpp"
+name = "json"
+version = "1.4.1"
+license = "MIT"
+repository = "https://github.com/vixcpp/json"
+
+[integration]
+type = "native-vix"
+include-roots = ["include"]
+
+[[exports]]
+name = "json"
+project-target = "json"

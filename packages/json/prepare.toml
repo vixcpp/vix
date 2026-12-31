@@ -1,0 +1,16 @@
+format = 1
+contract = "packages/json/vix.package.toml"
+primary-member = "json"
+
+[exports]
+"json::json" = "json"
+
+[headers]
+"json" = ["include/vix/json"]
+"nlohmann-json" = ["include/nlohmann"]
+
+[cmake.defaults]
+VIX_JSON_FORCE_BUNDLED = true
+
+[cmake.source-variables]
+FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_FALLBACK = "nlohmann-json"

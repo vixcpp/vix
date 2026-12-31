@@ -1,0 +1,39 @@
+# Source candidate metadata; preparation never publishes to a Registry.
+format = 1
+
+[package]
+source = "registry"
+registry = "vix"
+publisher = "vixcpp"
+name = "env"
+version = "0.1.0"
+license = "MIT"
+repository = "https://github.com/vixcpp/env"
+
+[integration]
+type = "native-vix"
+include-roots = ["include"]
+
+[[exports]]
+name = "env"
+project-target = "env"
+
+[[exports]]
+name = "env-native"
+project-target = "env-native"
+
+[[packages]]
+alias = "error"
+source = "registry"
+registry = "vix"
+publisher = "vixcpp"
+name = "error"
+requirement = { exact = "0.1.0" }
+
+[[packages]]
+alias = "path"
+source = "registry"
+registry = "vix"
+publisher = "vixcpp"
+name = "path"
+requirement = { exact = "0.1.0" }
