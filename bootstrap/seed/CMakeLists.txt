@@ -66,8 +66,13 @@ if (VIX_SEED_BUILD_TESTS)
     add_test(NAME vix_seed_bootstrap_recipe
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/recipe.py"
         --seed "$<TARGET_FILE:vix_seed>" --launcher "$<TARGET_FILE:vix_bootstrap>"
-        --compiler "${CMAKE_CXX_COMPILER}" --c-compiler "${VIX_SEED_RECIPE_TEST_CC}" --tool-root /usr)
+        --compiler "${CMAKE_CXX_COMPILER}" --c-compiler "${VIX_SEED_RECIPE_TEST_CC}" --tool-root /usr Recipe)
     set_tests_properties(vix_seed_bootstrap_recipe PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+    add_test(NAME vix_seed_actual_compiler_dependencies
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/recipe.py"
+        --seed "$<TARGET_FILE:vix_seed>" --launcher "$<TARGET_FILE:vix_bootstrap>"
+        --compiler "${CMAKE_CXX_COMPILER}" --c-compiler "${VIX_SEED_RECIPE_TEST_CC}" --tool-root /usr ActualCompilerDependencies)
+    set_tests_properties(vix_seed_actual_compiler_dependencies PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
   endif()
   add_executable(vix_seed_engine_bootstrap_contract "${CMAKE_CURRENT_SOURCE_DIR}/../../modules/engine/tests/NativeBootstrapPlanTests.cpp")
   target_compile_definitions(vix_seed_engine_bootstrap_contract PRIVATE VIX_ENGINE_TEST_COMPILER="${CMAKE_CXX_COMPILER}")

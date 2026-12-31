@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -22,7 +23,7 @@ options, remaining = parser.parse_known_args()
 SEED, LAUNCHER = options.seed.absolute(), options.launcher.absolute()
 
 
-class Recipe(unittest.TestCase):
+class RecipeFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temporary = tempfile.TemporaryDirectory(prefix="vix recipe @ \u03a9 ")
@@ -95,19 +96,23 @@ uses={private=["core"]}
         self.assertFalse((paths[0].parent / ".bootstrap-complete").exists())
         return paths[0]
 
-    def build(self, plan, source, expected=41):
+    def build(self, plan, source, expected=41, environment=None):
+        environment = self.environment if environment is None else environment
         state = Path(tempfile.mkdtemp(prefix="built-", dir=self.operation))
-        ran = subprocess.run([str(LAUNCHER), str(plan), str(source), str(state)], env=self.environment,
+        ran = subprocess.run([str(LAUNCHER), str(plan), str(source), str(state)], env=environment,
                              capture_output=True, text=True, timeout=60)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
         artifacts = [Path(line.removeprefix("Artifact: ")) for line in ran.stdout.splitlines() if line.startswith("Artifact: ")]
         executable = next(path for path in artifacts if path.name in ("app", "app.exe"))
-        self.assertEqual(subprocess.run([str(executable)], env=self.environment, timeout=10).returncode, expected)
+        self.assertEqual(subprocess.run([str(executable)], env=environment, timeout=10).returncode, expected)
         receipts = list(state.glob("*/.bootstrap-complete"))
         self.assertEqual(len(receipts), 1)
         self.assertEqual(receipts[0].read_text().splitlines()[2], hashlib.sha256(plan.read_bytes()).hexdigest())
         self.assertFalse((source / ".vix").exists())
+        return executable
 
+
+class Recipe(RecipeFixture):
     def test_provisional_entrypoint_export(self):
         script = self.operation / "entrypoint ' @.sh"
         argv = [str(SEED), str(self.source), "--target", "app", "--profile", "release", "--jobs", "1",
@@ -247,6 +252,97 @@ uses={private=["core"]}
         self.assertFalse(destination.exists())
         self.assertEqual(self.recipe.read_bytes(), self.bytes)
 
+
+class ActualCompilerDependencies(RecipeFixture):
+    def test_actual_compiler_dependencies_must_be_verified(self):
+        source = self.operation / "sources"
+        source.mkdir()
+        (source / "vix.toml").write_text('''format=2
+[project]
+name="actual-dependency-evidence"
+cxx-standard="c++20"
+[[targets]]
+name="app"
+kind="executable"
+sources=["main.cpp"]
+''', encoding="utf-8")
+        (source / "main.cpp").write_text('#include "value.h"\nint main(){return VALUE;}\n', encoding="ascii")
+        (source / "value.h").write_text("#ifndef VALUE\n#define VALUE 41\n#endif\n", encoding="ascii")
+        tools = self.operation / "compiler tools"
+        tools.mkdir()
+        header = tools / "compilation-only-header.h"
+        header.write_text("#define VALUE 42\n", encoding="ascii")
+        wrapper = tools / options.compiler.name
+        compiler = shlex.quote(str(options.compiler))
+        wrapper.write_text('''#!/bin/sh
+compile=0
+report=''
+previous=''
+for argument do
+  if [ "$argument" = -c ]; then compile=1; fi
+  if [ "$previous" = -MF ]; then report=$argument; fi
+  previous=$argument
+done
+if [ "$compile" = 1 ] && [ -n "$report" ] && [ -f "${0%/*}/invalid-report" ]; then
+  ''' + compiler + ''' "$@" || exit $?
+  printf '%s\\n' 'unrelated.o: unrelated.cpp' > "$report"
+  exit 0
+fi
+if [ "$compile" = 1 ] && [ -f "${0%/*}/enabled" ]; then
+  exec ''' + compiler + ''' -include "${0%/*}/compilation-only-header.h" "$@"
+fi
+exec ''' + compiler + ''' "$@"
+''', encoding="utf-8")
+        wrapper.chmod(0o755)
+        environment = dict(self.environment, CXX=str(wrapper))
+
+        def export(name):
+            recipe = self.operation / name
+            argv = list(self.export_arguments)
+            argv[1] = str(source)
+            argv[argv.index("--bootstrap-recipe") + 1] = str(recipe)
+            ran = subprocess.run(argv + ["--bootstrap-root", "wrapper=" + str(tools)], env=environment,
+                                 capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            return recipe
+
+        def resolve(recipe):
+            state = Path(tempfile.mkdtemp(prefix="wrapper-resolve-", dir=self.operation))
+            ran = subprocess.run([str(LAUNCHER), "resolve", str(recipe), str(source), str(state),
+                                  "--root", "system=" + str(options.tool_root), "--root", "wrapper=" + str(tools)],
+                                 env=environment, capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            return Path(next(line.removeprefix("Plan: ") for line in ran.stdout.splitlines() if line.startswith("Plan: ")))
+
+        original = export("ordinary.recipe")
+        valid = self.build(resolve(original), source, environment=environment)
+        (tools / "enabled").write_text("enabled\n", encoding="ascii")
+        plan = resolve(original)
+        for value in (42, 43):
+            stamp = header.stat()
+            header.write_text(f"#define VALUE {value}\n", encoding="ascii")
+            os.utime(header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            state = Path(tempfile.mkdtemp(prefix="unverified-input-", dir=self.operation))
+            rejected = subprocess.run([str(LAUNCHER), str(plan), str(source), str(state)], env=environment,
+                                      capture_output=True, text=True, timeout=60)
+            self.assertEqual(rejected.returncode, 1, rejected.stdout + rejected.stderr)
+            self.assertIn("compiler dependency is not a verified input", rejected.stderr)
+            self.assertNotIn("Artifact: ", rejected.stdout)
+            self.assertFalse(list(state.glob("*/.bootstrap-complete")))
+            self.assertEqual(subprocess.run([str(valid)], env=environment, timeout=10).returncode, 41)
+        # Ordinary native planning sees the actual emitted report. Exporting a
+        # new recipe admits that observed header, rather than banning wrappers
+        # or accepting an untracked dependency to make the retry succeed.
+        updated = export("actual-input.recipe")
+        self.build(resolve(updated), source, expected=43, environment=environment)
+        (tools / "invalid-report").write_text("enabled\n", encoding="ascii")
+        malformed = resolve(updated)
+        state = Path(tempfile.mkdtemp(prefix="invalid-report-", dir=self.operation))
+        rejected = subprocess.run([str(LAUNCHER), str(malformed), str(source), str(state)], env=environment,
+                                  capture_output=True, text=True, timeout=60)
+        self.assertEqual(rejected.returncode, 1, rejected.stdout + rejected.stderr)
+        self.assertIn("dependency report does not match its compilation", rejected.stderr)
+        self.assertFalse(list(state.glob("*/.bootstrap-complete")))
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0], *remaining])

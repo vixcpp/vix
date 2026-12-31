@@ -15,6 +15,7 @@ add_executable(vix_bootstrap main.cpp
   "${VIX_BOOTSTRAP_ENGINE}/src/BootstrapLauncher.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/ContentHash.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/DependencyFile.cpp"
+  "${VIX_BOOTSTRAP_ENGINE}/src/CompilerDependencyFile.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/ExecutableLookup.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/NativePlatform.cpp"
   "${VIX_BOOTSTRAP_ENGINE}/src/NativeArtifactInfo.cpp"
