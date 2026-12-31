@@ -167,7 +167,14 @@ class Foundations(unittest.TestCase):
         self.assertEqual(runtime["uses"], {"public": ["native-runtime"]})
         self.assertEqual(runtime["local-uses"], [{"member": "env", "target": "env-native", "visibility": "private"}])
         shared = next(target for target in manifest["targets"] if target["name"] == "native-runtime")
-        self.assertNotIn("uses", shared)
+        self.assertEqual(shared["uses"], {"public": ["diagnostics-headers"]})
+        headers = next(target for target in manifest["targets"] if target["name"] == "diagnostics-headers")
+        self.assertEqual(headers["kind"], "interface")
+        self.assertEqual(headers["includes"], {"interface": ["include"]})
+        self.assertNotIn("sources", headers)
+        self.assertNotIn("uses", headers)
+        diagnostics = next(target for target in manifest["targets"] if target["name"] == "diagnostics")
+        self.assertEqual(diagnostics["uses"], {"public": ["diagnostics-headers"]})
         self.assertEqual(shared["local-uses"], [
             {"member": "env", "target": "env-native", "visibility": "private"},
             {"member": "path", "target": "path", "visibility": "private"},
