@@ -9,47 +9,54 @@ verification result.
 The Android NDK selects the Linux-family provider, using Bionic's socket APIs
 and the kernel `epoll`, `eventfd`, and `accept4` interfaces. The implementation
 uses no GNU-libc-only API. The minimum supported NDK platform is Android API
-21, and the configured ABI must be `arm64-v8a` or `x86_64`. CMake rejects a
-lower API level or another ABI instead of implying support.
+21, and the configured ABI must be `arm64-v8a` or `x86_64`. Engine validates
+the selected NDK target and rejects incompatible configurations instead of
+silently falling back to the host toolchain.
 
-Cross-compile the standalone Network project with the NDK:
+Cross-compile the registered Network targets in a prepared native qualification
+workspace. This operation directory contains verified sources, a locally built
+reference Seed and the explicitly supplied local dependencies:
 
 ```sh
-cmake -S domains/network -B out/network-android-arm64 \
-  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 -DVIX_BUILD_TESTS=ON
-cmake --build out/network-android-arm64 --target \
-  vix_network_public_consumer_test vix_network_transport_contract_test \
-  vix_network_continuations_lifecycle_test -j2
+qualification=/absolute/path/to/prepared/native-operation
+toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+triple=aarch64-linux-android21
+python3 -B scripts/native_qualification.py compile-tests \
+  --directory "$qualification" --pattern network:: --profile debug \
+  --triple "$triple" --compiler "$toolchain/bin/$triple-clang++" \
+  --c-compiler "$toolchain/bin/$triple-clang" \
+  --sysroot "$toolchain/sysroot" --jobs 2
 ```
 
-Repeat with `-B out/network-android-x86_64 -DANDROID_ABI=x86_64`. Cross-built
-CTest executables are not host-runnable. Run them on an Android emulator or
-device (or from a native Termux build), for example after deploying the three
-executables to `/data/local/tmp/vix-network`:
+Repeat with `triple=x86_64-linux-android21`. Select the NDK prebuilt directory
+for the actual build host; the example above uses Linux x86-64. Compilation
+and linkage do not demonstrate Android execution. The evidence logs report
+the published target artifacts; inspect their architecture before deploying
+them to a compatible authorized Android emulator or device.
+
+For example, set the following variables to the three actual published paths
+and deploy them to `/data/local/tmp/vix-network`:
 
 ```sh
 adb shell mkdir -p /data/local/tmp/vix-network
-adb push out/network-android-arm64/tests/vix_network_public_consumer_test \
-  out/network-android-arm64/tests/vix_network_transport_contract_test \
-  out/network-android-arm64/tests/vix_network_continuations_lifecycle_test \
-  /data/local/tmp/vix-network/
-adb shell chmod 755 /data/local/tmp/vix-network/vix_network_public_consumer_test \
-  /data/local/tmp/vix-network/vix_network_transport_contract_test \
-  /data/local/tmp/vix-network/vix_network_continuations_lifecycle_test
-adb shell /data/local/tmp/vix-network/vix_network_public_consumer_test
-adb shell /data/local/tmp/vix-network/vix_network_transport_contract_test
-adb shell /data/local/tmp/vix-network/vix_network_continuations_lifecycle_test concurrent-startup
-adb shell /data/local/tmp/vix-network/vix_network_continuations_lifecycle_test drain-on-process-exit
+adb push "$public_consumer" /data/local/tmp/vix-network/public-consumer
+adb push "$transport_contract" /data/local/tmp/vix-network/transport-contract
+adb push "$continuations_lifecycle" /data/local/tmp/vix-network/continuations-lifecycle
+adb shell chmod 755 /data/local/tmp/vix-network/public-consumer \
+  /data/local/tmp/vix-network/transport-contract \
+  /data/local/tmp/vix-network/continuations-lifecycle
+adb shell /data/local/tmp/vix-network/public-consumer
+adb shell /data/local/tmp/vix-network/transport-contract
+adb shell /data/local/tmp/vix-network/continuations-lifecycle concurrent-startup
+adb shell /data/local/tmp/vix-network/continuations-lifecycle drain-on-process-exit
 ```
 
 For native Termux validation, configure and run the tests on-device rather than
-cross-running a host CTest binary:
+cross-running a target binary on the build host. With a compatible locally
+built Vix and its declared dependencies available, run from the Vix workspace:
 
 ```sh
-cmake -S "$VIX_SOURCE/domains/network" -B "$PREFIX/tmp/vix-network" -DVIX_BUILD_TESTS=ON
-cmake --build "$PREFIX/tmp/vix-network" -j2
-ctest --test-dir "$PREFIX/tmp/vix-network" --output-on-failure
+vix test network:: --backend native --dir "$VIX_SOURCE" --fail-fast
 ```
 
 Run the `--ipv6-only` transport test separately where the device enables IPv6
@@ -66,15 +73,14 @@ runtime verified. Emscripten and Preview 1 remain unsupported.
 
 WASI Preview 1, WASI 0.2 Component Model interfaces, and emerging WASI 0.3
 interfaces must not be treated as interchangeable. Browser WebAssembly
-remains unsupported for arbitrary raw TCP.
-consumer and host-runtime integration tests. Until then WASI is unsupported,
-not a provider that compiled or a capability inferred from a CMake target.
+remains unsupported for arbitrary raw TCP. Provider implementation and test
+registration do not establish successful compilation or host-runtime behavior.
 
 ## Required verification matrix
 
 | Platform                     | Build evidence                                                     | Runtime evidence required                                                                             |
 | ---------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| Linux x86_64, glibc          | Native build and public/transport/lifecycle CTest                  | Native loopback suite                                                                                 |
+| Linux x86_64, glibc          | Native build and registered public/transport/lifecycle tests       | Native loopback suite                                                                                 |
 | Linux ARM64, glibc           | Native ARM64 build, or cross-build plus ARM64 runner               | Native ARM64 loopback suite; cross-build alone is insufficient                                        |
 | Linux x86_64 and ARM64, musl | Build with musl toolchain for each architecture                    | Execute in matching musl environment                                                                  |
 | Android `arm64-v8a`, API 21+ | NDK cross-build of library and registered consumer/transport tests | Emulator/device runtime plus Termux validation                                                        |
@@ -83,7 +89,7 @@ not a provider that compiled or a capability inferred from a CMake target.
 | macOS Apple Silicon          | Native ARM64 build and all registered Network tests                | Native TCP and lifecycle suite                                                                        |
 | Windows x86_64, MSVC         | Native build and all registered Network tests                      | Native Winsock transport, race, wakeup, and lifecycle suite                                           |
 | Windows ARM64, MSVC          | Native ARM64 build and all registered Network tests                | Native ARM64 Winsock runtime suite                                                                    |
-| WASI                         | Not currently configured                                           | No verification until a concrete ABI, binding pipeline, and host runtime are selected and implemented |
+| WASI Preview 2              | Native `wasm32-wasip2` registrations; actual build still required   | Pinned SDK/Wasmtime public, denied-capability and loopback tests                                       |
 | Browser WebAssembly          | Unsupported                                                        | No raw-TCP claim or verification                                                                      |
 
 For every native CI entry, run the exported public-consumer test and all
