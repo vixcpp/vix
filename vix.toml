@@ -34,6 +34,18 @@ command = ["python3", "-B", "tests/distribution_assembly_contract.py", "."]
 environment = { PYTHONOPTIMIZE = "0" }
 timeout-ms = 30000
 
+[[tests]]
+name = "legacy-sdk-link-classification"
+command = ["python3", "-B", "tests/native_sdk_usage_contract.py", "."]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 30000
+
+[[tests]]
+name = "release-history-contract"
+command = ["python3", "-B", "tests/release_history_contract.py", "."]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 30000
+
 [[workspace.members]]
 name = "standard"
 path = "standard"
