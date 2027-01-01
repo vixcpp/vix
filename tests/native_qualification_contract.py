@@ -1,0 +1,110 @@
+"""Targeted native qualification orchestration boundaries; no compiler needed."""
+
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import native_qualification as qualification
+
+
+class Qualification(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="native orchestration Ω ")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.source = self.root / "sources"
+        self.source.mkdir()
+        self.seed = self.root / "reference-seed" / ("vix-seed.exe" if qualification.os.name == "nt" else "vix-seed")
+        self.seed.parent.mkdir()
+        self.seed.write_bytes(b"explicit reference Seed fixture")
+        (self.root / "qualification.json").write_text(json.dumps(dict(
+            format=1, seed_sha256=hashlib.sha256(self.seed.read_bytes()).hexdigest())))
+
+    def test_context_requires_the_same_reference_seed(self):
+        self.assertEqual(qualification.context(self.root), (self.source, self.seed))
+        self.seed.write_bytes(b"replaced Seed")
+        with self.assertRaisesRegex(ValueError, "verified reference"):
+            qualification.context(self.root)
+
+    def test_duplicate_metadata_is_rejected(self):
+        path = self.root / "duplicate.json"
+        path.write_text('{"format":1,"format":1}')
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            qualification.bounded_json(path)
+
+    def test_resource_policy_never_uses_unbounded_parallelism(self):
+        for jobs in (0, 3, 32, True):
+            with self.subTest(jobs=jobs), self.assertRaisesRegex(ValueError, "one or two"):
+                qualification.resource_check(jobs)
+        if hasattr(qualification.os, "getloadavg"):
+            with patch.object(qualification.os, "getloadavg", return_value=(9, 9, 9)), \
+                 patch.object(qualification.Path, "exists", return_value=False):
+                self.assertEqual(qualification.resource_check(2), 1)
+
+    def test_build_preserves_target_and_profile_as_literal_arguments(self):
+        artifact = self.source / ".vix/build/context/backend/program Ω"
+        artifact.parent.mkdir(parents=True)
+        artifact.write_bytes(b"published fixture")
+        seen = []
+        def execute(arguments, directory, log, jobs):
+            seen.append(arguments)
+            log.write_text("owned log")
+            return f"Artifact [member::target]: {artifact}\nTasks executed: 0\n"
+        with patch.object(qualification, "execute", side_effect=execute), \
+             patch.object(qualification, "resource_check", return_value=1):
+            result = qualification.build(self.root, "member::target", "release", 2)
+        self.assertEqual(result["tasks"], 0)
+        self.assertEqual(seen[0], [self.seed, self.source, "--target", "member::target",
+                                   "--profile", "release", "--jobs", 1])
+        self.assertTrue(list((self.root / "evidence").glob("*.json")))
+
+    def test_incomplete_build_result_does_not_certify_an_artifact(self):
+        artifact = self.source / ".vix/program"
+        artifact.parent.mkdir()
+        artifact.write_bytes(b"published fixture")
+        for output, reason in [
+            ("Tasks executed: 0\n", "requested artifact"),
+            (f"Artifact [app]: {artifact}\n", "task statistics"),
+            (f"Artifact [app]: {self.seed}\nTasks executed: 0\n", "owned context"),
+        ]:
+            with self.subTest(reason=reason), patch.object(qualification, "execute", return_value=output), \
+                 patch.object(qualification, "resource_check", return_value=1), \
+                 self.assertRaisesRegex(ValueError, reason):
+                qualification.build(self.root, "app", "debug", 1)
+
+    def test_invalid_projection_cannot_partially_replace_manifests(self):
+        path = self.source / "vix.toml"
+        path.write_text("original declaration")
+        tool = dict(artifacts={"cli::qualification-config": "/explicit/private-tool"})
+        documents = [dict(path="vix.toml", manifest="changed declaration"),
+                     dict(path="../outside/vix.toml", manifest="invalid destination")]
+        def process(arguments, **options):
+            self.assertIn("--documents", arguments)
+            options["stdout"].write(json.dumps(dict(format=1, documents=documents)).encode())
+        with patch.object(qualification, "build", return_value=tool), \
+             patch.object(qualification.subprocess, "run", side_effect=process), \
+             self.assertRaises(ValueError):
+            qualification.configure(self.root, ["member=feature"], "compiled", "on", 1)
+        self.assertEqual(path.read_text(), "original declaration")
+        self.assertFalse((self.root / "projection.json").exists())
+
+    def test_provider_admission_requires_headers_archives_and_license(self):
+        prefix = self.root / "provider"
+        prefix.mkdir()
+        with self.assertRaisesRegex(ValueError, "target headers, static libraries"):
+            qualification.copy_provider(prefix, self.source / "provider")
+        self.assertFalse((self.source / "provider").exists())
+
+    def test_preparation_refuses_the_maintainer_tree_and_existing_destinations(self):
+        for output in (self.root, self.source / "new-output"):
+            with self.subTest(output=output), self.assertRaisesRegex(ValueError, "new directory outside"):
+                qualification.prepare(self.source, "HEAD", self.root, output, ["system=/usr"], None)
+
+
+if __name__ == "__main__":
+    unittest.main()
