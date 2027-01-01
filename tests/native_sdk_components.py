@@ -75,6 +75,8 @@ Standard="core"
 TLS="tls"
 HTTP="http"
 HTTPS="https"
+[compatibility-targets]
+"Provider::Core"="core"
 ''')
         cls.environment = dict(os.environ, CMAKE_BUILD_PARALLEL_LEVEL="1")
         for name in ("CXXFLAGS", "CFLAGS", "CPPFLAGS", "LDFLAGS", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH",
@@ -125,6 +127,7 @@ HTTPS="https"
         self.configure('find_package(Vix REQUIRED)\nfind_package(Vix REQUIRED COMPONENTS Standard)\n'
             'if(TARGET vix::tls_experimental OR TARGET vix::http_experimental OR TARGET vix::http_tls_experimental)\n'
             'message(FATAL_ERROR "Optional component loaded without an explicit request")\nendif()\n'
+            'if(NOT TARGET Provider::Core)\nmessage(FATAL_ERROR "Declared provider compatibility alias is missing")\nendif()\n'
             'add_executable(consumer main.cpp)\ntarget_link_libraries(consumer PRIVATE vix::vix_standard)\n', build=True)
 
     def test_incremental_requests_load_exact_transitive_closures_once(self):
@@ -154,6 +157,23 @@ target_link_libraries(consumer PRIVATE vix::http_tls_experimental)
 
     def test_missing_component_is_rejected_with_its_name(self):
         self.configure('find_package(Vix REQUIRED COMPONENTS Network)\n', expected="Network")
+
+    def test_provider_name_conflicts_are_rejected(self):
+        self.configure('add_library(Provider::Core INTERFACE IMPORTED)\nfind_package(Vix REQUIRED)\n',
+                       expected="alias already belongs to another provider")
+
+    def test_unsafe_or_unrelated_compatibility_bindings_are_rejected(self):
+        original = (self.root / "sdk.toml").read_text().replace('project-root="source"', 'project-root="retired source"')
+        for name, target, expected in (("vix::invented", "core", "qualified external name"),
+                ("Provider:::Invalid", "core", "qualified external name"),
+                ("Provider::Missing", "missing", "outside the selected SDK closure")):
+            with self.subTest(name=name):
+                candidate = self.root / "invalid.toml"
+                candidate.write_text(original.replace('"Provider::Core"="core"', json.dumps(name) + '=' + json.dumps(target)))
+                result = subprocess.run([str(TOOL), "--sdk-spec", str(candidate)], env=self.environment,
+                                        text=True, capture_output=True, timeout=120)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

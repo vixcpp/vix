@@ -14,6 +14,10 @@ TLS = "tls::tls"
 HTTP = "http::http"
 HTTPS = "http::https"
 
+[variants.complete.compatibility-targets]
+"OpenSSL::Crypto" = "openssl::crypto"
+"OpenSSL::SSL" = "openssl::ssl"
+
 [variants.core]
 target = "sdk-core"
 

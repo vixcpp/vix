@@ -214,13 +214,18 @@ def prepare_sdk(directory: Path, output: Path, profile: str, version: str, core:
     if core and variant is not None:
         raise ValueError("select one explicit SDK variant")
     declaration = exports["variants"].get(name)
-    if not isinstance(declaration, dict) or set(declaration) != {"target", "components"}:
+    if (not isinstance(declaration, dict) or not {"target", "components"} <= set(declaration) or
+            set(declaration) - {"target", "components", "compatibility-targets"}):
         raise ValueError("unknown or invalid native SDK export variant: " + name)
     components = declaration["components"]
     target = declaration["target"]
     if (not isinstance(target, str) or not isinstance(components, dict) or not components or
             any(not isinstance(name, str) or not isinstance(value, str) for name, value in components.items())):
         raise ValueError("invalid native SDK export bindings")
+    compatibility = declaration.get("compatibility-targets", {})
+    if (not isinstance(compatibility, dict) or len(compatibility) > 128 or
+            any(not isinstance(name, str) or not isinstance(value, str) for name, value in compatibility.items())):
+        raise ValueError("invalid native SDK compatibility bindings")
     tool = build(directory, "cli::release-tool", "release", jobs)["artifacts"]["cli::release-tool"]
     identity = bounded_json(directory / "qualification.json")
     fields = {"format": 1, "project-root": str(source), "state-directory": str(source),
@@ -237,6 +242,9 @@ def prepare_sdk(directory: Path, output: Path, profile: str, version: str, core:
         content = "\n".join(name + " = " + json.dumps(value, ensure_ascii=False) for name, value in fields.items())
         content += "\n[components]\n" + "\n".join(json.dumps(name) + " = " + json.dumps(value)
                                                     for name, value in components.items()) + "\n"
+        if compatibility:
+            content += "\n[compatibility-targets]\n" + "\n".join(json.dumps(name) + " = " + json.dumps(value)
+                for name, value in compatibility.items()) + "\n"
         spec.write_text(content, encoding="utf-8")
         evidence = directory / "evidence"
         evidence.mkdir(exist_ok=True)

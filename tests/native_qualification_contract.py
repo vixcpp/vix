@@ -111,7 +111,8 @@ class Qualification(unittest.TestCase):
         spec.parent.mkdir(parents=True)
         spec.write_text('format=2\n[variants.complete]\ntarget="sdk"\n'
                         '[variants.complete.components]\nStandard="standard::standard"\nHTTP="http::http"\n'
-                        '[variants.core]\ntarget="sdk-core"\n[variants.core.components]\nStandard="standard::standard"\n')
+                        '[variants.core]\ntarget="sdk-core"\n[variants.core.components]\nStandard="standard::standard"\n'
+                        '[variants.core.compatibility-targets]\n"Provider::Api"="provider::api"\n')
         commands = []
         def execute(arguments, directory, log, jobs):
             self.assertEqual(arguments[0:2], ["/explicit/native-release-tool", "--sdk-spec"])
@@ -125,6 +126,7 @@ class Qualification(unittest.TestCase):
                 "/target compiler/clang++", "/target compiler/clang", "wasm32-wasip2", self.root / "sysroot Ω", 1)
         self.assertEqual(commands[0]["target"], "sdk-core")
         self.assertEqual(commands[0]["components"], {"Standard": "standard::standard"})
+        self.assertEqual(commands[0]["compatibility-targets"], {"Provider::Api": "provider::api"})
         self.assertEqual(commands[0]["target-triple"], "wasm32-wasip2")
         self.assertEqual(commands[0]["compiler"], "/target compiler/clang++")
         self.assertEqual(commands[0]["revision"], "a" * 40)
