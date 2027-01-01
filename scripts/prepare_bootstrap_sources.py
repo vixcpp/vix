@@ -317,7 +317,14 @@ def write_archive(bundle: Path, inventory: dict, members: list[str], archive: Pa
 
 
 def prepare(repository: Path, revision: str, output: Path, seed: Path,
-            openssl: Path, roots: list[str], variant: str, jobs: int) -> Path:
+            openssl: Path, roots: list[str], variant: str, jobs: int,
+            version: str | None = None) -> Path:
+    # This is a bounded release identity label, not another native manifest
+    # version parser. Release qualification must match it to the binary set.
+    # Unversioned bootstrap preparation remains compatible with earlier callers.
+    if version is not None and (not isinstance(version, str) or len(version) > 128 or
+            not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?", version)):
+        raise ValueError("source distribution version must be a bounded release identity")
     repository = repository.resolve(strict=True)
     output = output.absolute()
     if output.resolve().is_relative_to(repository) or repository.is_relative_to(output.resolve()):
@@ -365,12 +372,17 @@ def prepare(repository: Path, revision: str, output: Path, seed: Path,
                                               else "POSIX shell/core utilities for this entrypoint"),
                                              "OpenSSL build prerequisites from dependencies.json"],
                     "bootstrap_tools_in_binary_distribution": False}
+        if version is not None:
+            manifest["version"] = version
         write_json(metadata / "source-bundle.json", manifest)
         members += ["bootstrap/source-bundle.json"]
         archive = bundle / "vix-sources.tar"
         write_archive(bundle, inventory, members, archive)
-        write_json(bundle / "archive.json", {"format": 1, "revision": inventory["revision"],
-                   "file": archive.name, "sha256": digest(archive), "bytes": archive.stat().st_size})
+        identity = {"format": 1, "revision": inventory["revision"], "file": archive.name,
+                    "sha256": digest(archive), "bytes": archive.stat().st_size}
+        if version is not None:
+            identity["version"] = version
+        write_json(bundle / "archive.json", identity)
         if output.exists() or output.is_symlink():
             raise ValueError("source distribution destination appeared during preparation")
         bundle.rename(output)
@@ -381,6 +393,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", type=Path, required=True)
     parser.add_argument("--revision", default="HEAD")
+    parser.add_argument("--version", help="explicit release identity for a distribution candidate; omit for unversioned bootstrap preparation")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--seed", type=Path, required=True)
     parser.add_argument("--openssl-archive", type=Path, required=True)
@@ -391,7 +404,7 @@ def main() -> int:
     try:
         archive = prepare(arguments.repository, arguments.revision, arguments.output,
                           arguments.seed, arguments.openssl_archive, arguments.tool_root,
-                          arguments.variant, arguments.jobs)
+                          arguments.variant, arguments.jobs, arguments.version)
         print(f"Prepared source archive: {archive}")
         return 0
     except KeyboardInterrupt:

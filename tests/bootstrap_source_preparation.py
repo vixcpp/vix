@@ -209,9 +209,31 @@ class SourcePreparation(unittest.TestCase):
         path.write_bytes(b"opaque test export\n")
         (path.parent / "not-for-distribution.receipt").write_bytes(b"private build evidence")
 
-    def prepare(self, destination):
+    def prepare(self, destination, version=None):
         return preparation.prepare(self.repository, "HEAD", destination, Path(sys.executable),
-                                   self.archive, ["system=/usr"], "fixture-posix", 1)
+                                   self.archive, ["system=/usr"], "fixture-posix", 1, version)
+
+    def test_source_release_identity_is_bound_inside_and_outside_archive(self):
+        for version in ("3.0.2-dev.architecture-local", "3.1.0"):
+            output = self.root / version
+            with patch.object(preparation, "run_seed", side_effect=self.export_fixture):
+                archive = self.prepare(output, version)
+            identity = json.loads((output / "archive.json").read_text())
+            self.assertEqual(identity["version"], version)
+            self.assertEqual(identity["sha256"], preparation.digest(archive))
+            with tarfile.open(archive) as stream:
+                manifest = json.load(stream.extractfile("bootstrap/source-bundle.json"))
+            self.assertEqual(manifest["version"], version)
+            self.assertEqual(manifest["revision"], identity["revision"])
+
+    def test_invalid_source_release_identity_does_not_execute_or_publish(self):
+        for version in ("", "../version", "3.1.0\nother", "3.1.0-", "3.1.0." + "a" * 128, True):
+            with self.subTest(version=version), patch.object(preparation, "run_seed") as exporter:
+                output = self.root / "invalid-version"
+                with self.assertRaisesRegex(ValueError, "bounded release identity"):
+                    self.prepare(output, version)
+                exporter.assert_not_called()
+                self.assertFalse(output.exists())
 
     def test_orchestration_delegates_all_exports_and_archives_only_inventory(self):
         output = self.root / "distribution"
