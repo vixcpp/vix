@@ -1,0 +1,87 @@
+name: Prepare an isolated native Vix workspace
+description: Reconstruct a verified reference Seed and stage the exact native source revision
+inputs:
+  directory:
+    description: New absolute operation directory outside the checkout
+    required: true
+  reference:
+    description: Authenticated reference profile; empty selects the declared standard GitHub host profile
+    required: false
+    default: ''
+  tool-roots:
+    description: JSON array of NAME=DIRECTORY root authorizations; empty uses standard host SDK locations
+    required: false
+    default: ''
+  openssl:
+    description: Explicit prepared OpenSSL prefix containing target headers, static libraries and its license
+    required: false
+    default: ''
+outputs:
+  directory:
+    description: Isolated qualification operation directory
+    value: ${{ steps.prepare.outputs.directory }}
+  source:
+    description: Exact source snapshot consumed by native builds
+    value: ${{ steps.prepare.outputs.source }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+    - id: prepare
+      shell: bash
+      env:
+        VIX_NATIVE_DIRECTORY: ${{ inputs.directory }}
+        VIX_NATIVE_REFERENCE: ${{ inputs.reference }}
+        VIX_NATIVE_TOOL_ROOTS: ${{ inputs.tool-roots }}
+        VIX_NATIVE_OPENSSL: ${{ inputs.openssl }}
+      run: |
+        python3 - <<'PY'
+        import json, os, pathlib, subprocess, sys
+        repository = pathlib.Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+        selected = os.environ['VIX_NATIVE_REFERENCE']
+        if not selected:
+            profiles = {('Linux', 'X64'): 'linux-x86_64-gcc13',
+                        ('Linux', 'ARM64'): 'linux-aarch64-gcc13',
+                        ('Windows', 'X64'): 'windows-x86_64-msvc',
+                        ('macOS', 'X64'): 'macos-x86_64-apple-clang',
+                        ('macOS', 'ARM64'): 'macos-aarch64-apple-clang'}
+            profile = profiles.get((os.environ.get('RUNNER_OS'), os.environ.get('RUNNER_ARCH')))
+            if profile is None:
+                raise SystemExit('Declare an authenticated reference profile for this host')
+            selected = 'bootstrap/reference/' + profile
+        reference = (repository / selected).resolve(strict=True)
+        if not reference.is_relative_to(repository):
+            raise SystemExit('Bootstrap reference must belong to the authenticated checkout')
+        directory = pathlib.Path(os.environ['VIX_NATIVE_DIRECTORY']).absolute()
+        if any(ord(character) < 32 for character in str(directory)):
+            raise SystemExit('Qualification directory contains an output control character')
+        raw = os.environ['VIX_NATIVE_TOOL_ROOTS']
+        if len(raw) > 1024 * 1024:
+            raise SystemExit('Bootstrap root bindings exceed their byte budget')
+        if raw:
+            roots = json.loads(raw)
+        elif sys.platform == 'win32':
+            names = [('msvc', 'VCToolsInstallDir'), ('sdk', 'WindowsSdkDir'), ('system', 'SystemRoot')]
+            if any(not os.environ.get(variable) for _, variable in names):
+                raise SystemExit('Initialize the MSVC developer environment before native bootstrap')
+            roots = [name + '=' + os.environ[variable] for name, variable in names]
+        elif sys.platform == 'darwin':
+            developer = subprocess.check_output(['xcode-select', '-p'], text=True).strip()
+            roots = ['system=/usr', 'developer=' + developer]
+        else:
+            roots = ['system=/usr']
+        if not isinstance(roots, list) or not 0 < len(roots) <= 32 or any(not isinstance(x, str) for x in roots):
+            raise SystemExit('Bootstrap root bindings must be an explicit bounded JSON string array')
+        command = [sys.executable, '-B', str(repository / 'scripts/native_qualification.py'), 'prepare',
+                   '--repository', str(repository), '--revision', os.environ['GITHUB_SHA'],
+                   '--reference', str(reference), '--output', str(directory)]
+        for binding in roots:
+            command += ['--tool-root', binding]
+        if os.environ['VIX_NATIVE_OPENSSL']:
+            command += ['--openssl', os.environ['VIX_NATIVE_OPENSSL']]
+        subprocess.run(command, check=True)
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+            stream.write('directory=' + str(directory) + '\nsource=' + str(directory / 'sources') + '\n')
+        PY

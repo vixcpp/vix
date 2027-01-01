@@ -1,0 +1,64 @@
+name: Build native Vix distribution tools
+description: Build the CLI, installer and release utility through the shared native Engine
+inputs:
+  directory:
+    description: Prepared isolated native operation directory
+    required: true
+  version:
+    description: Explicit candidate version; empty retains the source dev identity
+    required: false
+    default: ''
+  trust:
+    description: Explicit public installer trust file, paired with source
+    required: false
+    default: ''
+  source:
+    description: Explicit public installer release-source configuration
+    required: false
+    default: ''
+outputs:
+  cli:
+    description: Published native CLI executable
+    value: ${{ steps.build.outputs.cli }}
+  installer:
+    description: Published native installer executable
+    value: ${{ steps.build.outputs.installer }}
+  release-tool:
+    description: Published native release utility
+    value: ${{ steps.build.outputs.release-tool }}
+runs:
+  using: composite
+  steps:
+    - id: build
+      shell: bash
+      env:
+        VIX_NATIVE_DIRECTORY: ${{ inputs.directory }}
+        VIX_NATIVE_VERSION: ${{ inputs.version }}
+        VIX_NATIVE_TRUST: ${{ inputs.trust }}
+        VIX_NATIVE_SOURCE: ${{ inputs.source }}
+      run: |
+        python3 -B - <<'PY'
+        import os, pathlib, subprocess, sys
+        sys.path.insert(0, 'scripts')
+        import native_qualification as native
+        directory = pathlib.Path(os.environ['VIX_NATIVE_DIRECTORY'])
+        version = os.environ['VIX_NATIVE_VERSION'] or None
+        trust = pathlib.Path(os.environ['VIX_NATIVE_TRUST']) if os.environ['VIX_NATIVE_TRUST'] else None
+        source = pathlib.Path(os.environ['VIX_NATIVE_SOURCE']) if os.environ['VIX_NATIVE_SOURCE'] else None
+        if version or trust or source:
+            native.configure(directory, [], 'all', None, 2, version, trust, source)
+        outputs = {}
+        for name, target in [('cli', 'cli::cli'), ('installer', 'cli::installer'), ('release-tool', 'cli::release-tool')]:
+            outputs[name] = native.build(directory, target, 'release', 2)['artifacts'][target]
+        observed = subprocess.check_output([outputs['cli'], '--version'], text=True, timeout=15).strip()
+        if observed != 'vix ' + (version or 'dev'):
+            raise SystemExit('Native CLI identity differs from the explicit candidate version')
+        if trust is not None:
+            subprocess.run([outputs['installer'], '--validate-provisioning'], check=True, timeout=30)
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+            for name, value in outputs.items():
+                stream.write(name + '=' + value + '\n')
+        with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as stream:
+            stream.write('NATIVE_CLI=' + outputs['cli'] + '\nNATIVE_INSTALLER=' + outputs['installer'] +
+                         '\nNATIVE_RELEASE_TOOL=' + outputs['release-tool'] + '\n')
+        PY

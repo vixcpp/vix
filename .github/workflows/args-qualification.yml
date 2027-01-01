@@ -1,8 +1,9 @@
 name: Standard Args qualification
-"on":
+'on':
   push:
-    branches: [integration/args-qualification]
-  workflow_dispatch:
+    branches:
+    - integration/args-qualification
+  workflow_dispatch: null
 permissions:
   contents: read
 jobs:
@@ -11,132 +12,216 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-            label: linux-x86_64
-          - os: ubuntu-24.04-arm
-            label: linux-arm64
-          - os: windows-2025
-            label: windows-x86_64-msvc
-          - os: macos-15
-            label: macos-arm64
-          - os: macos-15-intel
-            label: macos-x86_64
+        - os: ubuntu-24.04
+          label: linux-x86_64
+          reference: linux-x86_64-gcc13
+        - os: ubuntu-24.04-arm
+          label: linux-arm64
+          reference: linux-aarch64-gcc13
+        - os: windows-2025
+          label: windows-x86_64-msvc
+          reference: windows-x86_64-msvc
+        - os: macos-15
+          label: macos-arm64
+          reference: macos-aarch64-apple-clang
+        - os: macos-15-intel
+          label: macos-x86_64
+          reference: macos-x86_64-apple-clang
     name: Args ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v5
-      - name: Build and run focused Args Debug and Release
-        shell: bash
-        run: |
-          set -euo pipefail
-          for config in Debug Release; do
-            if [[ "$RUNNER_OS" == Windows ]]; then
-              cmake -S standard -B "args-$config" -A x64 -DVIX_BUILD_TESTS=ON
-            else
-              cmake -S standard -B "args-$config" -DCMAKE_BUILD_TYPE="$config" -DVIX_BUILD_TESTS=ON
-            fi
-            cmake --build "args-$config" --config "$config" --target vix_standard_args_check --parallel 2
-            ctest --test-dir "args-$config" -C "$config" --output-on-failure -R '^vix_standard_args_'
-          done
-      - name: Verify installed and relocated SDK consumers
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S . -B args-sdk -DVIX_BUILD_TESTS=ON \
-            -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_NETWORK=OFF \
-            -DVIX_ENABLE_INSTALL=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build args-sdk --config Release --parallel 2
-          ctest --test-dir args-sdk -C Release --output-on-failure \
-            -R '^vix_sdk_package_consumer_test$'
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: x64
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-qualification
+        reference: bootstrap/reference/${{ matrix.reference }}
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Qualify canonical args declarations in Debug and Release
+      shell: bash
+      run: |
+        set -euo pipefail
+        for profile in debug release; do
+          python3 -B scripts/native_qualification.py test \
+            --directory '${{ steps.native.outputs.directory }}' \
+            --pattern 'standard::args' --profile "$profile" --jobs 2
+        done
+    - name: Assemble native SDK and qualify installed and relocated external consumers
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_qualification.py sdk \
+          --directory '${{ steps.native.outputs.directory }}' \
+          --variant foundations --version "$(cat VERSION)" \
+          --output "$RUNNER_TEMP/args-sdk" --jobs 2
+        python3 -B tests/native_sdk_consumer.py \
+          --prefix "$RUNNER_TEMP/args-sdk" --source "$GITHUB_WORKSPACE" \
+          --cmake "$(command -v cmake)" --network absent \
+          --output "$RUNNER_TEMP/args-sdk-consumers"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: args-native-${{ matrix.label }}
+        path: |
+          ${{ runner.temp }}/native-qualification/evidence/
+          ${{ runner.temp }}/args-sdk-consumers/
   musl:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-            platform: linux/amd64
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            platform: linux/arm64
+        - arch: x86_64
+          runner: ubuntu-24.04
+          platform: linux/amd64
+        - arch: arm64
+          runner: ubuntu-24.04-arm
+          platform: linux/arm64
     name: Args musl ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v5
-      - name: Build and run native musl Args tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm --platform '${{ matrix.platform }}' \
-            -v "$GITHUB_WORKSPACE:/src" -w /src alpine:3.21.3 sh -euxc '
-              apk add --no-cache build-base cmake ninja python3
-              for config in Debug Release; do
-                cmake -S standard -B "args-musl-$config" -G Ninja \
-                  -DVIX_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE="$config"
-                cmake --build "args-musl-$config" --target vix_standard_args_check --parallel 2
-                ctest --test-dir "args-musl-$config" --output-on-failure -R "^vix_standard_args_"
-              done
-            '
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Qualify native musl declarations in Debug and Release
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir "$RUNNER_TEMP/musl-evidence"
+        docker run --rm --platform '${{ matrix.platform }}' \
+          -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/musl-evidence:/evidence" \
+          -w /src alpine:3.21.3 sh -euxc '
+            apk add --no-cache build-base python3 git perl curl ca-certificates linux-headers
+            sh scripts/native_musl_qualification.sh "${{ matrix.arch }}" "standard::args-"
+          '
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: args-musl-${{ matrix.arch }}
+        path: ${{ runner.temp }}/musl-evidence/
   android:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - abi: arm64-v8a
-            triple: aarch64-linux-android21
-          - abi: x86_64
-            triple: x86_64-linux-android21
+        - abi: arm64-v8a
+          triple: aarch64-linux-android21
+        - abi: x86_64
+          triple: x86_64-linux-android21
     name: Args Android compile ${{ matrix.abi }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: android-actions/setup-android@v4.0.4
-        with:
-          cmdline-tools-version: '15859902'
-          packages: 'platform-tools'
-      - run: sdkmanager "ndk;27.2.12479018"
-      - name: Compile standalone header without exceptions
-        shell: bash
-        run: |
-          set -euo pipefail
-          compiler="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/${{ matrix.triple }}-clang++"
-          "$compiler" -std=c++20 -fno-exceptions -Wall -Wextra -Werror -pedantic \
-            -Istandard/include -c standard/tests/args/noexcept_usage.cpp \
-            -o "$RUNNER_TEMP/args.o"
-          "$compiler" -std=c++20 -fno-exceptions -Wall -Wextra -Werror -pedantic \
-            -Istandard/include -c standard/tests/args/multi_tu.cpp \
-            -o "$RUNNER_TEMP/args-umbrella.o"
-          echo "Cross-compilation only; Android runtime evidence is not claimed."
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - uses: android-actions/setup-android@v4.0.4
+      with:
+        cmdline-tools-version: '15859902'
+        packages: platform-tools
+    - run: sdkmanager "ndk;27.2.12479018"
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-cross
+        reference: bootstrap/reference/linux-x86_64-gcc13
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Qualify canonical Args target declarations with the selected SDK
+      shell: bash
+      run: |
+        set -euo pipefail
+        toolchain="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64"
+        triple="${{ matrix.triple }}"
+        cxx="$toolchain/bin/$triple-clang++"
+        cc="$toolchain/bin/$triple-clang"
+        sysroot="$toolchain/sysroot"
+        python3 -B scripts/native_qualification.py test --directory '${{ steps.native.outputs.directory }}' --pattern standard::args-noexcept --profile release --triple "$triple" --compiler "$cxx" --c-compiler "$cc" --sysroot "$sysroot" --jobs 2
+        python3 -B scripts/native_qualification.py build --directory '${{ steps.native.outputs.directory }}' --target cli::cli --jobs 2 > "$RUNNER_TEMP/args-cli.json"
+        cli="$(python3 -c 'import json,os; print(json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"args-cli.json")))["artifacts"]["cli::cli"])')"
+        CXX="$cxx" CC="$cc" "$cli" build standard::args-multi-tu --dir '${{ steps.native.outputs.source }}' --backend native --jobs 2 --platform "$triple" --sysroot "$sysroot" -r -c -fno-exceptions -e object > "$RUNNER_TEMP/args-objects.log"
+        cat "$RUNNER_TEMP/args-objects.log"
+        python3 - "$toolchain/bin/llvm-readelf" "$RUNNER_TEMP/args-objects.log" "$triple" <<'PYCODE'
+        import pathlib, subprocess, sys
+        objects = [line.split(": ",1)[1] for line in pathlib.Path(sys.argv[2]).read_text().splitlines() if line.startswith("object: ")]
+        if len(objects) != 2: raise SystemExit("Native Args must publish both translation-unit objects")
+        for path in objects:
+            text = subprocess.check_output([sys.argv[1], "--file-header", path], text=True)
+            expected = "AArch64" if sys.argv[3].startswith("aarch64") else "X86-64"
+            if expected.lower() not in text.lower(): raise SystemExit("Android artifact architecture differs from the request")
+            print(text)
+        PYCODE
+        echo "Actual Android compilation/object inspection only; target execution NOT RUN."
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: args-cross-android-${{ strategy.job-index }}
+        path: |
+          ${{ runner.temp }}/native-cross/evidence/
+          ${{ runner.temp }}/cross-sdk-consumers/
+    timeout-minutes: 180
   wasi:
     name: Args WASI Preview 2 runtime
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - name: Install verified wasi-sdk 34.0
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/wasi-sdk-34.0-x86_64-linux.tar.gz"
-          curl --fail --location --retry 3 \
-            https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz \
-            -o "$archive"
-          echo 'b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  '"$archive" | sha256sum --check
-          mkdir -p "$RUNNER_TEMP/wasi-sdk"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
-          echo "VIX_WASI_SDK_ROOT=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
-      - name: Install pinned Wasmtime
-        run: cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
-      - name: Build and run exception-free Args tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          wasmtime="$RUNNER_TEMP/wasmtime/bin/wasmtime"
-          test "$("$wasmtime" --version)" = 'wasmtime 49.0.3'
-          cmake -S standard -B args-wasi -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/domains/network/wasi-sdk-p2-toolchain.cmake" \
-            -DVIX_WASI_SDK_ROOT="$VIX_WASI_SDK_ROOT" \
-            -DCMAKE_CROSSCOMPILING_EMULATOR="$wasmtime;run" \
-            -DVIX_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build args-wasi --target vix_standard_args_check --parallel 2
-          ctest --test-dir args-wasi --output-on-failure --timeout 60 \
-            -R '^vix_standard_args_'
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Install verified wasi-sdk 34.0
+      shell: bash
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/wasi-sdk-34.0-x86_64-linux.tar.gz"
+        curl --fail --location --retry 3 \
+          https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz \
+          -o "$archive"
+        echo 'b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  '"$archive" | sha256sum --check
+        mkdir -p "$RUNNER_TEMP/wasi-sdk"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
+        echo "VIX_WASI_SDK_ROOT=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
+    - name: Install pinned Wasmtime
+      run: cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-cross
+        reference: bootstrap/reference/linux-x86_64-gcc13
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Qualify canonical Args target declarations with the selected SDK
+      shell: bash
+      run: |
+        set -euo pipefail
+        triple=wasm32-wasip2
+        cxx="$VIX_WASI_SDK_ROOT/bin/wasm32-wasip2-clang++"
+        cc="$VIX_WASI_SDK_ROOT/bin/wasm32-wasip2-clang"
+        sysroot="$VIX_WASI_SDK_ROOT/share/wasi-sysroot"
+        export VIX_WASMTIME_EXECUTABLE="$RUNNER_TEMP/wasmtime/bin/wasmtime"
+        test "$("$VIX_WASMTIME_EXECUTABLE" --version)" = "wasmtime 49.0.3"
+        python3 -B scripts/native_qualification.py test --directory '${{ steps.native.outputs.directory }}' --pattern standard::wasi-args- --profile release --triple "$triple" --compiler "$cxx" --c-compiler "$cc" --sysroot "$sysroot" --jobs 2
+        python3 -B scripts/native_qualification.py test --directory '${{ steps.native.outputs.directory }}' --pattern standard::args-noexcept --profile release --triple "$triple" --compiler "$cxx" --c-compiler "$cc" --sysroot "$sysroot" --jobs 2
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: args-cross-wasi-${{ strategy.job-index }}
+        path: |
+          ${{ runner.temp }}/native-cross/evidence/
+          ${{ runner.temp }}/cross-sdk-consumers/
+    timeout-minutes: 180

@@ -1,308 +1,281 @@
 name: Vix release qualification
-
-"on":
+'on':
   push:
     branches:
-      - next
-      - main
-      - maintenance/v3.0
+    - next
+    - main
+    - maintenance/v3.0
   workflow_call:
     inputs:
       complete_release_only:
         type: boolean
         default: false
-
 permissions:
   contents: read
   id-token: write
   attestations: write
-
 jobs:
   verify-release-history:
     name: Verify superseded signed publication evidence
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Verify original manifest signature and monotonic sequence
-        run: python3 tests/release_history_contract.py "$GITHUB_WORKSPACE"
-
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+    - name: Verify original manifest signature and monotonic sequence
+      run: python3 tests/release_history_contract.py "$GITHUB_WORKSPACE"
   canonical-ci:
     name: Canonical Foundations, CLI, and platform qualification
     uses: ./.github/workflows/canonical-ci.yml
     permissions:
       contents: read
-
   managed-installer-contracts:
     if: ${{ !inputs.complete_release_only }}
     permissions:
       contents: read
-    # Matrix strategy and steps follow.
     name: Managed installer protocol contracts (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: linux-x86_64
-            runner: ubuntu-24.04
-          - name: macos-arm64
-            runner: macos-15
-          - name: macos-x86_64
-            runner: macos-15-intel
+        - name: linux-x86_64
+          runner: ubuntu-24.04
+        - name: macos-arm64
+          runner: macos-15
+        - name: macos-x86_64
+          runner: macos-15-intel
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - name: Verify exact root-pinned source revisions
-        shell: bash
-        run: |
-          set -euo pipefail
-          git submodule status --recursive | tee "$RUNNER_TEMP/installer-submodules.txt"
-          if grep -Eq '^[+-U]' "$RUNNER_TEMP/installer-submodules.txt"; then
-            echo "A CLI or dependency submodule differs from its pinned revision." >&2
-            exit 1
-          fi
-      - name: Install Linux CLI test dependencies
-        if: runner.os == 'Linux'
-        run: |
-          for source in /etc/apt/sources.list.d/*microsoft*; do
-            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
-          done
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config git \
-            libssl-dev zlib1g-dev libsqlite3-dev libbrotli-dev \
-            libspdlog-dev libfmt-dev libcurl4-openssl-dev nlohmann-json3-dev
-      - name: Install macOS CLI test dependencies
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Retain installed formula versions where usable. A missing formula
-          # may still require a newer build tool; Homebrew resolves that
-          # dependency normally, without upgrading unrelated direct inputs.
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 \
-            HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 \
-            brew install cmake ninja openssl@3 sqlite3 brotli spdlog fmt curl
-          echo "CMAKE_PREFIX_PATH=$(brew --prefix openssl@3):$(brew --prefix sqlite3):$(brew --prefix brotli):$(brew --prefix spdlog):$(brew --prefix fmt)" >> "$GITHUB_ENV"
-      - name: Provision isolated test-only trust and HTTPS source fixtures
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/test-provision"
-          cat > "$RUNNER_TEMP/test-provision/releases.toml" <<'EOF'
-          format = 1
+    - uses: actions/checkout@v5
+      with:
+        submodules: recursive
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Verify exact root-pinned source revisions
+      shell: bash
+      run: |
+        set -euo pipefail
+        git submodule status --recursive | tee "$RUNNER_TEMP/installer-submodules.txt"
+        if grep -Eq '^[+-U]' "$RUNNER_TEMP/installer-submodules.txt"; then
+          echo "A CLI or dependency submodule differs from its pinned revision." >&2
+          exit 1
+        fi
+    - name: Provision isolated test-only trust and HTTPS source fixtures
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/test-provision"
+        cat > "$RUNNER_TEMP/test-provision/releases.toml" <<'EOF'
+        format = 1
 
-          [[trusted-key]]
-          key-id = "runtime-test"
-          algorithm = "ed25519"
-          public-key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
-          EOF
-          cat > "$RUNNER_TEMP/test-provision/source.toml" <<'EOF'
-          format = 1
+        [[trusted-key]]
+        key-id = "runtime-test"
+        algorithm = "ed25519"
+        public-key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        EOF
+        cat > "$RUNNER_TEMP/test-provision/source.toml" <<'EOF'
+        format = 1
 
-          [channels.stable]
-          manifest = "https://releases.invalid/manifest.toml"
-          signature = "https://releases.invalid/signature.toml"
-          EOF
-      - name: Configure CLI distribution contract tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S modules/cli -B cli-build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug -DVIX_CLI_BUILD_TESTS=ON \
-            -DVIX_REQUESTS_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
-            -DVIX_CORE_WITH_UI=OFF -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
-            -DVIX_INSTALLER_TRUST_STORE_FILE="$RUNNER_TEMP/test-provision/releases.toml" \
-            -DVIX_INSTALLER_SOURCE_CONFIG_FILE="$RUNNER_TEMP/test-provision/source.toml"
-      - name: Build and run distribution signature, install, rollback, and extraction contracts
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake --build cli-build --target \
-            vix_cli_distribution_foundation_tests \
-            vix_cli_distribution_runtime_tests \
-            vix_installer --parallel 2
-          ctest --test-dir cli-build --output-on-failure \
-            --tests-regex '^vix_cli_distribution_(foundation|runtime)_tests$' \
-            --no-tests=error --timeout 180 2>&1 | tee "$RUNNER_TEMP/managed-installer-ctest.txt"
-          if grep -Eiq 'tests did not run|Skipped' "$RUNNER_TEMP/managed-installer-ctest.txt"; then
-            echo "A required managed-installer contract test was skipped." >&2
-            exit 1
-          fi
-          cli-build/vix-installer --validate-provisioning
-
+        [channels.stable]
+        manifest = "https://releases.invalid/manifest.toml"
+        signature = "https://releases.invalid/signature.toml"
+        EOF
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-release
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - id: binaries
+      uses: ./.github/actions/native-binaries
+      with:
+        directory: ${{ steps.native.outputs.directory }}
+        version: ''
+        trust: ${{ runner.temp }}/test-provision/releases.toml
+        source: ${{ runner.temp }}/test-provision/source.toml
+    - name: Execute native installer signature, install, rollback and extraction contracts
+      shell: bash
+      run: |
+        set -euo pipefail
+        for pattern in cli::distribution-foundation-tests cli::distribution-runtime-tests; do
+         python3 -B scripts/native_qualification.py test --directory '${{ steps.native.outputs.directory }}' --pattern "$pattern" --profile debug --jobs 2
+        done
+        "$NATIVE_INSTALLER" --validate-provisioning
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: native-release-evidence-${{ github.job }}-${{ strategy.job-index }}
+        path: ${{ runner.temp }}/native-release/evidence/
   build-target-sdk-artifacts:
     name: Build, package, and consume target SDK (${{ matrix.target }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: android-arm64-v8a-api21
-            kind: android
-            abi: arm64-v8a
-          - target: android-x86_64-api21
-            kind: android
-            abi: x86_64
-          - target: wasm32-wasip2
-            kind: wasi
-            abi: ""
+        - target: android-arm64-v8a-api21
+          kind: android
+          abi: arm64-v8a
+        - target: android-x86_64-api21
+          kind: android
+          abi: x86_64
+        - target: wasm32-wasip2
+          kind: wasi
+          abi: ''
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - name: Set release version
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk_version="$(cat VERSION)"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
-            version="${GITHUB_REF_NAME#v}"
-            archive_suffix=""
-          else
-            [[ "$GITHUB_REF" == "refs/heads/next" || "$GITHUB_REF" == "refs/heads/main" ||
-               "$GITHUB_REF" == "refs/heads/maintenance/v3.0" ]]
-            version="$sdk_version"
-            archive_suffix="-candidate-${GITHUB_SHA:0:12}"
-          fi
-          test "$version" = "$(cat VERSION)"
-          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
-          echo "ARCHIVE_SUFFIX=$archive_suffix" >> "$GITHUB_ENV"
-      - name: Install Android NDK
-        if: matrix.kind == 'android'
-        uses: android-actions/setup-android@v4.0.4
-        with:
-          cmdline-tools-version: '15859902'
-          packages: 'platform-tools'
-      - name: Install pinned Android NDK package
-        if: matrix.kind == 'android'
-        run: |
-          for attempt in 1 2 3; do
-            if sdkmanager "ndk;27.2.12479018"; then exit 0; fi
-            if [ "$attempt" = 3 ]; then exit 1; fi
-            sleep 10
-          done
-      - name: Install pinned WASI SDK and Wasmtime
-        if: matrix.kind == 'wasi'
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/wasi-sdk-34.0-x86_64-linux.tar.gz"
-          curl --fail --location --retry 3 \
-            https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz \
-            -o "$archive"
-          echo 'b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  '"$archive" | sha256sum --check
-          mkdir -p "$RUNNER_TEMP/wasi-sdk"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
-          echo "VIX_WASI_SDK_ROOT=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
-          cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
-      - name: Configure, build, and install Android Vix SDK
-        if: matrix.kind == 'android'
-        shell: bash
-        env:
-          ABI: ${{ matrix.abi }}
-        run: |
-          set -euo pipefail
-          cmake -S . -B target-sdk-build -G Ninja \
+    - uses: actions/checkout@v5
+      with:
+        submodules: recursive
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Set release version
+      shell: bash
+      run: |
+        set -euo pipefail
+        sdk_version="$(cat VERSION)"
+        if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
+          version="${GITHUB_REF_NAME#v}"
+          archive_suffix=""
+        else
+          [[ "$GITHUB_REF" == "refs/heads/next" || "$GITHUB_REF" == "refs/heads/main" ||
+             "$GITHUB_REF" == "refs/heads/maintenance/v3.0" ]]
+          version="$sdk_version"
+          archive_suffix="-candidate-${GITHUB_SHA:0:12}"
+        fi
+        test "$version" = "$(cat VERSION)"
+        echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+        echo "ARCHIVE_SUFFIX=$archive_suffix" >> "$GITHUB_ENV"
+    - name: Install Android NDK
+      if: matrix.kind == 'android'
+      uses: android-actions/setup-android@v4.0.4
+      with:
+        cmdline-tools-version: '15859902'
+        packages: platform-tools
+    - name: Install pinned Android NDK package
+      if: matrix.kind == 'android'
+      run: |
+        for attempt in 1 2 3; do
+          if sdkmanager "ndk;27.2.12479018"; then exit 0; fi
+          if [ "$attempt" = 3 ]; then exit 1; fi
+          sleep 10
+        done
+    - name: Install pinned WASI SDK and Wasmtime
+      if: matrix.kind == 'wasi'
+      shell: bash
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/wasi-sdk-34.0-x86_64-linux.tar.gz"
+        curl --fail --location --retry 3 \
+          https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz \
+          -o "$archive"
+        echo 'b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  '"$archive" | sha256sum --check
+        mkdir -p "$RUNNER_TEMP/wasi-sdk"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
+        echo "VIX_WASI_SDK_ROOT=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
+        cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-release
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Build and publish the target SDK from native manifest authority
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ '${{ matrix.kind }}' == android ]]; then
+          toolchain="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64"
+          case '${{ matrix.abi }}' in arm64-v8a) triple=aarch64-linux-android21 ;; x86_64) triple=x86_64-linux-android21 ;; *) exit 1 ;; esac
+          cxx="$toolchain/bin/$triple-clang++"; cc="$toolchain/bin/$triple-clang"; sysroot="$toolchain/sysroot"
+        else
+          triple=wasm32-wasip2
+          cxx="$VIX_WASI_SDK_ROOT/bin/wasm32-wasip2-clang++"
+          cc="$VIX_WASI_SDK_ROOT/bin/wasm32-wasip2-clang"
+          sysroot="$VIX_WASI_SDK_ROOT/share/wasi-sysroot"
+        fi
+        python3 -B scripts/native_qualification.py sdk --directory '${{ steps.native.outputs.directory }}' --variant core --version "$RELEASE_VERSION" --output "$RUNNER_TEMP/vix-target-sdk" --triple "$triple" --compiler "$cxx" --c-compiler "$cc" --sysroot "$sysroot" --jobs 2
+        python3 -B - <<'PYCODE'
+        import json, os, pathlib, tomllib, sys
+        sys.path.insert(0, 'scripts')
+        from native_sdk_payload import parse_native_sdk_inventory, PROVENANCE
+        prefix = pathlib.Path(os.environ['RUNNER_TEMP']) / 'vix-target-sdk'
+        files = parse_native_sdk_inventory((prefix / PROVENANCE).read_bytes(), os.environ['GITHUB_SHA'], os.environ['RELEASE_VERSION'])
+        if 'share/vix/target-sdk.toml' not in files: raise SystemExit('Native publication omitted target SDK identity')
+        identity = tomllib.loads((prefix / 'share/vix/target-sdk.toml').read_text())
+        if identity['target'] != os.environ['TARGET_NAME']: raise SystemExit('Observed target SDK identity differs from the release matrix')
+        PYCODE
+      env:
+        TARGET_NAME: ${{ matrix.target }}
+    - name: Cross-compile an external consumer from the installed target SDK
+      shell: bash
+      env:
+        KIND: ${{ matrix.kind }}
+        ABI: ${{ matrix.abi }}
+      run: |
+        set -euo pipefail
+        if [[ "$KIND" == android ]]; then
+          cmake -S tests/target_sdk_consumer -B target-consumer-build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-21 \
-            -DCMAKE_BUILD_TYPE=Release -DVIX_BUILD_TESTS=OFF \
-            -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_NETWORK=ON \
-            -DVIX_ENABLE_INSTALL=ON -DVIX_ENABLE_WARNINGS=ON
-          cmake --build target-sdk-build --target vix_canonical_architecture --parallel 2
-          cmake --install target-sdk-build --prefix "$RUNNER_TEMP/vix-target-sdk"
-          cmake -DVIX_TARGET_SDK_PREFIX="$RUNNER_TEMP/vix-target-sdk" \
-            -DVIX_TARGET_SDK_VERSION="$RELEASE_VERSION" \
-            -DVIX_TARGET_SDK_TARGET="${{ matrix.target }}" \
-            -DVIX_TARGET_SDK_TOOLCHAIN="Android NDK 27.2.12479018; ABI $ABI; API 21+ (NDK supplied separately)" \
-            -P cmake/WriteVixTargetSdkMetadata.cmake
-      - name: Configure, build, and install WASI Preview 2 Vix SDK
-        if: matrix.kind == 'wasi'
-        shell: bash
-        run: |
-          set -euo pipefail
-          toolchain="$GITHUB_WORKSPACE/domains/network/wasi-sdk-p2-toolchain.cmake"
-          cmake -S . -B target-sdk-build -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/vix-target-sdk" \
+            -DVix_DIR="$RUNNER_TEMP/vix-target-sdk/lib/cmake/Vix"
+        else
+          cmake -S tests/target_sdk_consumer -B target-consumer-build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/domains/network/wasi-sdk-p2-toolchain.cmake" \
             -DVIX_WASI_SDK_ROOT="$VIX_WASI_SDK_ROOT" \
-            -DVIX_BUILD_TESTS=OFF -DVIX_BUILD_EXAMPLES=OFF \
-            -DVIX_BUILD_NETWORK=ON -DVIX_ENABLE_INSTALL=ON -DVIX_ENABLE_WARNINGS=ON
-          cmake --build target-sdk-build --target vix_canonical_architecture --parallel 2
-          cmake --install target-sdk-build --prefix "$RUNNER_TEMP/vix-target-sdk"
-          cmake -DVIX_TARGET_SDK_PREFIX="$RUNNER_TEMP/vix-target-sdk" \
-            -DVIX_TARGET_SDK_VERSION="$RELEASE_VERSION" \
-            -DVIX_TARGET_SDK_TARGET="wasm32-wasip2" \
-            -DVIX_TARGET_SDK_TOOLCHAIN="wasi-sdk 34.0 (supplied separately); Wasmtime 49.0.3 runtime qualification" \
-            -P cmake/WriteVixTargetSdkMetadata.cmake
-      - name: Cross-compile an external consumer from the installed target SDK
-        shell: bash
-        env:
-          KIND: ${{ matrix.kind }}
-          ABI: ${{ matrix.abi }}
-        run: |
-          set -euo pipefail
-          if [[ "$KIND" == android ]]; then
-            cmake -S tests/target_sdk_consumer -B target-consumer-build -G Ninja \
-              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
-              -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-21 \
-              -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/vix-target-sdk" \
-              -DVix_DIR="$RUNNER_TEMP/vix-target-sdk/lib/cmake/Vix"
-          else
-            cmake -S tests/target_sdk_consumer -B target-consumer-build -G Ninja \
-              -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/domains/network/wasi-sdk-p2-toolchain.cmake" \
-              -DVIX_WASI_SDK_ROOT="$VIX_WASI_SDK_ROOT" \
-              -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/vix-target-sdk" \
-              -DVix_DIR="$RUNNER_TEMP/vix-target-sdk/lib/cmake/Vix"
-          fi
-          cmake --build target-consumer-build --parallel 2
-      - name: Archive, relocate, and reconsume target SDK
-        shell: bash
-        env:
-          TARGET_NAME: ${{ matrix.target }}
-          KIND: ${{ matrix.kind }}
-          ABI: ${{ matrix.abi }}
-        run: |
-          set -euo pipefail
-          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          asset="vix-sdk-${TARGET_NAME}-${RELEASE_VERSION}${ARCHIVE_SUFFIX}.tar.gz"
-          tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
-            -C "$RUNNER_TEMP/vix-target-sdk" -czf "$RUNNER_TEMP/$asset" .
-          mkdir -p "$RUNNER_TEMP/target-sdk-relocated"
-          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/target-sdk-relocated"
-          if [[ "$KIND" == android ]]; then
-            cmake -S tests/target_sdk_consumer -B target-consumer-relocated -G Ninja \
-              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
-              -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-21 \
-              -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/target-sdk-relocated" \
-              -DVix_DIR="$RUNNER_TEMP/target-sdk-relocated/lib/cmake/Vix"
-          else
-            cmake -S tests/target_sdk_consumer -B target-consumer-relocated -G Ninja \
-              -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/domains/network/wasi-sdk-p2-toolchain.cmake" \
-              -DVIX_WASI_SDK_ROOT="$VIX_WASI_SDK_ROOT" \
-              -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/target-sdk-relocated" \
-              -DVix_DIR="$RUNNER_TEMP/target-sdk-relocated/lib/cmake/Vix"
-          fi
-          cmake --build target-consumer-relocated --parallel 2
-          if [[ "$KIND" == wasi ]]; then
-            "$RUNNER_TEMP/wasmtime/bin/wasmtime" run target-consumer-relocated/vix_target_sdk_consumer
-          fi
-          (cd "$RUNNER_TEMP" && sha256sum "$asset" > "$asset.sha256")
-      - uses: actions/upload-artifact@v6
-        with:
-          name: vix-target-sdk-${{ matrix.target }}
-          path: |
-            ${{ runner.temp }}/vix-sdk-${{ matrix.target }}-*.tar.gz
-            ${{ runner.temp }}/vix-sdk-${{ matrix.target }}-*.tar.gz.sha256
-          if-no-files-found: error
-
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/vix-target-sdk" \
+            -DVix_DIR="$RUNNER_TEMP/vix-target-sdk/lib/cmake/Vix"
+        fi
+        cmake --build target-consumer-build --parallel 2
+    - name: Archive, relocate, and reconsume target SDK
+      shell: bash
+      env:
+        TARGET_NAME: ${{ matrix.target }}
+        KIND: ${{ matrix.kind }}
+        ABI: ${{ matrix.abi }}
+      run: |
+        set -euo pipefail
+        export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+        asset="vix-sdk-${TARGET_NAME}-${RELEASE_VERSION}${ARCHIVE_SUFFIX}.tar.gz"
+        tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+          -C "$RUNNER_TEMP/vix-target-sdk" -czf "$RUNNER_TEMP/$asset" .
+        mkdir -p "$RUNNER_TEMP/target-sdk-relocated"
+        tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/target-sdk-relocated"
+        if [[ "$KIND" == android ]]; then
+          cmake -S tests/target_sdk_consumer -B target-consumer-relocated -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-21 \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/target-sdk-relocated" \
+            -DVix_DIR="$RUNNER_TEMP/target-sdk-relocated/lib/cmake/Vix"
+        else
+          cmake -S tests/target_sdk_consumer -B target-consumer-relocated -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/domains/network/wasi-sdk-p2-toolchain.cmake" \
+            -DVIX_WASI_SDK_ROOT="$VIX_WASI_SDK_ROOT" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/target-sdk-relocated" \
+            -DVix_DIR="$RUNNER_TEMP/target-sdk-relocated/lib/cmake/Vix"
+        fi
+        cmake --build target-consumer-relocated --parallel 2
+        if [[ "$KIND" == wasi ]]; then
+          "$RUNNER_TEMP/wasmtime/bin/wasmtime" run target-consumer-relocated/vix_target_sdk_consumer
+        fi
+        (cd "$RUNNER_TEMP" && sha256sum "$asset" > "$asset.sha256")
+    - uses: actions/upload-artifact@v6
+      with:
+        name: vix-target-sdk-${{ matrix.target }}
+        path: |
+          ${{ runner.temp }}/vix-sdk-${{ matrix.target }}-*.tar.gz
+          ${{ runner.temp }}/vix-sdk-${{ matrix.target }}-*.tar.gz.sha256
+        if-no-files-found: error
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: native-release-evidence-${{ github.job }}-${{ strategy.job-index }}
+        path: ${{ runner.temp }}/native-release/evidence/
   qualify-multi-target-components:
     name: Multi-target SDK qualification outcome
     needs: build-target-sdk-artifacts
@@ -313,390 +286,306 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Report target qualification result
-        if: needs.build-target-sdk-artifacts.result != 'success'
-        run: |
-          echo "NO-GO: Android and/or wasm32-wasip2 SDK archive qualification did not pass." >&2
-          exit 1
-      - uses: actions/download-artifact@v6
-        with:
-          pattern: vix-target-sdk-*
-          path: target-sdks
-          merge-multiple: true
-      - name: Require and verify every intended target component
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(cat VERSION)"
-          suffix=""
-          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
-            suffix="-candidate-${GITHUB_SHA:0:12}"
-          fi
-          for target in android-arm64-v8a-api21 android-x86_64-api21 wasm32-wasip2; do
-            asset="target-sdks/vix-sdk-${target}-${version}${suffix}.tar.gz"
-            test -s "$asset"
-            test -s "$asset.sha256"
-            (cd target-sdks && sha256sum --check "$(basename "$asset").sha256")
-          done
-          test "$(find target-sdks -maxdepth 1 -type f -name 'vix-sdk-*.tar.gz' | wc -l)" -eq 3
-      - uses: actions/attest-build-provenance@v3
-        with:
-          subject-path: target-sdks/vix-sdk-*.tar.gz
-      - uses: actions/upload-artifact@v6
-        with:
-          name: vix-qualified-target-sdks
-          path: |
-            target-sdks/vix-sdk-*.tar.gz
-            target-sdks/vix-sdk-*.tar.gz.sha256
-          if-no-files-found: error
-
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+    - name: Report target qualification result
+      if: needs.build-target-sdk-artifacts.result != 'success'
+      run: |
+        echo "NO-GO: Android and/or wasm32-wasip2 SDK archive qualification did not pass." >&2
+        exit 1
+    - uses: actions/download-artifact@v6
+      with:
+        pattern: vix-target-sdk-*
+        path: target-sdks
+        merge-multiple: true
+    - name: Require and verify every intended target component
+      shell: bash
+      run: |
+        set -euo pipefail
+        version="$(cat VERSION)"
+        suffix=""
+        if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+          suffix="-candidate-${GITHUB_SHA:0:12}"
+        fi
+        for target in android-arm64-v8a-api21 android-x86_64-api21 wasm32-wasip2; do
+          asset="target-sdks/vix-sdk-${target}-${version}${suffix}.tar.gz"
+          test -s "$asset"
+          test -s "$asset.sha256"
+          (cd target-sdks && sha256sum --check "$(basename "$asset").sha256")
+        done
+        test "$(find target-sdks -maxdepth 1 -type f -name 'vix-sdk-*.tar.gz' | wc -l)" -eq 3
+    - uses: actions/attest-build-provenance@v3
+      with:
+        subject-path: target-sdks/vix-sdk-*.tar.gz
+    - uses: actions/upload-artifact@v6
+      with:
+        name: vix-qualified-target-sdks
+        path: |
+          target-sdks/vix-sdk-*.tar.gz
+          target-sdks/vix-sdk-*.tar.gz.sha256
+        if-no-files-found: error
   build-qualified-artifact:
     if: ${{ !inputs.complete_release_only }}
     name: Linux x86_64 GNU host candidate qualification
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    # Qualification reads only public repository/organization variables. The
-    # protected production environment and its signing secret are not used.
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          submodules: recursive
-          persist-credentials: false
-      - name: Derive candidate identity and validate canonical versions and pinned commits
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk_version="$(cat VERSION)"
-          test -n "$sdk_version"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
-            release_version="${GITHUB_REF_NAME#v}"
-            test "$release_version" = "$sdk_version" || {
-              echo "Release tag $release_version differs from canonical SDK version $sdk_version." >&2
-              exit 1
-            }
-            candidate_identity="$GITHUB_REF_NAME"
-            archive_suffix=""
-          else
-            [[ "$GITHUB_REF" == "refs/heads/next" || "$GITHUB_REF" == "refs/heads/main" ||
-               "$GITHUB_REF" == "refs/heads/maintenance/v3.0" ]]
-            release_version="$sdk_version"
-            candidate_identity="linux-x86_64-gnu-${GITHUB_SHA:0:12}"
-            archive_suffix="-candidate-${GITHUB_SHA:0:12}"
-          fi
-          git submodule status --recursive | tee "$RUNNER_TEMP/release-submodules.txt"
-          if grep -Eq '^[+-U]' "$RUNNER_TEMP/release-submodules.txt"; then
-            echo "A submodule is not at the exact root-pinned commit." >&2
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Derive candidate identity and validate canonical versions and pinned commits
+      shell: bash
+      run: |
+        set -euo pipefail
+        sdk_version="$(cat VERSION)"
+        test -n "$sdk_version"
+        if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
+          release_version="${GITHUB_REF_NAME#v}"
+          test "$release_version" = "$sdk_version" || {
+            echo "Release tag $release_version differs from canonical SDK version $sdk_version." >&2
             exit 1
-          fi
-          pinned_cli="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
-          checked_cli="$(git -C modules/cli rev-parse HEAD)"
-          test -n "$pinned_cli" && test "$checked_cli" = "$pinned_cli"
-          test -z "$(git status --porcelain --untracked-files=all)"
-          test -z "$(git -C modules/cli status --porcelain --untracked-files=all)"
-          root_sha="$(git rev-parse HEAD)"
-          test "$root_sha" = "$GITHUB_SHA"
-          test "$(git -C modules/cli rev-parse HEAD)" = "$pinned_cli"
-          echo "CANDIDATE_IDENTITY=$candidate_identity" >> "$GITHUB_ENV"
-          echo "ARCHIVE_SUFFIX=$archive_suffix" >> "$GITHUB_ENV"
-          echo "ROOT_SOURCE_SHA=$root_sha" >> "$GITHUB_ENV"
-          echo "CLI_GITLINK_SHA=$pinned_cli" >> "$GITHUB_ENV"
-          echo "RELEASE_VERSION=$release_version" >> "$GITHUB_ENV"
-          echo "SDK_VERSION=$sdk_version" >> "$GITHUB_ENV"
-      - name: Require public production trust and HTTPS source configuration
-        shell: bash
-        env:
-          RELEASE_KEY_ID: ${{ vars.VIX_RELEASE_KEY_ID }}
-          RELEASE_PUBLIC_KEY: ${{ vars.VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX }}
-          RELEASE_BASE_URL: ${{ vars.VIX_OFFICIAL_RELEASE_BASE_URL }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$RELEASE_KEY_ID" =~ ^[A-Za-z0-9._-]+$ ]]; then
-            echo "Missing or invalid VIX_RELEASE_KEY_ID in the qualification environment." >&2
-            exit 1
-          fi
-          if [[ ! "$RELEASE_PUBLIC_KEY" =~ ^[0-9A-Fa-f]{64}$ ]]; then
-            echo "Missing or invalid VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX in the qualification environment." >&2
-            exit 1
-          fi
-          if [[ "$RELEASE_BASE_URL" != "https://github.com/$GITHUB_REPOSITORY/releases" ]]; then
-            echo "VIX_OFFICIAL_RELEASE_BASE_URL must be the approved HTTPS release URL for this repository." >&2
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/vix-provision"
-          cat > "$RUNNER_TEMP/vix-provision/releases.toml" <<EOF
-          format = 1
-
-          [[trusted-key]]
-          key-id = "$RELEASE_KEY_ID"
-          algorithm = "ed25519"
-          public-key = "$RELEASE_PUBLIC_KEY"
-          EOF
-          cat > "$RUNNER_TEMP/vix-provision/source.toml" <<EOF
-          format = 1
-
-          [channels.stable]
-          manifest = "$RELEASE_BASE_URL/latest/download/release-manifest.toml"
-          signature = "$RELEASE_BASE_URL/latest/download/release-signature.toml"
-          EOF
-          # Match placeholder tokens, not arbitrary substrings: the supported
-          # stable URL contains "latest", which itself ends with "test".
-          placeholder_pattern='(^|[^[:alnum:]])(test|example|invalid|placeholder)([^[:alnum:]]|$)'
-          ! grep -Eiq "$placeholder_pattern" "$RUNNER_TEMP/vix-provision/releases.toml"
-          ! grep -Eiq "$placeholder_pattern" "$RUNNER_TEMP/vix-provision/source.toml"
-      - name: Install Linux SDK and CLI build dependencies
-        run: |
-          for source in /etc/apt/sources.list.d/*microsoft*; do
-            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
-          done
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config git patchelf binutils \
-            nlohmann-json3-dev libssl-dev zlib1g-dev libsqlite3-dev \
-            libbrotli-dev libspdlog-dev libfmt-dev libcurl4-openssl-dev
-      - name: Provision verified managed OpenSSL for the complete host SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/openssl-3.5.9.tar.gz"
-          curl --fail --location --silent --show-error \
-            https://www.openssl.org/source/openssl-3.5.9.tar.gz \
-            --output "$archive"
-          echo '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a  '"$archive" \
-            | sha256sum --check --status
-          tar -xf "$archive" -C "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP/openssl-3.5.9"
-          ./config shared no-tests --prefix="$RUNNER_TEMP/vix-sdk" --libdir=lib
-          make -j2
-          make install_sw
-          echo "OPENSSL_ROOT_DIR=$RUNNER_TEMP/vix-sdk" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/vix-sdk/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-      - name: Configure, build, and install canonical SDK at release version
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S . -B sdk-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_TESTS=OFF \
-            -DVIX_ENABLE_INSTALL=ON -DVIX_GENERATE_NATIVE_SDK_USAGE=ON -DVIX_ENABLE_WARNINGS=ON \
-            -DVIX_BUILD_HTTP_EXPERIMENTAL=ON -DVIX_INSTALL_HTTP_EXPERIMENTAL=ON \
-            -DVIX_BUILD_TLS_EXPERIMENTAL=ON -DVIX_INSTALL_TLS_EXPERIMENTAL=ON \
-            -DVIX_BUILD_HTTP_TLS_EXPERIMENTAL=ON -DVIX_INSTALL_HTTP_TLS_EXPERIMENTAL=ON \
-            -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DOPENSSL_USE_STATIC_LIBS=FALSE
-          cmake --build sdk-build --parallel 2
-          cmake --install sdk-build --prefix "$RUNNER_TEMP/vix-sdk"
-          grep -F "set(PACKAGE_VERSION \"$RELEASE_VERSION\")" \
-            "$RUNNER_TEMP/vix-sdk/lib/cmake/Vix/VixConfigVersion.cmake"
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          metadata = json.loads((Path(os.environ['RUNNER_TEMP']) /
-            'vix-sdk/share/vix/native-sdk-usage.json').read_text())
-          required = {'Standard', 'Files', 'Process', 'Network', 'Concurrency', 'TLS', 'HTTP', 'HTTPS'}
-          assert set(metadata['components']) == required
-          assert set(metadata['managed']) == {'OpenSSL::SSL', 'OpenSSL::Crypto'}
-          PY
-      - name: Configure, build, and validate release CLI components
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S modules/cli -B cli-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DVIX_CLI_VERSION="$RELEASE_VERSION" -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_REQUESTS_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
-            -DVIX_CORE_WITH_UI=OFF -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
-            -DVIX_INSTALLER_TRUST_STORE_FILE="$RUNNER_TEMP/vix-provision/releases.toml" \
-            -DVIX_INSTALLER_SOURCE_CONFIG_FILE="$RUNNER_TEMP/vix-provision/source.toml" \
-            -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
-          cmake --build cli-build --target vix_cli vix_installer vix_release_tool --parallel 2
-          cli-build/vix --version | tee "$RUNNER_TEMP/package-cli-version.txt"
-          sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$RUNNER_TEMP/package-cli-version.txt" \
-            | grep -Fx "vix $RELEASE_VERSION"
-          cli-build/vix-installer --validate-provisioning
-      - name: Assemble exact runtime dependencies and canonical distribution trees
-        shell: bash
-        run: |
-          set -euo pipefail
-          test ! -e dist
-          mkdir -p dist
-          runtime_paths() {
-            for executable in "$@"; do
-              ldd "$executable" | awk '
-                $2 == "=>" && $3 ~ /^\// && $1 !~ /^(libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libresolv\.so|ld-linux|linux-vdso)/ { print $3 }
-                $1 ~ /^\// && $1 !~ /^(libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libresolv\.so|ld-linux|linux-vdso)/ { print $1 }
-              '
-            done
           }
-          for executable in cli-build/vix cli-build/vix-installer cli-build/vix-release-tool; do
-            ldd "$executable" | tee -a dist/runtime-dependencies-ldd.txt
-            if ldd "$executable" | grep -F 'not found'; then
-              echo "Unresolved runtime dependency in $executable" >&2
-              exit 1
-            fi
-            readelf -d "$executable" | tee -a dist/runtime-dependencies-readelf.txt
-          done
-          mapfile -t cli_runtime_libs < <(runtime_paths cli-build/vix | sort -u)
-          mapfile -t installer_runtime_libs < <(runtime_paths cli-build/vix-installer | sort -u)
-          cli_runtime_list="$(IFS=';'; printf '%s' "${cli_runtime_libs[*]}")"
-          installer_runtime_list="$(IFS=';'; printf '%s' "${installer_runtime_libs[*]}")"
-          runtime_license_dir="$RUNNER_TEMP/vix-runtime-licenses"
-          mkdir -p "$runtime_license_dir"
-          cp "$RUNNER_TEMP/openssl-3.5.9/LICENSE.txt" "$runtime_license_dir/openssl-3.5.9.copyright"
-          for library in "${cli_runtime_libs[@]}" "${installer_runtime_libs[@]}"; do
-            resolved_library="$(readlink -f "$library")"
-            if [[ "$resolved_library" == "$OPENSSL_ROOT_DIR/lib/"* ]]; then
-              continue
-            fi
-            owner_line="$(dpkg-query -S "$resolved_library" 2>/dev/null | sed -n '1{s/: .*//;p;}')"
-            test -n "$owner_line" || {
-              echo "Cannot identify the package owning bundled runtime library $library" >&2
-              exit 1
-            }
-            package_name="${owner_line%%:*}"
-            copyright_file="/usr/share/doc/$package_name/copyright"
-            test -s "$copyright_file" || {
-              echo "Missing runtime copyright notice for package $package_name" >&2
-              exit 1
-            }
-            cp "$copyright_file" "$runtime_license_dir/$package_name.copyright"
-          done
-          mapfile -d '' -t runtime_license_files < <(find "$runtime_license_dir" -type f -print0 | sort -z)
-          runtime_license_list="$(IFS=';'; printf '%s' "${runtime_license_files[*]}")"
-          cmake -DVIX_CLI_BINARY="$GITHUB_WORKSPACE/cli-build/vix" \
-            -DVIX_INSTALLER_BINARY="$GITHUB_WORKSPACE/cli-build/vix-installer" \
-            -DVIX_SDK_PREFIX="$RUNNER_TEMP/vix-sdk" \
-            -DVIX_SDK_LIBRARIES="$RUNNER_TEMP/vix-sdk/lib/libvix_concurrency.a;$RUNNER_TEMP/vix-sdk/lib/libvix_files.a;$RUNNER_TEMP/vix-sdk/lib/libvix_process.a;$RUNNER_TEMP/vix-sdk/lib/libvix_network.a;$RUNNER_TEMP/vix-sdk/lib/libssl.so;$RUNNER_TEMP/vix-sdk/lib/libcrypto.so" \
-            "-DVIX_CLI_RUNTIME_LIBRARIES=$cli_runtime_list" \
-            "-DVIX_INSTALLER_RUNTIME_LIBRARIES=$installer_runtime_list" \
-            "-DVIX_RUNTIME_LICENSE_FILES=$runtime_license_list" \
-            -DVIX_RELEASE_TRUST="$RUNNER_TEMP/vix-provision/releases.toml" \
-            -DVIX_DISTRIBUTION_SOURCE="$RUNNER_TEMP/vix-provision/source.toml" \
-            -DVIX_OUTPUT_ROOT="$RUNNER_TEMP/vix-release-tree" \
-            -DVIX_BOOTSTRAP_OUTPUT_ROOT="$RUNNER_TEMP/vix-bootstrap-tree" \
-            -P cmake/AssembleVixDistribution.cmake
-          cp cli-build/vix-release-tool dist/vix-release-tool
-          mkdir -p dist/tool-runtime
-          cp "$OPENSSL_ROOT_DIR/lib/libcrypto.so.3" dist/tool-runtime/libcrypto.so.3
-          patchelf --set-rpath '$ORIGIN/tool-runtime' dist/vix-release-tool
-          patchelf --set-rpath '$ORIGIN/../lib' "$RUNNER_TEMP/vix-release-tree/bin/vix"
-          patchelf --set-rpath '$ORIGIN/../lib' "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer"
-          mkdir -p "$RUNNER_TEMP/vix-release-tree/lib" "$RUNNER_TEMP/vix-bootstrap-tree/lib"
-          for library in "${cli_runtime_libs[@]}"; do
-            if [[ "$(readlink -f "$library")" == "$OPENSSL_ROOT_DIR/lib/"* ]]; then
-              continue
-            fi
-            patchelf --set-rpath '$ORIGIN' "$RUNNER_TEMP/vix-release-tree/lib/$(basename "$library")"
-          done
-          for library in "${installer_runtime_libs[@]}"; do
-            if [[ "$(readlink -f "$library")" == "$OPENSSL_ROOT_DIR/lib/"* ]]; then
-              continue
-            fi
-            patchelf --set-rpath '$ORIGIN' "$RUNNER_TEMP/vix-bootstrap-tree/lib/$(basename "$library")"
-          done
-          test -f "$RUNNER_TEMP/vix-release-tree/share/doc/vix/README.md"
-          test -f "$RUNNER_TEMP/vix-release-tree/share/doc/vix/LICENSE"
-          test -f "$RUNNER_TEMP/vix-release-tree/share/doc/vix/CLI-LICENSE"
-          if ((${#cli_runtime_libs[@]} > 0)); then
-            test -n "$(find "$RUNNER_TEMP/vix-release-tree/share/licenses/runtime" -type f -print -quit)"
-          fi
-          if ((${#installer_runtime_libs[@]} > 0)); then
-            test -n "$(find "$RUNNER_TEMP/vix-bootstrap-tree/share/licenses/runtime" -type f -print -quit)"
-          fi
-          test -f "$RUNNER_TEMP/vix-release-tree/share/completions/bash/vix"
-          test -f "$RUNNER_TEMP/vix-release-tree/share/completions/zsh/_vix"
-          test -f "$RUNNER_TEMP/vix-release-tree/share/completions/fish/vix.fish"
-          readelf -h "$RUNNER_TEMP/vix-release-tree/bin/vix" | grep -F 'Advanced Micro Devices X86-64'
-          readelf -h "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer" | grep -F 'Advanced Micro Devices X86-64'
-          env -u LD_LIBRARY_PATH ldd "$RUNNER_TEMP/vix-release-tree/bin/vix" | tee -a dist/staged-runtime-check.txt
-          env -u LD_LIBRARY_PATH ldd "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer" | tee -a dist/staged-runtime-check.txt
-          if grep -F 'not found' dist/staged-runtime-check.txt; then
-            echo "Staged distribution has unresolved runtime libraries." >&2
-            exit 1
-          fi
-          check_runtime_containment() {
-            local executable="$1"
-            local bundled_lib_dir="$2"
-            local canonical_bundle_dir
-            local dependencies
-            local line soname arrow resolved remainder resolved_path
-            local failed=0
-            canonical_bundle_dir="$(realpath -e -- "$bundled_lib_dir")"
-            dependencies="$(env -u LD_LIBRARY_PATH ldd "$executable")"
-            while IFS= read -r line; do
-              read -r soname arrow resolved remainder <<< "$line"
-              [[ "${arrow:-}" == "=>" ]] || continue
-              if [[ "${resolved:-}" == "not" && "${remainder:-}" == "found" ]]; then
-                echo "missing dependency: $soname" >&2
-                failed=1
-                continue
-              fi
-              [[ "$soname" =~ ^(libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libresolv\.so|ld-linux|linux-vdso) ]] && continue
-              resolved_path="$(realpath -e -- "$resolved")" || {
-                echo "cannot resolve dependency path: $soname => $resolved" >&2
-                failed=1
-                continue
-              }
-              if [[ "$resolved_path" != "$canonical_bundle_dir/"* ]]; then
-                echo "non-system dependency not bundled: $soname => $resolved_path" >&2
-                failed=1
-              fi
-            done <<< "$dependencies"
-            return "$failed"
-          }
-          check_runtime_containment "$RUNNER_TEMP/vix-release-tree/bin/vix" "$RUNNER_TEMP/vix-release-tree/lib"
-          check_runtime_containment "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer" "$RUNNER_TEMP/vix-bootstrap-tree/lib"
-          printf 'format = 1\nrelease = "%s"\ncandidate = "%s"\nsource_ref = "%s"\nsource_sha = "%s"\ncli_version = "%s"\nhost = "x86_64-linux-gnu"\nroot = "%s"\ncli = "%s"\nsdk = "%s"\n' \
-            "$CANDIDATE_IDENTITY" "$CANDIDATE_IDENTITY" "$GITHUB_REF" "$ROOT_SOURCE_SHA" \
-            "$RELEASE_VERSION" "$ROOT_SOURCE_SHA" "$CLI_GITLINK_SHA" "$SDK_VERSION" \
-            > "$RUNNER_TEMP/vix-release-tree/share/vix/release-build-info.toml"
-          cp "$RUNNER_TEMP/vix-release-tree/share/vix/release-build-info.toml" \
-            "$RUNNER_TEMP/vix-bootstrap-tree/share/vix/release-build-info.toml"
-          cp "$RUNNER_TEMP/vix-release-tree/share/vix/release-build-info.toml" dist/release-build-info.toml
-      - name: Create deterministic host archives and digest inventory
-        shell: bash
-        run: |
-          set -euo pipefail
-          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          host_archive="vix-x86_64-linux-gnu-${RELEASE_VERSION}${ARCHIVE_SUFFIX}.tar.gz"
-          bootstrap_archive="vix-installer-x86_64-linux-gnu-${RELEASE_VERSION}${ARCHIVE_SUFFIX}.tar.gz"
-          tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
-            -C "$RUNNER_TEMP/vix-release-tree" -czf "dist/$host_archive" .
-          tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
-            -C "$RUNNER_TEMP/vix-bootstrap-tree" -czf "dist/$bootstrap_archive" .
-          tar -xOf "dist/$host_archive" ./share/vix/release-build-info.toml \
-            | cmp - dist/release-build-info.toml
-          tar -xOf "dist/$bootstrap_archive" ./share/vix/release-build-info.toml \
-            | cmp - dist/release-build-info.toml
-          (cd dist && sha256sum "$host_archive" \
-            "$bootstrap_archive" release-build-info.toml > SHA256SUMS)
-          (cd dist && sha256sum "$host_archive" \
-            "$bootstrap_archive" vix-release-tool tool-runtime/libcrypto.so.3 \
-            release-build-info.toml > QUALIFIED-SHA256SUMS)
-          test -s "dist/$host_archive"
-          test -s "dist/$bootstrap_archive"
-          (cd dist && sha256sum --check SHA256SUMS)
-          (cd dist && sha256sum --check QUALIFIED-SHA256SUMS)
-      - uses: actions/upload-artifact@v6
-        with:
-          name: vix-release-x86_64-linux-gnu
-          path: |
-            dist/vix-x86_64-linux-gnu-*.tar.gz
-            dist/vix-installer-x86_64-linux-gnu-*.tar.gz
-            dist/vix-release-tool
-            dist/tool-runtime/libcrypto.so.3
-            dist/release-build-info.toml
-            dist/SHA256SUMS
-            dist/QUALIFIED-SHA256SUMS
-            dist/runtime-dependencies-ldd.txt
-            dist/runtime-dependencies-readelf.txt
-            dist/staged-runtime-check.txt
-          if-no-files-found: error
+          candidate_identity="$GITHUB_REF_NAME"
+          archive_suffix=""
+        else
+          [[ "$GITHUB_REF" == "refs/heads/next" || "$GITHUB_REF" == "refs/heads/main" ||
+             "$GITHUB_REF" == "refs/heads/maintenance/v3.0" ]]
+          release_version="$sdk_version"
+          candidate_identity="linux-x86_64-gnu-${GITHUB_SHA:0:12}"
+          archive_suffix="-candidate-${GITHUB_SHA:0:12}"
+        fi
+        git submodule status --recursive | tee "$RUNNER_TEMP/release-submodules.txt"
+        if grep -Eq '^[+-U]' "$RUNNER_TEMP/release-submodules.txt"; then
+          echo "A submodule is not at the exact root-pinned commit." >&2
+          exit 1
+        fi
+        pinned_cli="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
+        checked_cli="$(git -C modules/cli rev-parse HEAD)"
+        test -n "$pinned_cli" && test "$checked_cli" = "$pinned_cli"
+        test -z "$(git status --porcelain --untracked-files=all)"
+        test -z "$(git -C modules/cli status --porcelain --untracked-files=all)"
+        root_sha="$(git rev-parse HEAD)"
+        test "$root_sha" = "$GITHUB_SHA"
+        test "$(git -C modules/cli rev-parse HEAD)" = "$pinned_cli"
+        echo "CANDIDATE_IDENTITY=$candidate_identity" >> "$GITHUB_ENV"
+        echo "ARCHIVE_SUFFIX=$archive_suffix" >> "$GITHUB_ENV"
+        echo "ROOT_SOURCE_SHA=$root_sha" >> "$GITHUB_ENV"
+        echo "CLI_GITLINK_SHA=$pinned_cli" >> "$GITHUB_ENV"
+        echo "RELEASE_VERSION=$release_version" >> "$GITHUB_ENV"
+        echo "SDK_VERSION=$sdk_version" >> "$GITHUB_ENV"
+    - name: Require public production trust and HTTPS source configuration
+      shell: bash
+      env:
+        RELEASE_KEY_ID: ${{ vars.VIX_RELEASE_KEY_ID }}
+        RELEASE_PUBLIC_KEY: ${{ vars.VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX }}
+        RELEASE_BASE_URL: ${{ vars.VIX_OFFICIAL_RELEASE_BASE_URL }}
+      run: |
+        set -euo pipefail
+        if [[ ! "$RELEASE_KEY_ID" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          echo "Missing or invalid VIX_RELEASE_KEY_ID in the qualification environment." >&2
+          exit 1
+        fi
+        if [[ ! "$RELEASE_PUBLIC_KEY" =~ ^[0-9A-Fa-f]{64}$ ]]; then
+          echo "Missing or invalid VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX in the qualification environment." >&2
+          exit 1
+        fi
+        if [[ "$RELEASE_BASE_URL" != "https://github.com/$GITHUB_REPOSITORY/releases" ]]; then
+          echo "VIX_OFFICIAL_RELEASE_BASE_URL must be the approved HTTPS release URL for this repository." >&2
+          exit 1
+        fi
+        mkdir -p "$RUNNER_TEMP/vix-provision"
+        cat > "$RUNNER_TEMP/vix-provision/releases.toml" <<EOF
+        format = 1
 
+        [[trusted-key]]
+        key-id = "$RELEASE_KEY_ID"
+        algorithm = "ed25519"
+        public-key = "$RELEASE_PUBLIC_KEY"
+        EOF
+        cat > "$RUNNER_TEMP/vix-provision/source.toml" <<EOF
+        format = 1
+
+        [channels.stable]
+        manifest = "$RELEASE_BASE_URL/latest/download/release-manifest.toml"
+        signature = "$RELEASE_BASE_URL/latest/download/release-signature.toml"
+        EOF
+        # Match placeholder tokens, not arbitrary substrings: the supported
+        # stable URL contains "latest", which itself ends with "test".
+        placeholder_pattern='(^|[^[:alnum:]])(test|example|invalid|placeholder)([^[:alnum:]]|$)'
+        ! grep -Eiq "$placeholder_pattern" "$RUNNER_TEMP/vix-provision/releases.toml"
+        ! grep -Eiq "$placeholder_pattern" "$RUNNER_TEMP/vix-provision/source.toml"
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-release
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - id: binaries
+      uses: ./.github/actions/native-binaries
+      with:
+        directory: ${{ steps.native.outputs.directory }}
+        version: ${{ env.RELEASE_VERSION }}
+        trust: ${{ runner.temp }}/vix-provision/releases.toml
+        source: ${{ runner.temp }}/vix-provision/source.toml
+    - name: Build and verify native SDK publication evidence at the release version
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_qualification.py sdk --directory '${{ steps.native.outputs.directory }}' --variant complete --version "$RELEASE_VERSION" --output "$RUNNER_TEMP/vix-sdk" --jobs 2
+        python3 -B - <<'PYCODE'
+        import json, os, pathlib, sys
+        sys.path.insert(0, 'scripts')
+        from native_sdk_payload import parse_native_sdk_inventory, PROVENANCE
+        prefix = pathlib.Path(os.environ['RUNNER_TEMP']) / 'vix-sdk'
+        files = parse_native_sdk_inventory((prefix / PROVENANCE).read_bytes(), os.environ['GITHUB_SHA'], os.environ['RELEASE_VERSION'])
+        usage = json.loads((prefix / 'share/vix/native-sdk-usage.json').read_text())
+        if set(usage['components']) != {'Standard','Files','Process','Network','Concurrency','TLS','HTTP','HTTPS'}:
+            raise SystemExit('Native SDK component inventory differs from the distribution contract')
+        PYCODE
+    - name: Assemble exact runtime dependencies and canonical distribution trees
+      shell: bash
+      run: |
+        set -euo pipefail
+        test ! -e dist
+        mkdir dist
+        python3 -B - <<'PYCODE'
+        import json, os, pathlib, shutil, sys
+        sys.path.insert(0, 'scripts')
+        import build_complete_host as native
+        root = pathlib.Path(os.environ['GITHUB_WORKSPACE'])
+        tmp = pathlib.Path(os.environ['RUNNER_TEMP'])
+        sdk = tmp / 'vix-sdk'
+        cli, installer, tool = (pathlib.Path(os.environ[name]) for name in ('NATIVE_CLI','NATIVE_INSTALLER','NATIVE_RELEASE_TOOL'))
+        cli_runtime, installer_runtime, tool_runtime = (native.linux_runtime(path) for path in (cli, installer, tool))
+        all_runtime = sorted(set(cli_runtime + installer_runtime + tool_runtime))
+        license_file = pathlib.Path(os.environ['OPENSSL_LICENSE'])
+        notices = native.runtime_licenses(all_runtime, license_file, sdk)
+        notices = native.stage_runtime_licenses(notices, license_file, tmp / 'native-runtime-notices')
+        trust, source = tmp / 'vix-provision/releases.toml', tmp / 'vix-provision/source.toml'
+        host_tree, installer_tree = tmp / 'vix-release-tree', tmp / 'vix-bootstrap-tree'
+        native.assemble_native_host_tree(root, sdk, cli, host_tree, 'x86_64-linux-gnu', 'vix', os.environ['RELEASE_VERSION'], os.environ['GITHUB_SHA'], trust, source, cli_runtime, notices, tmp / 'unused-targets', [])
+        native.assemble_native_installer_tree(root, installer, installer_tree, 'x86_64-linux-gnu', trust, source, installer_runtime, notices)
+        native.relocate_linux(host_tree, cli_runtime)
+        native.relocate_linux(installer_tree, installer_runtime, 'vix-installer')
+        shutil.copyfile(tool, root / 'dist/vix-release-tool')
+        (root / 'dist/vix-release-tool').chmod(0o755)
+        (root / 'dist/tool-runtime').mkdir()
+        for dependency in tool_runtime:
+            shutil.copyfile(dependency, root / 'dist/tool-runtime' / dependency.name)
+        native.run('patchelf','--set-rpath','$ORIGIN/tool-runtime',str(root / 'dist/vix-release-tool'))
+        (root / 'dist/native-runtime-inputs.json').write_text(json.dumps(dict(cli=list(map(str,cli_runtime)),installer=list(map(str,installer_runtime)))))
+        PYCODE
+        mapfile -t cli_runtime_libs < <(python3 -c 'import json; print("\n".join(json.load(open("dist/native-runtime-inputs.json"))["cli"]))')
+        mapfile -t installer_runtime_libs < <(python3 -c 'import json; print("\n".join(json.load(open("dist/native-runtime-inputs.json"))["installer"]))')
+        "$NATIVE_INSTALLER" --validate-provisioning
+        test -f "$RUNNER_TEMP/vix-release-tree/share/doc/vix/README.md"
+        test -f "$RUNNER_TEMP/vix-release-tree/share/doc/vix/LICENSE"
+        test -f "$RUNNER_TEMP/vix-release-tree/share/doc/vix/CLI-LICENSE"
+        if ((${#cli_runtime_libs[@]} > 0)); then
+          test -n "$(find "$RUNNER_TEMP/vix-release-tree/share/licenses/runtime" -type f -print -quit)"
+        fi
+        if ((${#installer_runtime_libs[@]} > 0)); then
+          test -n "$(find "$RUNNER_TEMP/vix-bootstrap-tree/share/licenses/runtime" -type f -print -quit)"
+        fi
+        test -f "$RUNNER_TEMP/vix-release-tree/share/completions/bash/vix"
+        test -f "$RUNNER_TEMP/vix-release-tree/share/completions/zsh/_vix"
+        test -f "$RUNNER_TEMP/vix-release-tree/share/completions/fish/vix.fish"
+        readelf -h "$RUNNER_TEMP/vix-release-tree/bin/vix" | grep -F 'Advanced Micro Devices X86-64'
+        readelf -h "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer" | grep -F 'Advanced Micro Devices X86-64'
+        env -u LD_LIBRARY_PATH ldd "$RUNNER_TEMP/vix-release-tree/bin/vix" | tee -a dist/staged-runtime-check.txt
+        env -u LD_LIBRARY_PATH ldd "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer" | tee -a dist/staged-runtime-check.txt
+        if grep -F 'not found' dist/staged-runtime-check.txt; then
+          echo "Staged distribution has unresolved runtime libraries." >&2
+          exit 1
+        fi
+        check_runtime_containment() {
+          local executable="$1"
+          local bundled_lib_dir="$2"
+          local canonical_bundle_dir
+          local dependencies
+          local line soname arrow resolved remainder resolved_path
+          local failed=0
+          canonical_bundle_dir="$(realpath -e -- "$bundled_lib_dir")"
+          dependencies="$(env -u LD_LIBRARY_PATH ldd "$executable")"
+          while IFS= read -r line; do
+            read -r soname arrow resolved remainder <<< "$line"
+            [[ "${arrow:-}" == "=>" ]] || continue
+            if [[ "${resolved:-}" == "not" && "${remainder:-}" == "found" ]]; then
+              echo "missing dependency: $soname" >&2
+              failed=1
+              continue
+            fi
+            [[ "$soname" =~ ^(libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libresolv\.so|ld-linux|linux-vdso) ]] && continue
+            resolved_path="$(realpath -e -- "$resolved")" || {
+              echo "cannot resolve dependency path: $soname => $resolved" >&2
+              failed=1
+              continue
+            }
+            if [[ "$resolved_path" != "$canonical_bundle_dir/"* ]]; then
+              echo "non-system dependency not bundled: $soname => $resolved_path" >&2
+              failed=1
+            fi
+          done <<< "$dependencies"
+          return "$failed"
+        }
+        check_runtime_containment "$RUNNER_TEMP/vix-release-tree/bin/vix" "$RUNNER_TEMP/vix-release-tree/lib"
+        check_runtime_containment "$RUNNER_TEMP/vix-bootstrap-tree/bin/vix-installer" "$RUNNER_TEMP/vix-bootstrap-tree/lib"
+        printf 'format = 1\nrelease = "%s"\ncandidate = "%s"\nsource_ref = "%s"\nsource_sha = "%s"\ncli_version = "%s"\nhost = "x86_64-linux-gnu"\nroot = "%s"\ncli = "%s"\nsdk = "%s"\n' \
+          "$CANDIDATE_IDENTITY" "$CANDIDATE_IDENTITY" "$GITHUB_REF" "$ROOT_SOURCE_SHA" \
+          "$RELEASE_VERSION" "$ROOT_SOURCE_SHA" "$CLI_GITLINK_SHA" "$SDK_VERSION" \
+          > "$RUNNER_TEMP/vix-release-tree/share/vix/release-build-info.toml"
+        cp "$RUNNER_TEMP/vix-release-tree/share/vix/release-build-info.toml" \
+          "$RUNNER_TEMP/vix-bootstrap-tree/share/vix/release-build-info.toml"
+        cp "$RUNNER_TEMP/vix-release-tree/share/vix/release-build-info.toml" dist/release-build-info.toml
+    - name: Create deterministic host archives and digest inventory
+      shell: bash
+      run: |
+        set -euo pipefail
+        export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+        host_archive="vix-x86_64-linux-gnu-${RELEASE_VERSION}${ARCHIVE_SUFFIX}.tar.gz"
+        bootstrap_archive="vix-installer-x86_64-linux-gnu-${RELEASE_VERSION}${ARCHIVE_SUFFIX}.tar.gz"
+        tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+          -C "$RUNNER_TEMP/vix-release-tree" -czf "dist/$host_archive" .
+        tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+          -C "$RUNNER_TEMP/vix-bootstrap-tree" -czf "dist/$bootstrap_archive" .
+        tar -xOf "dist/$host_archive" ./share/vix/release-build-info.toml \
+          | cmp - dist/release-build-info.toml
+        tar -xOf "dist/$bootstrap_archive" ./share/vix/release-build-info.toml \
+          | cmp - dist/release-build-info.toml
+        (cd dist && sha256sum "$host_archive" \
+          "$bootstrap_archive" release-build-info.toml > SHA256SUMS)
+        (cd dist && sha256sum "$host_archive" \
+          "$bootstrap_archive" vix-release-tool tool-runtime/* \
+          release-build-info.toml > QUALIFIED-SHA256SUMS)
+        test -s "dist/$host_archive"
+        test -s "dist/$bootstrap_archive"
+        (cd dist && sha256sum --check SHA256SUMS)
+        (cd dist && sha256sum --check QUALIFIED-SHA256SUMS)
+    - uses: actions/upload-artifact@v6
+      with:
+        name: vix-release-x86_64-linux-gnu
+        path: |
+          dist/vix-x86_64-linux-gnu-*.tar.gz
+          dist/vix-installer-x86_64-linux-gnu-*.tar.gz
+          dist/vix-release-tool
+          dist/tool-runtime/
+          dist/release-build-info.toml
+          dist/SHA256SUMS
+          dist/QUALIFIED-SHA256SUMS
+          dist/staged-runtime-check.txt
+        if-no-files-found: error
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: native-release-evidence-${{ github.job }}-${{ strategy.job-index }}
+        path: ${{ runner.temp }}/native-release/evidence/
   attest-qualified-artifacts:
     if: ${{ !inputs.complete_release_only }}
     name: Attest qualified archive and bootstrap provenance
@@ -707,219 +596,220 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v6
-        with:
-          name: vix-release-x86_64-linux-gnu
-          path: dist
-      - name: Verify exact qualification digests before attestation
-        run: |
-          set -euo pipefail
-          (cd dist && sha256sum --check SHA256SUMS)
-          (cd dist && sha256sum --check QUALIFIED-SHA256SUMS)
-      - uses: actions/attest-build-provenance@v3
-        with:
-          subject-path: |
-            dist/vix-x86_64-linux-gnu-*.tar.gz
-            dist/vix-installer-x86_64-linux-gnu-*.tar.gz
-            dist/vix-release-tool
-            dist/tool-runtime/libcrypto.so.3
-            dist/release-build-info.toml
-
+    - uses: actions/download-artifact@v6
+      with:
+        name: vix-release-x86_64-linux-gnu
+        path: dist
+    - name: Verify exact qualification digests before attestation
+      run: |
+        set -euo pipefail
+        (cd dist && sha256sum --check SHA256SUMS)
+        (cd dist && sha256sum --check QUALIFIED-SHA256SUMS)
+    - uses: actions/attest-build-provenance@v3
+      with:
+        subject-path: |
+          dist/vix-x86_64-linux-gnu-*.tar.gz
+          dist/vix-installer-x86_64-linux-gnu-*.tar.gz
+          dist/vix-release-tool
+          dist/tool-runtime/*
+          dist/release-build-info.toml
   verify-extracted-archive-and-sdk:
     if: ${{ !inputs.complete_release_only }}
     name: Fresh-directory archive and installed SDK qualification
-    needs: [build-qualified-artifact, attest-qualified-artifacts]
+    needs:
+    - build-qualified-artifact
+    - attest-qualified-artifacts
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
       attestations: read
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - uses: actions/download-artifact@v6
-        with:
-          name: vix-release-x86_64-linux-gnu
-          path: dist
-      - name: Verify archive checksums and GitHub provenance
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          (cd dist && sha256sum --check SHA256SUMS)
-          (cd dist && sha256sum --check QUALIFIED-SHA256SUMS)
-          release_version="$(awk -F'"' '$1 == "cli_version = " {print $2}' dist/release-build-info.toml)"
-          source_sha="$(awk -F'"' '$1 == "source_sha = " {print $2}' dist/release-build-info.toml)"
-          candidate="$(awk -F'"' '$1 == "candidate = " {print $2}' dist/release-build-info.toml)"
-          test -n "$release_version" && test "$source_sha" = "$GITHUB_SHA" && test -n "$candidate"
-          archive_suffix=""
-          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
-            archive_suffix="-candidate-${source_sha:0:12}"
-          fi
-          host_archive="dist/vix-x86_64-linux-gnu-${release_version}${archive_suffix}.tar.gz"
-          bootstrap_archive="dist/vix-installer-x86_64-linux-gnu-${release_version}${archive_suffix}.tar.gz"
-          gh attestation verify "$host_archive" --repo "$GITHUB_REPOSITORY"
-          gh attestation verify "$bootstrap_archive" --repo "$GITHUB_REPOSITORY"
-          gh attestation verify dist/vix-release-tool --repo "$GITHUB_REPOSITORY"
-          gh attestation verify dist/release-build-info.toml --repo "$GITHUB_REPOSITORY"
-          grep -Fx 'host = "x86_64-linux-gnu"' dist/release-build-info.toml
-          grep -Fx "candidate = \"${candidate}\"" dist/release-build-info.toml
-          grep -Fx "source_ref = \"${GITHUB_REF}\"" dist/release-build-info.toml
-          grep -Fx "source_sha = \"${GITHUB_SHA}\"" dist/release-build-info.toml
-          grep -F "root = \"$(git rev-parse HEAD)\"" dist/release-build-info.toml
-          grep -F "cli = \"$(git ls-tree HEAD modules/cli | awk '{print $3}')\"" dist/release-build-info.toml
-      - name: Extract into a fresh directory outside all build trees
-        shell: bash
-        run: |
-          set -euo pipefail
-          release_version="$(awk -F'"' '$1 == "cli_version = " {print $2}' dist/release-build-info.toml)"
-          source_sha="$(awk -F'"' '$1 == "source_sha = " {print $2}' dist/release-build-info.toml)"
-          archive_suffix=""
-          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
-            archive_suffix="-candidate-${source_sha:0:12}"
-          fi
-          host_archive="dist/vix-x86_64-linux-gnu-${release_version}${archive_suffix}.tar.gz"
-          fresh="$RUNNER_TEMP/vix-extracted-clean"
-          test ! -e "$fresh"
-          mkdir -p "$fresh"
-          tar -xzf "$host_archive" -C "$fresh"
-          test -x "$fresh/bin/vix"
-          test -s "$fresh/share/vix/native-sdk-usage.json"
-          cmp "$fresh/share/vix/release-build-info.toml" dist/release-build-info.toml
-          grep -Fx "cli_version = \"$release_version\"" dist/release-build-info.toml
-          grep -Fx "sdk = \"$release_version\"" dist/release-build-info.toml
-          env -u LD_LIBRARY_PATH "$fresh/bin/vix" --version | tee "$RUNNER_TEMP/vix-version.txt"
-          sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$RUNNER_TEMP/vix-version.txt" \
-            | grep -Fx "vix $release_version"
-          env -u LD_LIBRARY_PATH "$fresh/bin/vix" help > "$RUNNER_TEMP/vix-help.txt"
-          actual_commands="$(awk '
-            /^(Project|Packages|System):$/ { section=1; next }
-            /^Global options:/ { section=0 }
-            section && /^[[:space:]]+[a-z][a-z0-9-]*[[:space:]]/ { print $1 }
-          ' "$RUNNER_TEMP/vix-help.txt" | paste -sd' ' -)"
-          test "$actual_commands" = "new init build run test fmt dev add remove update install publish plugin upgrade"
-          ! grep -R -F "$GITHUB_WORKSPACE" "$fresh/include" "$fresh/lib/cmake/Vix" "$fresh/share"
-          # Public headers include a small number of installed detail headers.
-          # Reject internal Engine and test headers without breaking those
-          # required transitive includes.
-          ! find "$fresh/include/vix" -type f \( -name '*Engine.hpp' -o -name '*Test.hpp' \) | grep -q .
-          ! find "$fresh" \( -name CMakeCache.txt -o -name build.ninja -o -name compile_commands.json \) -print | grep -q .
-          ldd "$fresh/bin/vix" | tee "$RUNNER_TEMP/extracted-runtime.txt"
-          ! grep -F 'not found' "$RUNNER_TEMP/extracted-runtime.txt"
-          bundled_real="$(realpath "$fresh/lib")"
-          runtime_check_failed=0
-          while read -r name arrow location _; do
-            [[ "$arrow" == "=>" ]] || continue
-            case "$name" in
-              libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libresolv.so*|ld-linux*|linux-vdso*)
-                continue
-                ;;
-            esac
-            resolved="$(realpath "$location")"
-            case "$resolved" in
-              "$bundled_real"/*) ;;
-              *)
-                echo "non-system dependency not bundled: $name => $location (resolved: $resolved)" >&2
-                runtime_check_failed=1
-                ;;
-            esac
-          done < "$RUNNER_TEMP/extracted-runtime.txt"
-          test "$runtime_check_failed" -eq 0
-      - name: Install SDK consumer build dependencies
-        run: |
-          for source in /etc/apt/sources.list.d/*microsoft*; do
-            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
-          done
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake build-essential \
-            pkg-config libssl-dev zlib1g-dev libsqlite3-dev libbrotli-dev \
-            libspdlog-dev libfmt-dev libcurl4-openssl-dev nlohmann-json3-dev
-      - name: Build and run an independent consumer using only the extracted SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S tests/distribution_archive_consumer \
-            -B "$RUNNER_TEMP/archive-sdk-consumer-build" \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/vix-extracted-clean"
-          cmake --build "$RUNNER_TEMP/archive-sdk-consumer-build" --parallel 2
-          PATH="$RUNNER_TEMP/vix-extracted-clean/bin:$PATH" \
-            "$RUNNER_TEMP/archive-sdk-consumer-build/vix_distribution_archive_consumer"
-      - name: Qualify native CLI consumption of every component from the extracted distribution
-        shell: bash
-        run: |
-          set -euo pipefail
-          env -u LD_LIBRARY_PATH python3 modules/cli/tests/NativeStandaloneSdkWorkflowTest.py \
-            --cli "$RUNNER_TEMP/vix-extracted-clean/bin/vix" \
-            --sdk "$RUNNER_TEMP/vix-extracted-clean" \
-            --artifacts "$RUNNER_TEMP/standalone-sdk-qualification"
-      - name: Validate extracted bootstrap provisioning locally
-        shell: bash
-        run: |
-          set -euo pipefail
-          release_version="$(awk -F'"' '$1 == "cli_version = " {print $2}' dist/release-build-info.toml)"
-          source_sha="$(awk -F'"' '$1 == "source_sha = " {print $2}' dist/release-build-info.toml)"
-          archive_suffix=""
-          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
-            archive_suffix="-candidate-${source_sha:0:12}"
-          fi
-          bootstrap_archive="dist/vix-installer-x86_64-linux-gnu-${release_version}${archive_suffix}.tar.gz"
-          bootstrap="$RUNNER_TEMP/vix-bootstrap-extracted"
-          mkdir -p "$bootstrap"
-          tar -xzf "$bootstrap_archive" -C "$bootstrap"
-          test -x "$bootstrap/bin/vix-installer"
-          cmp "$bootstrap/share/vix/release-build-info.toml" dist/release-build-info.toml
-          "$bootstrap/bin/vix-installer" --validate-provisioning
-          ! grep -R -F "$GITHUB_WORKSPACE" "$bootstrap/share/vix"
-          ldd "$bootstrap/bin/vix-installer" | tee "$RUNNER_TEMP/bootstrap-runtime.txt"
-          ! grep -F 'not found' "$RUNNER_TEMP/bootstrap-runtime.txt"
-          bootstrap_bundled_real="$(realpath "$bootstrap/lib")"
-          bootstrap_runtime_check_failed=0
-          while read -r name arrow location _; do
-            [[ "$arrow" == "=>" ]] || continue
-            case "$name" in
-              libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libresolv.so*|ld-linux*|linux-vdso*)
-                continue
-                ;;
-            esac
-            resolved="$(realpath "$location")"
-            case "$resolved" in
-              "$bootstrap_bundled_real"/*) ;;
-              *)
-                echo "non-system dependency not bundled: $name => $location (resolved: $resolved)" >&2
-                bootstrap_runtime_check_failed=1
-                ;;
-            esac
-          done < "$RUNNER_TEMP/bootstrap-runtime.txt"
-          test "$bootstrap_runtime_check_failed" -eq 0
-
+    - uses: actions/checkout@v5
+      with:
+        submodules: recursive
+        persist-credentials: false
+    - uses: actions/download-artifact@v6
+      with:
+        name: vix-release-x86_64-linux-gnu
+        path: dist
+    - name: Verify archive checksums and GitHub provenance
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        (cd dist && sha256sum --check SHA256SUMS)
+        (cd dist && sha256sum --check QUALIFIED-SHA256SUMS)
+        release_version="$(awk -F'"' '$1 == "cli_version = " {print $2}' dist/release-build-info.toml)"
+        source_sha="$(awk -F'"' '$1 == "source_sha = " {print $2}' dist/release-build-info.toml)"
+        candidate="$(awk -F'"' '$1 == "candidate = " {print $2}' dist/release-build-info.toml)"
+        test -n "$release_version" && test "$source_sha" = "$GITHUB_SHA" && test -n "$candidate"
+        archive_suffix=""
+        if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+          archive_suffix="-candidate-${source_sha:0:12}"
+        fi
+        host_archive="dist/vix-x86_64-linux-gnu-${release_version}${archive_suffix}.tar.gz"
+        bootstrap_archive="dist/vix-installer-x86_64-linux-gnu-${release_version}${archive_suffix}.tar.gz"
+        gh attestation verify "$host_archive" --repo "$GITHUB_REPOSITORY"
+        gh attestation verify "$bootstrap_archive" --repo "$GITHUB_REPOSITORY"
+        gh attestation verify dist/vix-release-tool --repo "$GITHUB_REPOSITORY"
+        gh attestation verify dist/release-build-info.toml --repo "$GITHUB_REPOSITORY"
+        grep -Fx 'host = "x86_64-linux-gnu"' dist/release-build-info.toml
+        grep -Fx "candidate = \"${candidate}\"" dist/release-build-info.toml
+        grep -Fx "source_ref = \"${GITHUB_REF}\"" dist/release-build-info.toml
+        grep -Fx "source_sha = \"${GITHUB_SHA}\"" dist/release-build-info.toml
+        grep -F "root = \"$(git rev-parse HEAD)\"" dist/release-build-info.toml
+        grep -F "cli = \"$(git ls-tree HEAD modules/cli | awk '{print $3}')\"" dist/release-build-info.toml
+    - name: Extract into a fresh directory outside all build trees
+      shell: bash
+      run: |
+        set -euo pipefail
+        release_version="$(awk -F'"' '$1 == "cli_version = " {print $2}' dist/release-build-info.toml)"
+        source_sha="$(awk -F'"' '$1 == "source_sha = " {print $2}' dist/release-build-info.toml)"
+        archive_suffix=""
+        if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+          archive_suffix="-candidate-${source_sha:0:12}"
+        fi
+        host_archive="dist/vix-x86_64-linux-gnu-${release_version}${archive_suffix}.tar.gz"
+        fresh="$RUNNER_TEMP/vix-extracted-clean"
+        test ! -e "$fresh"
+        mkdir -p "$fresh"
+        tar -xzf "$host_archive" -C "$fresh"
+        test -x "$fresh/bin/vix"
+        test -s "$fresh/share/vix/native-sdk-usage.json"
+        cmp "$fresh/share/vix/release-build-info.toml" dist/release-build-info.toml
+        grep -Fx "cli_version = \"$release_version\"" dist/release-build-info.toml
+        grep -Fx "sdk = \"$release_version\"" dist/release-build-info.toml
+        env -u LD_LIBRARY_PATH "$fresh/bin/vix" --version | tee "$RUNNER_TEMP/vix-version.txt"
+        sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$RUNNER_TEMP/vix-version.txt" \
+          | grep -Fx "vix $release_version"
+        env -u LD_LIBRARY_PATH "$fresh/bin/vix" help > "$RUNNER_TEMP/vix-help.txt"
+        actual_commands="$(awk '
+          /^(Project|Packages|System):$/ { section=1; next }
+          /^Global options:/ { section=0 }
+          section && /^[[:space:]]+[a-z][a-z0-9-]*[[:space:]]/ { print $1 }
+        ' "$RUNNER_TEMP/vix-help.txt" | paste -sd' ' -)"
+        test "$actual_commands" = "new init build run test fmt dev add remove update install publish plugin upgrade"
+        ! grep -R -F "$GITHUB_WORKSPACE" "$fresh/include" "$fresh/lib/cmake/Vix" "$fresh/share"
+        # Public headers include a small number of installed detail headers.
+        # Reject internal Engine and test headers without breaking those
+        # required transitive includes.
+        ! find "$fresh/include/vix" -type f \( -name '*Engine.hpp' -o -name '*Test.hpp' \) | grep -q .
+        ! find "$fresh" \( -name CMakeCache.txt -o -name build.ninja -o -name compile_commands.json \) -print | grep -q .
+        ldd "$fresh/bin/vix" | tee "$RUNNER_TEMP/extracted-runtime.txt"
+        ! grep -F 'not found' "$RUNNER_TEMP/extracted-runtime.txt"
+        bundled_real="$(realpath "$fresh/lib")"
+        runtime_check_failed=0
+        while read -r name arrow location _; do
+          [[ "$arrow" == "=>" ]] || continue
+          case "$name" in
+            libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libresolv.so*|ld-linux*|linux-vdso*)
+              continue
+              ;;
+          esac
+          resolved="$(realpath "$location")"
+          case "$resolved" in
+            "$bundled_real"/*) ;;
+            *)
+              echo "non-system dependency not bundled: $name => $location (resolved: $resolved)" >&2
+              runtime_check_failed=1
+              ;;
+          esac
+        done < "$RUNNER_TEMP/extracted-runtime.txt"
+        test "$runtime_check_failed" -eq 0
+    - name: Install SDK consumer build dependencies
+      run: |
+        for source in /etc/apt/sources.list.d/*microsoft*; do
+          if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
+        done
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends cmake build-essential \
+          pkg-config libssl-dev zlib1g-dev libsqlite3-dev libbrotli-dev \
+          libspdlog-dev libfmt-dev libcurl4-openssl-dev nlohmann-json3-dev
+    - name: Build and run an independent consumer using only the extracted SDK
+      shell: bash
+      run: |
+        set -euo pipefail
+        cmake -S tests/distribution_archive_consumer \
+          -B "$RUNNER_TEMP/archive-sdk-consumer-build" \
+          -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/vix-extracted-clean"
+        cmake --build "$RUNNER_TEMP/archive-sdk-consumer-build" --parallel 2
+        PATH="$RUNNER_TEMP/vix-extracted-clean/bin:$PATH" \
+          "$RUNNER_TEMP/archive-sdk-consumer-build/vix_distribution_archive_consumer"
+    - name: Qualify native CLI consumption of every component from the extracted distribution
+      shell: bash
+      run: |
+        set -euo pipefail
+        env -u LD_LIBRARY_PATH python3 modules/cli/tests/NativeStandaloneSdkWorkflowTest.py \
+          --cli "$RUNNER_TEMP/vix-extracted-clean/bin/vix" \
+          --sdk "$RUNNER_TEMP/vix-extracted-clean" \
+          --artifacts "$RUNNER_TEMP/standalone-sdk-qualification"
+    - name: Validate extracted bootstrap provisioning locally
+      shell: bash
+      run: |
+        set -euo pipefail
+        release_version="$(awk -F'"' '$1 == "cli_version = " {print $2}' dist/release-build-info.toml)"
+        source_sha="$(awk -F'"' '$1 == "source_sha = " {print $2}' dist/release-build-info.toml)"
+        archive_suffix=""
+        if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+          archive_suffix="-candidate-${source_sha:0:12}"
+        fi
+        bootstrap_archive="dist/vix-installer-x86_64-linux-gnu-${release_version}${archive_suffix}.tar.gz"
+        bootstrap="$RUNNER_TEMP/vix-bootstrap-extracted"
+        mkdir -p "$bootstrap"
+        tar -xzf "$bootstrap_archive" -C "$bootstrap"
+        test -x "$bootstrap/bin/vix-installer"
+        cmp "$bootstrap/share/vix/release-build-info.toml" dist/release-build-info.toml
+        "$bootstrap/bin/vix-installer" --validate-provisioning
+        ! grep -R -F "$GITHUB_WORKSPACE" "$bootstrap/share/vix"
+        ldd "$bootstrap/bin/vix-installer" | tee "$RUNNER_TEMP/bootstrap-runtime.txt"
+        ! grep -F 'not found' "$RUNNER_TEMP/bootstrap-runtime.txt"
+        bootstrap_bundled_real="$(realpath "$bootstrap/lib")"
+        bootstrap_runtime_check_failed=0
+        while read -r name arrow location _; do
+          [[ "$arrow" == "=>" ]] || continue
+          case "$name" in
+            libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libresolv.so*|ld-linux*|linux-vdso*)
+              continue
+              ;;
+          esac
+          resolved="$(realpath "$location")"
+          case "$resolved" in
+            "$bootstrap_bundled_real"/*) ;;
+            *)
+              echo "non-system dependency not bundled: $name => $location (resolved: $resolved)" >&2
+              bootstrap_runtime_check_failed=1
+              ;;
+          esac
+        done < "$RUNNER_TEMP/bootstrap-runtime.txt"
+        test "$bootstrap_runtime_check_failed" -eq 0
   define-complete-hosts:
     name: Define complete native distribution set
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.hosts.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - id: hosts
-        shell: bash
-        run: |
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
-          from pathlib import Path
-          definition = json.loads(Path('cmake/ReleaseHosts.json').read_text())
-          assert definition['format'] == 1 and len(definition['hosts']) == 5
-          print('matrix=' + json.dumps({'include': definition['hosts']}, separators=(',', ':')))
-          PY
-
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+    - id: hosts
+      shell: bash
+      run: |
+        python3 - <<'PY' >> "$GITHUB_OUTPUT"
+        import json
+        from pathlib import Path
+        definition = json.loads(Path('cmake/ReleaseHosts.json').read_text())
+        assert definition['format'] == 1 and len(definition['hosts']) == 5
+        print('matrix=' + json.dumps({'include': definition['hosts']}, separators=(',', ':')))
+        PY
   build-complete-host:
     name: Complete host candidate (${{ matrix.host }})
-    needs: [define-complete-hosts, qualify-multi-target-components]
+    needs:
+    - define-complete-hosts
+    - qualify-multi-target-components
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 150
+    timeout-minutes: 180
     permissions:
       contents: read
       attestations: read
@@ -927,355 +817,268 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.define-complete-hosts.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          submodules: recursive
-          persist-credentials: false
-      - name: Verify exact source and public release version
-        shell: bash
-        run: |
-          set -euo pipefail
-          git submodule status --recursive | tee "$RUNNER_TEMP/complete-submodules.txt"
-          ! grep -Eq '^[+-U]' "$RUNNER_TEMP/complete-submodules.txt"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C modules/cli rev-parse HEAD)" = "$(git ls-tree HEAD modules/cli | awk '{print $3}')"
-          test -z "$(git status --porcelain --untracked-files=all)"
-          version="$(cat VERSION)"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "${GITHUB_REF_NAME#v}" = "$version"; fi
-          echo "VIX_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
-          echo "VIX_CLI_SHA=$(git -C modules/cli rev-parse HEAD)" >> "$GITHUB_ENV"
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
-        with:
-          arch: x64
-      - name: Provision Windows build dependencies
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          choco install strawberryperl nasm --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL build tools failed to install' }
-          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
-            $nasm = Get-ChildItem -Path "$env:ProgramFiles/NASM", "$env:ChocolateyInstall/lib/nasm" `
-              -Filter nasm.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $nasm) { throw 'NASM executable was not found after installation' }
-            $nasmPath = $nasm.FullName
-          } else {
-            $nasmPath = (Get-Command nasm).Source
-          }
-          $nasmBin = Join-Path $env:RUNNER_TEMP 'nasm-bin'
-          New-Item -ItemType Directory -Force $nasmBin | Out-Null
-          Copy-Item -Force $nasmPath (Join-Path $nasmBin 'nasm.exe')
-          Add-Content $env:GITHUB_PATH $nasmBin
-          $vcpkg = (Get-Command vcpkg -ErrorAction Stop).Source
-          $vcpkgRoot = Split-Path $vcpkg
-          & $vcpkg install --classic zlib:x64-windows --disable-metrics --vcpkg-root $vcpkgRoot
-          if ($LASTEXITCODE -ne 0) { throw 'vcpkg zlib provisioning failed' }
-          Add-Content $env:GITHUB_ENV "VCPKG_ROOT=$vcpkgRoot"
-          Add-Content $env:GITHUB_ENV "VIX_VCPKG_TOOLCHAIN=$(Join-Path $vcpkgRoot 'scripts/buildsystems/vcpkg.cmake')"
-      - name: Provision Linux build dependencies
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          for source in /etc/apt/sources.list.d/*microsoft*; do
-            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
-          done
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build \
-            pkg-config git patchelf binutils nlohmann-json3-dev libssl-dev zlib1g-dev \
-            libsqlite3-dev libbrotli-dev libspdlog-dev libfmt-dev libcurl4-openssl-dev
-      - name: Provision macOS build dependencies
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 \
-            HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 \
-            brew install cmake ninja sqlite3 brotli spdlog fmt curl nlohmann-json
-          echo "CMAKE_PREFIX_PATH=$(brew --prefix sqlite3):$(brew --prefix brotli):$(brew --prefix spdlog):$(brew --prefix fmt):$(brew --prefix curl)" >> "$GITHUB_ENV"
-      - name: Provision verified OpenSSL 3.5.9 on POSIX
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/openssl-3.5.9.tar.gz"
-          curl --fail --location --silent --show-error https://www.openssl.org/source/openssl-3.5.9.tar.gz -o "$archive"
-          echo '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a  '"$archive" | shasum -a 256 --check
-          tar -xzf "$archive" -C "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP/openssl-3.5.9"
-          ./config shared no-tests --prefix="$RUNNER_TEMP/vix-sdk" --libdir=lib
-          make -j2
-          make install_sw
-          echo "OPENSSL_ROOT_DIR=$RUNNER_TEMP/vix-sdk" >> "$GITHUB_ENV"
-          echo "OPENSSL_LICENSE=$RUNNER_TEMP/openssl-3.5.9/LICENSE.txt" >> "$GITHUB_ENV"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            echo "LD_LIBRARY_PATH=$RUNNER_TEMP/vix-sdk/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-          fi
-      - name: Provision verified OpenSSL 3.5.9 with MSVC
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'openssl-3.5.9.tar.gz'
-          Invoke-WebRequest -Uri 'https://www.openssl.org/source/openssl-3.5.9.tar.gz' -OutFile $archive
-          if ((Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant() -ne '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a') { throw 'Unexpected OpenSSL source hash' }
-          tar -xzf $archive -C $env:RUNNER_TEMP
-          $source = Join-Path $env:RUNNER_TEMP 'openssl-3.5.9'
-          $prefix = Join-Path $env:RUNNER_TEMP 'vix-sdk'
-          Push-Location $source
-          perl Configure VC-WIN64A no-shared no-tests "--prefix=$prefix" --libdir=lib
-          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL Configure failed' }
-          nmake
-          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL build failed' }
-          nmake install_sw
-          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL install failed' }
-          Pop-Location
-          Add-Content $env:GITHUB_ENV "OPENSSL_ROOT_DIR=$($prefix -replace '\\', '/')"
-          Add-Content $env:GITHUB_ENV "OPENSSL_LICENSE=$($source -replace '\\', '/')/LICENSE.txt"
-      - name: Build and install native SDK and CLI
-        shell: bash
-        run: |
-          set -euo pipefail
-          cli_args=(-DVIX_CLI_BUILD_TESTS=OFF)
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            cli_args+=("-DCMAKE_TOOLCHAIN_FILE=$VIX_VCPKG_TOOLCHAIN" -DVCPKG_TARGET_TRIPLET=x64-windows)
-          fi
-          cmake -S . -B sdk-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_TESTS=OFF -DVIX_BUILD_NETWORK=ON \
-            -DVIX_ENABLE_INSTALL=ON -DVIX_GENERATE_NATIVE_SDK_USAGE=ON -DVIX_ENABLE_WARNINGS=ON \
-            -DVIX_BUILD_HTTP_EXPERIMENTAL=ON -DVIX_INSTALL_HTTP_EXPERIMENTAL=ON \
-            -DVIX_BUILD_TLS_EXPERIMENTAL=ON -DVIX_INSTALL_TLS_EXPERIMENTAL=ON \
-            -DVIX_BUILD_HTTP_TLS_EXPERIMENTAL=ON -DVIX_INSTALL_HTTP_TLS_EXPERIMENTAL=ON \
-            "-DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR"
-          cmake --build sdk-build --config Release --parallel 2
-          cmake --install sdk-build --config Release --prefix "$RUNNER_TEMP/vix-sdk"
-          cmake -S modules/cli -B cli-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            "-DVIX_CLI_VERSION=$VIX_RELEASE_VERSION" \
-            -DVIX_REQUESTS_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
-            -DVIX_CORE_WITH_UI=OFF -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
-            "-DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR" "${cli_args[@]}"
-          cmake --build cli-build --config Release --target vix_cli --parallel 2
-          cli=cli-build/vix
-          if [[ "$RUNNER_OS" == Windows ]]; then cli=cli-build/vix.exe; fi
-          "$cli" --version | grep -Fx "vix $VIX_RELEASE_VERSION"
-          if [[ "$RUNNER_OS" == Windows ]]; then MSYS_NO_PATHCONV=1 dumpbin /dependents "$cli"; fi
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            otool -L "$cli"
-            if otool -L "$cli" | grep -E '/(opt/homebrew|usr/local)/opt/zlib/'; then
-              echo 'Native macOS CLI unexpectedly depends on Homebrew zlib.' >&2
-              exit 1
-            fi
-          fi
-      - uses: actions/download-artifact@v6
-        with:
-          name: vix-qualified-target-sdks
-          path: target-assets
-      - name: Verify and extract independently qualified target SDKs
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          suffix=""
-          if [[ "$GITHUB_REF_TYPE" != tag ]]; then suffix="-candidate-${GITHUB_SHA:0:12}"; fi
-          target_root="$RUNNER_TEMP/vix-targets"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            target_root="$(cygpath -u "$RUNNER_TEMP")/vix-targets"
-          fi
-          for target in android-arm64-v8a-api21 android-x86_64-api21 wasm32-wasip2; do
-            asset="vix-sdk-${target}-${VIX_RELEASE_VERSION}${suffix}.tar.gz"
-            (cd target-assets && sha256sum --check "$asset.sha256")
-            gh attestation verify "target-assets/$asset" --repo "$GITHUB_REPOSITORY"
-            mkdir -p "$target_root/$target"
-            tar -xzf "target-assets/$asset" -C "$target_root/$target"
-          done
-      - name: Provision public trust and source configuration
-        shell: bash
-        env:
-          RELEASE_KEY_ID: ${{ vars.VIX_RELEASE_KEY_ID }}
-          RELEASE_PUBLIC_KEY: ${{ vars.VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX }}
-          RELEASE_BASE_URL: ${{ vars.VIX_OFFICIAL_RELEASE_BASE_URL }}
-        run: |
-          set -euo pipefail
-          [[ "$RELEASE_KEY_ID" =~ ^[A-Za-z0-9._-]+$ ]]
-          [[ "$RELEASE_PUBLIC_KEY" =~ ^[0-9A-Fa-f]{64}$ ]]
-          test "$RELEASE_BASE_URL" = "https://github.com/$GITHUB_REPOSITORY/releases"
-          provision_root="$RUNNER_TEMP/vix-provision"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            provision_root="$(cygpath -u "$RUNNER_TEMP")/vix-provision"
-          fi
-          mkdir -p "$provision_root"
-          printf 'format = 1\n\n[[trusted-key]]\nkey-id = "%s"\nalgorithm = "ed25519"\npublic-key = "%s"\n' \
-            "$RELEASE_KEY_ID" "$RELEASE_PUBLIC_KEY" > "$provision_root/releases.toml"
-          printf 'format = 1\n\n[channels.stable]\nmanifest = "%s/latest/download/release-manifest.toml"\nsignature = "%s/latest/download/release-signature.toml"\n' \
-            "$RELEASE_BASE_URL" "$RELEASE_BASE_URL" > "$provision_root/source.toml"
-      - name: Assemble complete native archive and exact inventory
-        shell: bash
-        run: |
-          set -euo pipefail
-          cli=cli-build/vix
-          if [[ "$RUNNER_OS" == Windows ]]; then cli=cli-build/vix.exe; fi
-          python3 scripts/build_complete_host.py \
-            --definitions cmake/ReleaseHosts.json --host '${{ matrix.host }}' \
-            --version "$VIX_RELEASE_VERSION" --source-sha "$GITHUB_SHA" \
-            --cli-sha "$VIX_CLI_SHA" --cli "$cli" --sdk "$RUNNER_TEMP/vix-sdk" \
-            --sdk-build sdk-build --targets "$RUNNER_TEMP/vix-targets" \
-            --trust "$RUNNER_TEMP/vix-provision/releases.toml" \
-            --source-config "$RUNNER_TEMP/vix-provision/source.toml" \
-            --openssl-license "$OPENSSL_LICENSE" --source-ref "$GITHUB_REF" \
-            --output "$RUNNER_TEMP/vix-complete-output"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: vix-complete-${{ matrix.host }}
-          path: |
-            ${{ runner.temp }}/vix-complete-output/vix-*.tar.gz
-            ${{ runner.temp }}/vix-complete-output/vix-*.zip
-            ${{ runner.temp }}/vix-complete-output/candidate.json
-          if-no-files-found: error
-
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Verify exact source and public release version
+      shell: bash
+      run: |
+        set -euo pipefail
+        git submodule status --recursive | tee "$RUNNER_TEMP/complete-submodules.txt"
+        ! grep -Eq '^[+-U]' "$RUNNER_TEMP/complete-submodules.txt"
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        test "$(git -C modules/cli rev-parse HEAD)" = "$(git ls-tree HEAD modules/cli | awk '{print $3}')"
+        test -z "$(git status --porcelain --untracked-files=all)"
+        version="$(cat VERSION)"
+        if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "${GITHUB_REF_NAME#v}" = "$version"; fi
+        echo "VIX_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+        echo "VIX_CLI_SHA=$(git -C modules/cli rev-parse HEAD)" >> "$GITHUB_ENV"
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: x64
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-release
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - id: binaries
+      uses: ./.github/actions/native-binaries
+      with:
+        directory: ${{ steps.native.outputs.directory }}
+        version: ${{ env.VIX_RELEASE_VERSION }}
+    - name: Build and publish complete native SDK and inspect the actual CLI
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_qualification.py sdk --directory '${{ steps.native.outputs.directory }}' --variant complete --version "$VIX_RELEASE_VERSION" --output "$RUNNER_TEMP/vix-sdk" --jobs 2
+        "$NATIVE_CLI" --version | grep -Fx "vix $VIX_RELEASE_VERSION"
+        if [[ "$RUNNER_OS" == Windows ]]; then MSYS_NO_PATHCONV=1 dumpbin /dependents "$NATIVE_CLI"; fi
+        if [[ "$RUNNER_OS" == macOS ]]; then
+         otool -L "$NATIVE_CLI"
+         if otool -L "$NATIVE_CLI" | grep -E "/(opt/homebrew|usr/local)/opt/zlib/"; then exit 1; fi
+        fi
+    - uses: actions/download-artifact@v6
+      with:
+        name: vix-qualified-target-sdks
+        path: target-assets
+    - name: Verify and extract independently qualified target SDKs
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        suffix=""
+        if [[ "$GITHUB_REF_TYPE" != tag ]]; then suffix="-candidate-${GITHUB_SHA:0:12}"; fi
+        target_root="$RUNNER_TEMP/vix-targets"
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          target_root="$(cygpath -u "$RUNNER_TEMP")/vix-targets"
+        fi
+        for target in android-arm64-v8a-api21 android-x86_64-api21 wasm32-wasip2; do
+          asset="vix-sdk-${target}-${VIX_RELEASE_VERSION}${suffix}.tar.gz"
+          (cd target-assets && sha256sum --check "$asset.sha256")
+          gh attestation verify "target-assets/$asset" --repo "$GITHUB_REPOSITORY"
+          mkdir -p "$target_root/$target"
+          tar -xzf "target-assets/$asset" -C "$target_root/$target"
+        done
+    - name: Provision public trust and source configuration
+      shell: bash
+      env:
+        RELEASE_KEY_ID: ${{ vars.VIX_RELEASE_KEY_ID }}
+        RELEASE_PUBLIC_KEY: ${{ vars.VIX_RELEASE_AUTHORITY_PUBLIC_KEY_HEX }}
+        RELEASE_BASE_URL: ${{ vars.VIX_OFFICIAL_RELEASE_BASE_URL }}
+      run: |
+        set -euo pipefail
+        [[ "$RELEASE_KEY_ID" =~ ^[A-Za-z0-9._-]+$ ]]
+        [[ "$RELEASE_PUBLIC_KEY" =~ ^[0-9A-Fa-f]{64}$ ]]
+        test "$RELEASE_BASE_URL" = "https://github.com/$GITHUB_REPOSITORY/releases"
+        provision_root="$RUNNER_TEMP/vix-provision"
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          provision_root="$(cygpath -u "$RUNNER_TEMP")/vix-provision"
+        fi
+        mkdir -p "$provision_root"
+        printf 'format = 1\n\n[[trusted-key]]\nkey-id = "%s"\nalgorithm = "ed25519"\npublic-key = "%s"\n' \
+          "$RELEASE_KEY_ID" "$RELEASE_PUBLIC_KEY" > "$provision_root/releases.toml"
+        printf 'format = 1\n\n[channels.stable]\nmanifest = "%s/latest/download/release-manifest.toml"\nsignature = "%s/latest/download/release-signature.toml"\n' \
+          "$RELEASE_BASE_URL" "$RELEASE_BASE_URL" > "$provision_root/source.toml"
+    - name: Assemble complete native archive and exact inventory
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 scripts/build_complete_host.py \
+          --definitions cmake/ReleaseHosts.json --host '${{ matrix.host }}' \
+          --version "$VIX_RELEASE_VERSION" --source-sha "$GITHUB_SHA" \
+          --cli-sha "$VIX_CLI_SHA" --cli "$NATIVE_CLI" --sdk "$RUNNER_TEMP/vix-sdk" \
+          --targets "$RUNNER_TEMP/vix-targets" \
+          --trust "$RUNNER_TEMP/vix-provision/releases.toml" \
+          --source-config "$RUNNER_TEMP/vix-provision/source.toml" \
+          --openssl-license "$OPENSSL_LICENSE" --source-ref "$GITHUB_REF" \
+          --output "$RUNNER_TEMP/vix-complete-output"
+    - uses: actions/upload-artifact@v6
+      with:
+        name: vix-complete-${{ matrix.host }}
+        path: |
+          ${{ runner.temp }}/vix-complete-output/vix-*.tar.gz
+          ${{ runner.temp }}/vix-complete-output/vix-*.zip
+          ${{ runner.temp }}/vix-complete-output/candidate.json
+        if-no-files-found: error
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: native-release-evidence-${{ github.job }}-${{ strategy.job-index }}
+        path: ${{ runner.temp }}/native-release/evidence/
   verify-complete-host:
     name: Independent complete archive qualification (${{ matrix.host }})
-    needs: [define-complete-hosts, build-complete-host]
+    needs:
+    - define-complete-hosts
+    - build-complete-host
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.define-complete-hosts.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
-        with:
-          arch: x64
-      - uses: actions/download-artifact@v6
-        with:
-          name: vix-complete-${{ matrix.host }}
-          path: candidate
-      - name: Extract, execute, consume, and relocate the archive
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 scripts/qualify_complete_host.py \
-            --definitions cmake/ReleaseHosts.json --candidate candidate --source-root .
-
+    - uses: actions/checkout@v5
+      with:
+        submodules: recursive
+        persist-credentials: false
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: x64
+    - uses: actions/download-artifact@v6
+      with:
+        name: vix-complete-${{ matrix.host }}
+        path: candidate
+    - name: Extract, execute, consume, and relocate the archive
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 scripts/qualify_complete_host.py \
+          --definitions cmake/ReleaseHosts.json --candidate candidate --source-root .
   verify-bundled-target-sdks:
     name: Cross-compile with target SDKs inside a complete host archive
-    needs: [verify-complete-host, build-complete-host]
+    needs:
+    - verify-complete-host
+    - build-complete-host
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - uses: actions/download-artifact@v6
-        with:
-          name: vix-complete-x86_64-linux-gnu
-          path: candidate
-      - name: Verify and extract the bundled SDKs after relocation
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(cat VERSION)"
-          archive="candidate/vix-x86_64-linux-gnu-${version}-distribution-${GITHUB_SHA:0:12}.tar.gz"
-          test -s "$archive"
-          mkdir -p "$RUNNER_TEMP/complete target SDKs"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/complete target SDKs"
-          for target in android-arm64-v8a-api21 android-x86_64-api21 wasm32-wasip2; do
-            grep -Fx "version = \"$version\"" "$RUNNER_TEMP/complete target SDKs/target-sdks/$target/share/vix/target-sdk.toml"
-          done
-      - uses: android-actions/setup-android@v4.0.4
-        with:
-          cmdline-tools-version: '15859902'
-          packages: 'platform-tools'
-      - name: Cross-compile Android consumers from bundled SDKs
-        shell: bash
-        run: |
-          set -euo pipefail
-          for attempt in 1 2 3; do
-            if sdkmanager "ndk;27.2.12479018"; then break; fi
-            if [ "$attempt" = 3 ]; then exit 1; fi
-            sleep 10
-          done
-          for pair in android-arm64-v8a-api21:arm64-v8a android-x86_64-api21:x86_64; do
-            target="${pair%%:*}"
-            abi="${pair#*:}"
-            prefix="$RUNNER_TEMP/complete target SDKs/target-sdks/$target"
-            cmake -S tests/target_sdk_consumer -B "$RUNNER_TEMP/consumer-$target" -G Ninja \
-              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
-              -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-21 \
-              -DCMAKE_PREFIX_PATH="$prefix" -DVix_DIR="$prefix/lib/cmake/Vix"
-            cmake --build "$RUNNER_TEMP/consumer-$target" --parallel 2
-          done
-      - name: Provision pinned WASI SDK and Wasmtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/wasi-sdk-34.0-x86_64-linux.tar.gz"
-          curl --fail --location --retry 3 \
-            https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz -o "$archive"
-          echo 'b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  '"$archive" | sha256sum --check
-          mkdir -p "$RUNNER_TEMP/wasi-sdk"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
-          # CMake re-enters the toolchain in try_compile, where -D variables
-          # from the outer configure are not forwarded automatically.
-          echo "VIX_WASI_SDK_ROOT=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
-          cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
-      - name: Build and execute WASI consumer from bundled SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          prefix="$RUNNER_TEMP/complete target SDKs/target-sdks/wasm32-wasip2"
-          cmake -S tests/target_sdk_consumer -B "$RUNNER_TEMP/consumer-wasi" -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/domains/network/wasi-sdk-p2-toolchain.cmake" \
-            -DVIX_WASI_SDK_ROOT="$RUNNER_TEMP/wasi-sdk" \
+    - uses: actions/checkout@v5
+      with:
+        submodules: recursive
+        persist-credentials: false
+    - uses: actions/download-artifact@v6
+      with:
+        name: vix-complete-x86_64-linux-gnu
+        path: candidate
+    - name: Verify and extract the bundled SDKs after relocation
+      shell: bash
+      run: |
+        set -euo pipefail
+        version="$(cat VERSION)"
+        archive="candidate/vix-x86_64-linux-gnu-${version}-distribution-${GITHUB_SHA:0:12}.tar.gz"
+        test -s "$archive"
+        mkdir -p "$RUNNER_TEMP/complete target SDKs"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/complete target SDKs"
+        for target in android-arm64-v8a-api21 android-x86_64-api21 wasm32-wasip2; do
+          grep -Fx "version = \"$version\"" "$RUNNER_TEMP/complete target SDKs/target-sdks/$target/share/vix/target-sdk.toml"
+        done
+    - uses: android-actions/setup-android@v4.0.4
+      with:
+        cmdline-tools-version: '15859902'
+        packages: platform-tools
+    - name: Cross-compile Android consumers from bundled SDKs
+      shell: bash
+      run: |
+        set -euo pipefail
+        for attempt in 1 2 3; do
+          if sdkmanager "ndk;27.2.12479018"; then break; fi
+          if [ "$attempt" = 3 ]; then exit 1; fi
+          sleep 10
+        done
+        for pair in android-arm64-v8a-api21:arm64-v8a android-x86_64-api21:x86_64; do
+          target="${pair%%:*}"
+          abi="${pair#*:}"
+          prefix="$RUNNER_TEMP/complete target SDKs/target-sdks/$target"
+          cmake -S tests/target_sdk_consumer -B "$RUNNER_TEMP/consumer-$target" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-21 \
             -DCMAKE_PREFIX_PATH="$prefix" -DVix_DIR="$prefix/lib/cmake/Vix"
-          cmake --build "$RUNNER_TEMP/consumer-wasi" --parallel 2
-          "$RUNNER_TEMP/wasmtime/bin/wasmtime" run "$RUNNER_TEMP/consumer-wasi/vix_target_sdk_consumer"
-
+          cmake --build "$RUNNER_TEMP/consumer-$target" --parallel 2
+        done
+    - name: Provision pinned WASI SDK and Wasmtime
+      shell: bash
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/wasi-sdk-34.0-x86_64-linux.tar.gz"
+        curl --fail --location --retry 3 \
+          https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz -o "$archive"
+        echo 'b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  '"$archive" | sha256sum --check
+        mkdir -p "$RUNNER_TEMP/wasi-sdk"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
+        # CMake re-enters the toolchain in try_compile, where -D variables
+        # from the outer configure are not forwarded automatically.
+        echo "VIX_WASI_SDK_ROOT=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
+        cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
+    - name: Build and execute WASI consumer from bundled SDK
+      shell: bash
+      run: |
+        set -euo pipefail
+        prefix="$RUNNER_TEMP/complete target SDKs/target-sdks/wasm32-wasip2"
+        cmake -S tests/target_sdk_consumer -B "$RUNNER_TEMP/consumer-wasi" -G Ninja \
+          -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/domains/network/wasi-sdk-p2-toolchain.cmake" \
+          -DVIX_WASI_SDK_ROOT="$RUNNER_TEMP/wasi-sdk" \
+          -DCMAKE_PREFIX_PATH="$prefix" -DVix_DIR="$prefix/lib/cmake/Vix"
+        cmake --build "$RUNNER_TEMP/consumer-wasi" --parallel 2
+        "$RUNNER_TEMP/wasmtime/bin/wasmtime" run "$RUNNER_TEMP/consumer-wasi/vix_target_sdk_consumer"
   attest-complete-hosts:
     name: Attest all independently qualified complete archives
-    needs: [define-complete-hosts, verify-complete-host, verify-bundled-target-sdks, verify-release-history]
+    needs:
+    - define-complete-hosts
+    - verify-complete-host
+    - verify-bundled-target-sdks
+    - verify-release-history
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v6
-        with:
-          pattern: vix-complete-*
-          path: candidates
-      - name: Require five consistent candidates before any signing
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          definition = json.loads(Path('cmake/ReleaseHosts.json').read_text())
-          for entry in definition['hosts']:
-              (Path('candidates') / ('vix-complete-' + entry['host'])).rename(Path('candidates') / entry['host'])
-          PY
-          version="$(cat VERSION)"
-          python3 scripts/complete_release_catalog.py --definitions cmake/ReleaseHosts.json \
-            --candidates candidates --version "$version" --source-sha "$GITHUB_SHA" \
-            --release-tag "v$version" --repository "$GITHUB_REPOSITORY" \
-            --sequence "$GITHUB_RUN_NUMBER" --output candidates/release-spec.toml
-      - uses: actions/attest-build-provenance@v3
-        with:
-          subject-path: |
-            candidates/*/*.tar.gz
-            candidates/*/*.zip
-      - uses: actions/upload-artifact@v6
-        with:
-          name: vix-complete-qualified-set
-          path: candidates/
-          if-no-files-found: error
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@v6
+      with:
+        pattern: vix-complete-*
+        path: candidates
+    - name: Require five consistent candidates before any signing
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 - <<'PY'
+        import json
+        from pathlib import Path
+        definition = json.loads(Path('cmake/ReleaseHosts.json').read_text())
+        for entry in definition['hosts']:
+            (Path('candidates') / ('vix-complete-' + entry['host'])).rename(Path('candidates') / entry['host'])
+        PY
+        version="$(cat VERSION)"
+        python3 scripts/complete_release_catalog.py --definitions cmake/ReleaseHosts.json \
+          --candidates candidates --version "$version" --source-sha "$GITHUB_SHA" \
+          --release-tag "v$version" --repository "$GITHUB_REPOSITORY" \
+          --sequence "$GITHUB_RUN_NUMBER" --output candidates/release-spec.toml
+    - uses: actions/attest-build-provenance@v3
+      with:
+        subject-path: |
+          candidates/*/*.tar.gz
+          candidates/*/*.zip
+    - uses: actions/upload-artifact@v6
+      with:
+        name: vix-complete-qualified-set
+        path: candidates/
+        if-no-files-found: error

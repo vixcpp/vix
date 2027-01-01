@@ -1,17 +1,13 @@
 name: Official Vix release
-
-"on":
+'on':
   push:
     tags:
-      - 'v[0-9]*'
-
+    - v[0-9]*
 permissions:
   contents: read
-
 concurrency:
   group: official-vix-release-${{ github.ref_name }}
   cancel-in-progress: false
-
 jobs:
   qualify:
     name: Qualify every complete host distribution
@@ -22,7 +18,6 @@ jobs:
       contents: read
       id-token: write
       attestations: write
-
   publish:
     name: Sign and publish the verified complete release
     needs: qualify
@@ -38,35 +33,36 @@ jobs:
       VIX_OFFICIAL_RELEASE_BASE_URL: ${{ vars.VIX_OFFICIAL_RELEASE_BASE_URL }}
       VIX_RELEASE_SIGNING_KEY_HEX: ${{ secrets.VIX_RELEASE_SIGNING_KEY_HEX }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          submodules: recursive
-          persist-credentials: false
-      - uses: actions/download-artifact@v6
-        with:
-          name: vix-complete-qualified-set
-          path: candidates
-      - name: Provision release signer build dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          for source in /etc/apt/sources.list.d/*microsoft*; do
-            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
-          done
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build build-essential \
-            libssl-dev zlib1g-dev libsqlite3-dev libbrotli-dev libspdlog-dev \
-            libfmt-dev libcurl4-openssl-dev nlohmann-json3-dev
-          cmake -S modules/cli -B "$RUNNER_TEMP/release-tool-build" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_REQUESTS_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
-            -DVIX_CORE_WITH_UI=OFF -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF
-          cmake --build "$RUNNER_TEMP/release-tool-build" --target vix_release_tool --parallel 2
-      - name: Verify, sign, draft, independently download and promote
-        shell: bash
-        env:
-          VIX_RELEASE_TAG: ${{ github.ref_name }}
-          VIX_SOURCE_SHA: ${{ github.sha }}
-          VIX_RELEASE_TOOL: ${{ runner.temp }}/release-tool-build/vix-release-tool
-        run: bash scripts/publish_complete_release.sh
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - uses: actions/download-artifact@v6
+      with:
+        name: vix-complete-qualified-set
+        path: candidates
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-release
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Build the native release signer
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_qualification.py build --directory '${{ steps.native.outputs.directory }}' --target cli::release-tool --jobs 2 > "$RUNNER_TEMP/native-release-signer.json"
+        python3 -B - <<'PYCODE'
+        import json, os, pathlib
+        result=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"native-release-signer.json").read_text())
+        with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as stream:
+            stream.write("VIX_RELEASE_TOOL="+result["artifacts"]["cli::release-tool"]+"\n")
+        PYCODE
+    - name: Verify, sign, draft, independently download and promote
+      shell: bash
+      env:
+        VIX_RELEASE_TAG: ${{ github.ref_name }}
+        VIX_SOURCE_SHA: ${{ github.sha }}
+      run: bash scripts/publish_complete_release.sh

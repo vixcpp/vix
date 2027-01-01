@@ -1,0 +1,92 @@
+name: Prepare the pinned native OpenSSL provider
+description: Explicitly verify and build upstream OpenSSL without CMake or Ninja
+outputs:
+  prefix:
+    description: Prepared native host prefix, including upstream license
+    value: ${{ steps.prefix.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+    - name: Prepare Windows upstream build prerequisites
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if (-not (Get-Command perl -ErrorAction SilentlyContinue)) {
+          choco install strawberryperl --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Explicit OpenSSL Perl prerequisite installation failed' }
+          Add-Content $env:GITHUB_PATH 'C:\Strawberry\perl\bin'
+        }
+        if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+          choco install nasm --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Explicit OpenSSL NASM prerequisite installation failed' }
+          $nasm = Get-ChildItem -Path "$env:ProgramFiles/NASM", "$env:ChocolateyInstall/lib/nasm" `
+            -Filter nasm.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $nasm) { throw 'Installed NASM executable is unavailable' }
+          Add-Content $env:GITHUB_PATH $nasm.DirectoryName
+        }
+    - name: Build verified native POSIX provider
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/native-openssl-3.5.9.tar.gz"
+        curl --fail --location --silent --show-error \
+          https://www.openssl.org/source/openssl-3.5.9.tar.gz --output "$archive"
+        echo '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a  '"$archive" | shasum -a 256 --check
+        stage="$RUNNER_TEMP/native-openssl-source"
+        mkdir "$stage"
+        tar -xzf "$archive" -C "$stage" --strip-components=1
+        prefix="$RUNNER_TEMP/native-openssl-provider"
+        vix_provider_jobs="$(python3 -B -c 'import sys; sys.path.insert(0, "scripts"); from native_qualification import resource_check; print(resource_check(2))')"
+        cd "$stage"
+        ./config shared no-tests --prefix="$prefix" --libdir=lib
+        make -j"$vix_provider_jobs"
+        make install_sw
+        cp LICENSE.txt "$prefix/LICENSE.txt"
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$prefix/bin/openssl" version
+          echo "LD_LIBRARY_PATH=$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+        else
+          "$prefix/bin/openssl" version
+        fi
+        echo "OPENSSL_ROOT_DIR=$prefix" >> "$GITHUB_ENV"
+        echo "OPENSSL_LICENSE=$prefix/LICENSE.txt" >> "$GITHUB_ENV"
+    - name: Build verified native MSVC provider
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $archive = Join-Path $env:RUNNER_TEMP 'native-openssl-3.5.9.tar.gz'
+        Invoke-WebRequest -Uri 'https://www.openssl.org/source/openssl-3.5.9.tar.gz' -OutFile $archive
+        if ((Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant() -ne '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a') {
+          throw 'Unexpected OpenSSL source identity'
+        }
+        $stage = Join-Path $env:RUNNER_TEMP 'native-openssl-source'
+        New-Item -ItemType Directory $stage | Out-Null
+        tar -xzf $archive -C $stage --strip-components=1
+        if ($LASTEXITCODE -ne 0) { throw 'OpenSSL source extraction failed' }
+        $prefix = Join-Path $env:RUNNER_TEMP 'native-openssl-provider'
+        python3 -B -c 'import sys; sys.path.insert(0, "scripts"); from native_qualification import resource_check; resource_check(1)'
+        if ($LASTEXITCODE -ne 0) { throw 'Native provider build deferred by resource policy' }
+        Push-Location $stage
+        perl Configure VC-WIN64A no-shared no-tests "--prefix=$prefix" --libdir=lib
+        if ($LASTEXITCODE -ne 0) { throw 'OpenSSL configuration failed' }
+        nmake
+        if ($LASTEXITCODE -ne 0) { throw 'OpenSSL build failed' }
+        nmake install_sw
+        if ($LASTEXITCODE -ne 0) { throw 'OpenSSL installation failed' }
+        Copy-Item LICENSE.txt (Join-Path $prefix 'LICENSE.txt')
+        Pop-Location
+        & (Join-Path $prefix 'bin/openssl.exe') version
+        if ($LASTEXITCODE -ne 0) { throw 'OpenSSL native execution failed' }
+        Add-Content $env:GITHUB_ENV "OPENSSL_ROOT_DIR=$prefix"
+        Add-Content $env:GITHUB_ENV "OPENSSL_LICENSE=$(Join-Path $prefix 'LICENSE.txt')"
+    - id: prefix
+      shell: bash
+      run: |
+        test -f "$OPENSSL_ROOT_DIR/LICENSE.txt"
+        echo "path=$OPENSSL_ROOT_DIR" >> "$GITHUB_OUTPUT"

@@ -1,666 +1,427 @@
 name: Canonical Vix CI
-
-"on":
+'on':
   push:
-    branches: [next, "maintenance/v3.0", "experimental/**", "integration/**", "!integration/input-qualification", "!integration/args-qualification", "!integration/diagnostics-qualification"]
+    branches:
+    - next
+    - maintenance/v3.0
+    - experimental/**
+    - integration/**
+    - '!integration/input-qualification'
+    - '!integration/args-qualification'
+    - '!integration/diagnostics-qualification'
   pull_request:
-    branches: [main, next]
-  workflow_dispatch:
-  workflow_call:
-
+    branches:
+    - main
+    - next
+  workflow_dispatch: null
+  workflow_call: null
 permissions:
   contents: read
-
 concurrency:
   group: canonical-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
-
 jobs:
   experimental-http-tls-linux:
     name: Experimental Network/TLS/HTTP (Linux x86_64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - name: Qualify integrated Standard Print
-        shell: bash
-        run: |
-          set -euo pipefail
-          for config in Debug Release; do
-            cmake -S standard -B "print-standard-$config" -DCMAKE_BUILD_TYPE="$config" -DVIX_BUILD_TESTS=ON
-            cmake --build "print-standard-$config" --config "$config" --target vix_standard_print_check --parallel 2
-            ctest --test-dir "print-standard-$config" -C "$config" --output-on-failure -R '^vix_standard_print_'
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Verify exact root-pinned submodules
+      shell: bash
+      run: |
+        set -euo pipefail
+        git submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
+        if grep -Eq '^[+-U]' "$RUNNER_TEMP/submodules.txt"; then exit 1; fi
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: x64
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-qualification
+        reference: bootstrap/reference/linux-x86_64-gcc13
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Enable explicit private qualification capabilities
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_qualification.py configure --directory '${{ steps.native.outputs.directory }}' --member network=test-capture --member tls=test-hooks --member http=private-tests --jobs 2
+    - name: Qualify native Network/TLS/HTTP and Print declarations
+      shell: bash
+      run: |
+        set -euo pipefail
+        export VIX_TEST_CMAKE_EXECUTABLE="$(command -v cmake)"
+        for profile in debug release; do
+          for pattern in 'standard::print-' 'network::' 'tls::' 'http::'; do
+            python3 -B scripts/native_qualification.py test --directory '${{ steps.native.outputs.directory }}' --pattern "$pattern" --profile "$profile" --jobs 2
           done
-      - name: Verify pinned CLI commit is reachable from its remote
-        shell: bash
-        run: |
-          set -euo pipefail
-          pinned="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
-          cli_branch=main
-          if [[ "$GITHUB_REF" == "refs/heads/maintenance/v3.0" || "$GITHUB_REF" == "refs/tags/v3.0.1" ]]; then
-            cli_branch=maintenance/v3.0
-          elif [[ "$GITHUB_REF" == "refs/heads/integration/v3.0.1-next" || "${GITHUB_HEAD_REF:-}" == "integration/v3.0.1-next" ]]; then
-            cli_branch=integration/v3.0.1-next
-          fi
-          # A shallow submodule checkout can hide an ancestor of CLI main.
-          if [[ "$(git -C modules/cli rev-parse --is-shallow-repository)" == true ]]; then
-            git -C modules/cli fetch --no-tags --unshallow origin "refs/heads/$cli_branch"
-          else
-            git -C modules/cli fetch --no-tags origin "refs/heads/$cli_branch"
-          fi
-          git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
-      - name: Provision verified OpenSSL 3.5.9
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/openssl-3.5.9.tar.gz"
-          curl --fail --location --silent --show-error \
-            https://www.openssl.org/source/openssl-3.5.9.tar.gz \
-            --output "$archive"
-          echo '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a  '"$archive" \
-            | sha256sum --check --status
-          tar -xf "$archive" -C "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP/openssl-3.5.9"
-          ./config shared no-tests --prefix="$RUNNER_TEMP/vix-install" --libdir=lib64
-          make -j2
-          make install_sw
-          openssl_lib="$RUNNER_TEMP/vix-install/lib64"
-          LD_LIBRARY_PATH="$openssl_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-            "$RUNNER_TEMP/vix-install/bin/openssl" version
-          echo "LD_LIBRARY_PATH=$openssl_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-          echo "OPENSSL_ROOT_DIR=$RUNNER_TEMP/vix-install" >> "$GITHUB_ENV"
-      - name: Build native Vix CLI, installer, and release utility
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S modules/cli -B cli-build -DCMAKE_BUILD_TYPE=Release \
-            -DVIX_CLI_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_TESTS=OFF \
-            -DVIX_REQUESTS_BUILD_EXAMPLES=OFF -DVIX_CORE_WITH_UI=OFF \
-            -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
-            -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
-          cmake --build cli-build --config Release --target vix_cli vix_installer vix_release_tool --parallel 2
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            cli=cli-build/vix.exe; installer=cli-build/Release/vix-installer.exe; release=cli-build/Release/vix-release-tool.exe
-          else
-            cli=cli-build/vix; installer=cli-build/vix-installer; release=cli-build/vix-release-tool
-          fi
-          "$cli" --version
-          "$cli" --help >/dev/null
-      - name: Configure opt-in experimental domains and installed exports
-        run: >-
-          cmake -S . -B experimental-build
-          -DCMAKE_BUILD_TYPE=Debug
-          -DVIX_BUILD_TESTS=ON
-          -DVIX_BUILD_EXAMPLES=OFF
-          -DVIX_BUILD_NETWORK=ON
-          -DVIX_BUILD_HTTP_P1_TESTS=ON
-          -DVIX_BUILD_HTTP_EXPERIMENTAL=ON
-          -DVIX_BUILD_TLS_EXPERIMENTAL=ON
-          -DVIX_BUILD_TLS_I0B_TESTS=ON
-          -DVIX_BUILD_HTTP_TLS_EXPERIMENTAL=ON
-          -DVIX_ENABLE_INSTALL=ON
-          -DVIX_INSTALL_HTTP_EXPERIMENTAL=ON
-          -DVIX_INSTALL_TLS_EXPERIMENTAL=ON
-          -DVIX_INSTALL_HTTP_TLS_EXPERIMENTAL=ON
-          -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
-          -DOPENSSL_USE_STATIC_LIBS=FALSE
-          -DVIX_ENABLE_WARNINGS=ON
-      - name: Build experimental domains and canonical architecture
-        run: |
-          set -euo pipefail
-          cmake --build experimental-build --target vix_canonical_architecture --parallel 2
-          cmake --build experimental-build --parallel 2
-      - name: Run Network, TLS, HTTP, and package regressions
-        run: >-
-          ctest --test-dir experimental-build -C Debug
-          --output-on-failure --parallel 2 --timeout 180
-          -R '^(vix_network_.*|vix_tls_.*|vix_http_.*|vix_sdk_package_consumer_test)$'
-      - name: Install and verify external HTTP/TLS consumers
-        shell: bash
-        run: |
-          set -euo pipefail
-          prefix="$RUNNER_TEMP/vix-install"
-          cmake --install experimental-build --prefix "$prefix"
-          for consumer in sdk_http_consumer sdk_tls_disabled_consumer sdk_tls_consumer sdk_http_tls_consumer; do
-            build="$RUNNER_TEMP/$consumer"
-            cmake -S "tests/$consumer" -B "$build" \
-              -DCMAKE_BUILD_TYPE=Debug \
-              -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
-              -DVix_DIR="$prefix/lib/cmake/Vix"
-            cmake --build "$build" --parallel 2
-          done
-          "$RUNNER_TEMP/sdk_http_consumer/vix_http_installed_consumer"
-          "$RUNNER_TEMP/sdk_tls_consumer/vix_tls_package_consumer"
-          "$RUNNER_TEMP/sdk_http_tls_consumer/vix_https_installed_consumer"
-          relocated="$RUNNER_TEMP/vix-relocated"
-          mv "$prefix" "$relocated"
-          cmake -S tests/sdk_http_tls_consumer -B "$RUNNER_TEMP/http-tls-relocated" \
-            -DCMAKE_BUILD_TYPE=Debug -DOPENSSL_ROOT_DIR="$relocated" \
-            -DVix_DIR="$relocated/lib/cmake/Vix"
-          cmake --build "$RUNNER_TEMP/http-tls-relocated" --parallel 2
-          LD_LIBRARY_PATH="$relocated/lib64" \
-            "$RUNNER_TEMP/http-tls-relocated/vix_https_installed_consumer"
-
+        done
+    - name: Build native CLI, installer and release tool
+      shell: bash
+      run: |
+        set -euo pipefail
+        for target in cli::cli cli::installer cli::release-tool; do
+          python3 -B scripts/native_qualification.py build --directory '${{ steps.native.outputs.directory }}' --target "$target" --jobs 2
+        done
+    - name: Qualify native complete and HTTP-only SDK publication and external consumers
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_qualification.py sdk --directory '${{ steps.native.outputs.directory }}' --variant complete --version "$(cat VERSION)" --output "$RUNNER_TEMP/sdk-complete" --jobs 2
+        python3 -B tests/native_sdk_consumer.py --prefix "$RUNNER_TEMP/sdk-complete" --source "$GITHUB_WORKSPACE" --cmake "$(command -v cmake)" --network present --output "$RUNNER_TEMP/sdk-complete-consumers"
+        python3 -B scripts/native_qualification.py sdk --directory '${{ steps.native.outputs.directory }}' --variant http --version "$(cat VERSION)" --output "$RUNNER_TEMP/sdk-http" --jobs 2
+        python3 -B tests/native_sdk_consumer.py --prefix "$RUNNER_TEMP/sdk-http" --source "$GITHUB_WORKSPACE" --cmake "$(command -v cmake)" --network present --output "$RUNNER_TEMP/sdk-http-consumers"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: experimental-http-tls-linux-${{ runner.os }}-${{ runner.arch }}
+        path: |
+          ${{ runner.temp }}/native-qualification/evidence/
+          ${{ runner.temp }}/sdk-*-consumers/
   experimental-http-tls-native:
     name: Experimental Network/TLS/HTTP (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 150
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: linux-arm64-glibc
-            runner: ubuntu-24.04-arm
-          - name: macos-x86_64
-            runner: macos-15-intel
-          - name: macos-arm64
-            runner: macos-15
-          - name: windows-x86_64-msvc
-            runner: windows-2022
+        - name: linux-arm64-glibc
+          runner: ubuntu-24.04-arm
+          reference: linux-aarch64-gcc13
+        - name: macos-x86_64
+          runner: macos-15-intel
+          reference: macos-x86_64-apple-clang
+        - name: macos-arm64
+          runner: macos-15
+          reference: macos-aarch64-apple-clang
+        - name: windows-x86_64-msvc
+          runner: windows-2022
+          reference: windows-x86_64-msvc
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - name: Qualify integrated Standard Print
-        shell: bash
-        run: |
-          set -euo pipefail
-          for config in Debug Release; do
-            cmake -S standard -B "print-standard-$config" -DCMAKE_BUILD_TYPE="$config" -DVIX_BUILD_TESTS=ON
-            cmake --build "print-standard-$config" --config "$config" --target vix_standard_print_check --parallel 2
-            ctest --test-dir "print-standard-$config" -C "$config" --output-on-failure -R '^vix_standard_print_'
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Verify exact root-pinned submodules
+      shell: bash
+      run: |
+        set -euo pipefail
+        git submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
+        if grep -Eq '^[+-U]' "$RUNNER_TEMP/submodules.txt"; then exit 1; fi
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: x64
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-qualification
+        reference: bootstrap/reference/${{ matrix.reference }}
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Enable explicit private qualification capabilities
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_qualification.py configure --directory '${{ steps.native.outputs.directory }}' --member network=test-capture --member tls=test-hooks --member http=private-tests --jobs 2
+    - name: Qualify native Network/TLS/HTTP and Print declarations
+      shell: bash
+      run: |
+        set -euo pipefail
+        export VIX_TEST_CMAKE_EXECUTABLE="$(command -v cmake)"
+        for profile in debug release; do
+          for pattern in 'standard::print-' 'network::' 'tls::' 'http::'; do
+            python3 -B scripts/native_qualification.py test --directory '${{ steps.native.outputs.directory }}' --pattern "$pattern" --profile "$profile" --jobs 2
           done
-      - name: Verify pinned CLI commit is reachable from its remote
-        shell: bash
-        run: |
-          set -euo pipefail
-          pinned="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
-          cli_branch=main
-          if [[ "$GITHUB_REF" == "refs/heads/maintenance/v3.0" || "$GITHUB_REF" == "refs/tags/v3.0.1" ]]; then
-            cli_branch=maintenance/v3.0
-          elif [[ "$GITHUB_REF" == "refs/heads/integration/v3.0.1-next" || "${GITHUB_HEAD_REF:-}" == "integration/v3.0.1-next" ]]; then
-            cli_branch=integration/v3.0.1-next
-          fi
-          # A shallow submodule checkout can hide an ancestor of CLI main.
-          if [[ "$(git -C modules/cli rev-parse --is-shallow-repository)" == true ]]; then
-            git -C modules/cli fetch --no-tags --unshallow origin "refs/heads/$cli_branch"
-          else
-            git -C modules/cli fetch --no-tags origin "refs/heads/$cli_branch"
-          fi
-          git -C modules/cli merge-base --is-ancestor "$pinned" FETCH_HEAD
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
-        with:
-          arch: x64
-      - name: Install Windows OpenSSL build prerequisites
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          choco install strawberryperl nasm --yes --no-progress
-          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
-            $nasm = Get-ChildItem -Path "$env:ProgramFiles/NASM", "$env:ChocolateyInstall/lib/nasm" `
-              -Filter nasm.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $nasm) { throw 'NASM was installed by Chocolatey but nasm.exe could not be located' }
-            $nasmPath = $nasm.FullName
-          } else {
-            $nasmPath = (Get-Command nasm).Source
-          }
-          $nasmBin = Join-Path $env:RUNNER_TEMP 'nasm-bin'
-          New-Item -ItemType Directory -Force $nasmBin | Out-Null
-          Copy-Item -Force $nasmPath (Join-Path $nasmBin 'nasm.exe')
-          Add-Content $env:GITHUB_PATH $nasmBin
-          & (Join-Path $nasmBin 'nasm.exe') -v
-      - name: Provision verified OpenSSL 3.5.9 on POSIX
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/openssl-3.5.9.tar.gz"
-          curl --fail --location --silent --show-error \
-            https://www.openssl.org/source/openssl-3.5.9.tar.gz --output "$archive"
-          echo '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a  '"$archive" \
-            | shasum -a 256 --check
-          tar -xzf "$archive" -C "$RUNNER_TEMP"
-          prefix="$RUNNER_TEMP/openssl-install"
-          cd "$RUNNER_TEMP/openssl-3.5.9"
-          libdir=lib
-          if [[ "$RUNNER_OS" == Linux ]]; then libdir=lib64; fi
-          ./config shared no-tests --prefix="$prefix" --libdir="$libdir"
-          make -j2
-          make install_sw
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            openssl_lib="$prefix/$libdir"
-            LD_LIBRARY_PATH="$openssl_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-              "$prefix/bin/openssl" version
-            echo "LD_LIBRARY_PATH=$openssl_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-          else
-            "$prefix/bin/openssl" version
-          fi
-          echo "OPENSSL_ROOT_DIR=$prefix" >> "$GITHUB_ENV"
-          echo "VIX_CI_OPENSSL_STATIC=FALSE" >> "$GITHUB_ENV"
-      - name: Provision verified OpenSSL 3.5.9 with MSVC
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'openssl-3.5.9.tar.gz'
-          Invoke-WebRequest -Uri 'https://www.openssl.org/source/openssl-3.5.9.tar.gz' -OutFile $archive
-          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
-          if ($hash -ne '603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a') { throw "Unexpected OpenSSL source hash: $hash" }
-          tar -xzf $archive -C $env:RUNNER_TEMP
-          $source = Join-Path $env:RUNNER_TEMP 'openssl-3.5.9'
-          $prefix = Join-Path $env:RUNNER_TEMP 'openssl-install'
-          Push-Location $source
-          perl Configure VC-WIN64A no-shared no-tests "--prefix=$prefix" --libdir=lib
-          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL Configure failed' }
-          nmake
-          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL build failed' }
-          nmake install_sw
-          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL install failed' }
-          Pop-Location
-          & (Join-Path $prefix 'bin/openssl.exe') version
-          $cmakePrefix = $prefix -replace '\\', '/'
-          Add-Content $env:GITHUB_ENV "OPENSSL_ROOT_DIR=$cmakePrefix"
-          Add-Content $env:GITHUB_ENV 'VIX_CI_OPENSSL_STATIC=TRUE'
-      - name: Provision zlib for the native MSVC CLI build
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $vcpkg = (Get-Command vcpkg -ErrorAction Stop).Source
-          $vcpkgRoot = Split-Path $vcpkg
-          $env:VCPKG_ROOT = $vcpkgRoot
-          & $vcpkg install --classic zlib:x64-windows --disable-metrics --vcpkg-root $vcpkgRoot
-          if ($LASTEXITCODE -ne 0) { throw 'vcpkg zlib provisioning failed' }
-          $toolchain = Join-Path $vcpkgRoot 'scripts/buildsystems/vcpkg.cmake'
-          if (-not (Test-Path $toolchain)) { throw "vcpkg toolchain not found: $toolchain" }
-          $cmakeToolchain = $toolchain -replace '\\', '/'
-          Add-Content $env:GITHUB_ENV "VIX_VCPKG_TOOLCHAIN=$cmakeToolchain"
-      - name: Build native Vix CLI, installer, and release utility
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            cmake -S modules/cli -B cli-build -DCMAKE_BUILD_TYPE=Release \
-              -DVIX_CLI_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_TESTS=OFF \
-              -DVIX_REQUESTS_BUILD_EXAMPLES=OFF -DVIX_CORE_WITH_UI=OFF \
-              -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
-              -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
-              -DCMAKE_TOOLCHAIN_FILE="$VIX_VCPKG_TOOLCHAIN" -DVCPKG_TARGET_TRIPLET=x64-windows
-          else
-            cmake -S modules/cli -B cli-build -DCMAKE_BUILD_TYPE=Release \
-              -DVIX_CLI_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_TESTS=OFF \
-              -DVIX_REQUESTS_BUILD_EXAMPLES=OFF -DVIX_CORE_WITH_UI=OFF \
-              -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF \
-              -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
-          fi
-          cmake --build cli-build --config Release --target vix_cli vix_installer vix_release_tool --parallel 2
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            cli=cli-build/vix.exe; installer=cli-build/Release/vix-installer.exe; release=cli-build/Release/vix-release-tool.exe
-          else
-            cli=cli-build/vix; installer=cli-build/vix-installer; release=cli-build/vix-release-tool
-          fi
-          "$cli" --version
-          "$cli" --help >/dev/null
-      - name: Qualify internal diagnostic foundations on native runners
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S modules/cli -B cli-build -DVIX_CLI_BUILD_TESTS=ON
-          cmake --build cli-build --config Release --parallel 2 --target \
-            vix_cli_diagnostic_foundations_tests \
-            vix_cli_sanitizer_evidence_tests \
-            vix_cli_clang_gcc_parser_tests \
-            vix_cli_native_package_command_runtime_tests \
-            vix_cli_native_filesystem_package_content_store_tests \
-            vix_cli_native_package_materialization_tests \
-            vix_cli_native_package_install_tests \
-            vix_cli_native_package_content_acquisition_tests
-          ctest --test-dir cli-build -C Release --output-on-failure \
-            -R '^vix_cli_(diagnostic_foundations|sanitizer_evidence|clang_gcc_parser|native_package_command_runtime|native_filesystem_package_content_store|native_package_materialization|native_package_install|native_package_content_acquisition)_tests$'
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            ctest --test-dir cli-build -C Release --show-only > "$RUNNER_TEMP/cli-tests.txt"
-            grep -Fq 'vix_cli_compiler_warning_policy_msvc' "$RUNNER_TEMP/cli-tests.txt"
-            grep -Fq 'vix_cli_compiler_diagnostic_matrix_msvc' "$RUNNER_TEMP/cli-tests.txt"
-            ctest --test-dir cli-build -C Release --output-on-failure \
-              -R '^vix_cli_compiler_(diagnostic_matrix|warning_policy)_msvc$' --no-tests=error
-          fi
-          cmake -S modules/engine -B diagnostics-engine \
-            -DCMAKE_BUILD_TYPE=Release -DVIX_ENGINE_BUILD_TESTS=ON \
-            -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_FALLBACK="$PWD/cli-build/_deps/nlohmann_json_fallback-src"
-          cmake --build diagnostics-engine --config Release --parallel 2 --target \
-            vix_engine_process_tests vix_engine_process_observation_tests
-          ctest --test-dir diagnostics-engine -C Release --output-on-failure \
-            -R '^vix_engine_process(_observation)?_tests$'
-      - name: Configure Debug TLS/HTTP SDK and regressions
-        shell: bash
-        run: >-
-          cmake -S . -B tls-debug-build
-          -DCMAKE_BUILD_TYPE=Debug
-          -DVIX_BUILD_TESTS=ON
-          -DVIX_BUILD_EXAMPLES=OFF
-          -DVIX_BUILD_NETWORK=ON
-          -DVIX_BUILD_HTTP_P1_TESTS=ON
-          -DVIX_BUILD_HTTP_EXPERIMENTAL=ON
-          -DVIX_BUILD_TLS_EXPERIMENTAL=ON
-          -DVIX_BUILD_TLS_I0B_TESTS=ON
-          -DVIX_BUILD_HTTP_TLS_EXPERIMENTAL=ON
-          -DVIX_ENABLE_INSTALL=ON
-          -DVIX_INSTALL_HTTP_EXPERIMENTAL=ON
-          -DVIX_INSTALL_TLS_EXPERIMENTAL=ON
-          -DVIX_INSTALL_HTTP_TLS_EXPERIMENTAL=ON
-          -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
-          -DOPENSSL_USE_STATIC_LIBS="$VIX_CI_OPENSSL_STATIC"
-          -DVIX_ENABLE_WARNINGS=ON
-      - name: Build and test Debug TLS/HTTP configuration
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake --build tls-debug-build --config Debug --parallel 2
-          ctest --test-dir tls-debug-build -C Debug --output-on-failure --parallel 2 --timeout 180
-      - name: Build and test native HTTPS interoperability
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake --build tls-debug-build --config Debug --target vix_http_interop_peer --parallel 2
-          peer="$(find tls-debug-build -type f \( -name 'vix_http_interop_peer' -o -name 'vix_http_interop_peer.exe' \) -print -quit)"
-          test -n "$peer"
-          if [[ "$RUNNER_OS" == Windows ]]; then openssl="$OPENSSL_ROOT_DIR/bin/openssl.exe"; else openssl="$OPENSSL_ROOT_DIR/bin/openssl"; fi
-          python domains/http/tests/interop_test.py --peer "$peer" --openssl "$openssl"
-      - name: Configure and test Release TLS/HTTP SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S . -B tls-release-build \
-            -DCMAKE_BUILD_TYPE=Release -DVIX_BUILD_TESTS=ON -DVIX_BUILD_EXAMPLES=OFF \
-            -DVIX_BUILD_NETWORK=ON -DVIX_BUILD_HTTP_P1_TESTS=ON \
-            -DVIX_BUILD_HTTP_EXPERIMENTAL=ON -DVIX_BUILD_TLS_EXPERIMENTAL=ON \
-            -DVIX_BUILD_TLS_I0B_TESTS=ON -DVIX_BUILD_HTTP_TLS_EXPERIMENTAL=ON \
-            -DVIX_ENABLE_INSTALL=ON -DVIX_INSTALL_HTTP_EXPERIMENTAL=ON \
-            -DVIX_INSTALL_TLS_EXPERIMENTAL=ON -DVIX_INSTALL_HTTP_TLS_EXPERIMENTAL=ON \
-            -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DOPENSSL_USE_STATIC_LIBS="$VIX_CI_OPENSSL_STATIC" \
-            -DVIX_ENABLE_WARNINGS=ON
-          cmake --build tls-release-build --config Release --parallel 2
-          ctest --test-dir tls-release-build -C Release --output-on-failure --parallel 2 --timeout 180
-      - name: Verify HTTP-only component isolation
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S . -B http-only-build -DCMAKE_BUILD_TYPE=Debug \
-            -DVIX_BUILD_TESTS=ON -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_NETWORK=ON \
-            -DVIX_BUILD_HTTP_P1_TESTS=ON -DVIX_BUILD_HTTP_EXPERIMENTAL=ON \
-            -DVIX_ENABLE_INSTALL=ON -DVIX_INSTALL_HTTP_EXPERIMENTAL=ON \
-            -DVIX_ENABLE_WARNINGS=ON -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE
-          cmake --build http-only-build --config Debug --parallel 2
-          ctest --test-dir http-only-build -C Debug --output-on-failure --timeout 90 \
-            -R '^(vix_http_p1_protocol_test|vix_http_public_api_test|vix_http_experimental_package_consumer_test)$'
-          if grep -Eiq '^(OPENSSL_|OpenSSL_)' http-only-build/CMakeCache.txt; then
-            echo 'HTTP-only build unexpectedly discovered OpenSSL.' >&2; exit 1
-          fi
-
+        done
+    - name: Build native CLI, installer and release tool
+      shell: bash
+      run: |
+        set -euo pipefail
+        for target in cli::cli cli::installer cli::release-tool; do
+          python3 -B scripts/native_qualification.py build --directory '${{ steps.native.outputs.directory }}' --target "$target" --jobs 2
+        done
+    - name: Qualify native complete and HTTP-only SDK publication and external consumers
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_qualification.py sdk --directory '${{ steps.native.outputs.directory }}' --variant complete --version "$(cat VERSION)" --output "$RUNNER_TEMP/sdk-complete" --jobs 2
+        python3 -B tests/native_sdk_consumer.py --prefix "$RUNNER_TEMP/sdk-complete" --source "$GITHUB_WORKSPACE" --cmake "$(command -v cmake)" --network present --output "$RUNNER_TEMP/sdk-complete-consumers"
+        python3 -B scripts/native_qualification.py sdk --directory '${{ steps.native.outputs.directory }}' --variant http --version "$(cat VERSION)" --output "$RUNNER_TEMP/sdk-http" --jobs 2
+        python3 -B tests/native_sdk_consumer.py --prefix "$RUNNER_TEMP/sdk-http" --source "$GITHUB_WORKSPACE" --cmake "$(command -v cmake)" --network present --output "$RUNNER_TEMP/sdk-http-consumers"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: experimental-http-tls-native-${{ runner.os }}-${{ runner.arch }}
+        path: |
+          ${{ runner.temp }}/native-qualification/evidence/
+          ${{ runner.temp }}/sdk-*-consumers/
   foundations-native:
     name: Foundations (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: linux-x86_64-glibc
-            runner: ubuntu-24.04
-          - name: linux-arm64-glibc
-            runner: ubuntu-24.04-arm
-          - name: macos-x86_64
-            runner: macos-15-intel
-          - name: macos-arm64
-            runner: macos-15
-          - name: windows-x86_64-msvc
-            runner: windows-2022
+        - name: linux-x86_64-glibc
+          runner: ubuntu-24.04
+          reference: linux-x86_64-gcc13
+        - name: linux-arm64-glibc
+          runner: ubuntu-24.04-arm
+          reference: linux-aarch64-gcc13
+        - name: macos-x86_64
+          runner: macos-15-intel
+          reference: macos-x86_64-apple-clang
+        - name: macos-arm64
+          runner: macos-15
+          reference: macos-aarch64-apple-clang
+        - name: windows-x86_64-msvc
+          runner: windows-2022
+          reference: windows-x86_64-msvc
     steps:
-      - name: Checkout exact root and submodule revisions
-        uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-
-      - name: Verify all submodules match pinned gitlinks
-        shell: bash
-        run: |
-          set -euo pipefail
-          git submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
-          if grep -Eq '^[+-U]' "$RUNNER_TEMP/submodules.txt"; then
-            echo "A submodule is missing or differs from the root-pinned gitlink." >&2
-            exit 1
-          fi
-          pinned_cli="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
-          checked_cli="$(git -C modules/cli rev-parse HEAD)"
-          test -n "$pinned_cli"
-          test "$checked_cli" = "$pinned_cli"
-
-      - name: Configure current SDK and all Foundation tests
-        shell: bash
-        run: >-
-          cmake -S . -B foundation-build
-          -DCMAKE_BUILD_TYPE=Debug
-          -DVIX_BUILD_TESTS=ON
-          -DVIX_BUILD_EXAMPLES=OFF
-          -DVIX_BUILD_NETWORK=ON
-          -DVIX_ENABLE_INSTALL=ON
-          -DVIX_ENABLE_WARNINGS=ON
-
-      - name: Build canonical SDK and test executables
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake --build foundation-build --target vix_canonical_architecture --parallel 2
-          cmake --build foundation-build --parallel 2
-
-      - name: Run all Foundation and installed-SDK tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          ctest --test-dir foundation-build -C Debug --show-only | tee "$RUNNER_TEMP/foundation-test-list.txt"
-          grep -Eq 'Total Tests: [1-9][0-9]*' "$RUNNER_TEMP/foundation-test-list.txt"
-          grep -Fq 'vix_sdk_package_consumer_test' "$RUNNER_TEMP/foundation-test-list.txt"
-          set -o pipefail
-          ctest --test-dir foundation-build -C Debug --output-on-failure --parallel 2 --timeout 180 \
-            2>&1 | tee "$RUNNER_TEMP/foundation-ctest.txt"
-          if grep -Eiq 'tests did not run|Skipped' "$RUNNER_TEMP/foundation-ctest.txt"; then
-            echo "A required Foundation or SDK test was skipped." >&2
-            exit 1
-          fi
-
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Verify exact root-pinned submodules
+      shell: bash
+      run: |
+        set -euo pipefail
+        git submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
+        if grep -Eq '^[+-U]' "$RUNNER_TEMP/submodules.txt"; then exit 1; fi
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: x64
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-qualification
+        reference: bootstrap/reference/${{ matrix.reference }}
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Execute every canonical Foundation registration
+      shell: bash
+      run: |
+        set -euo pipefail
+        export VIX_TEST_CMAKE_EXECUTABLE="$(command -v cmake)"
+        for profile in debug; do
+          for pattern in 'standard::' 'files::' 'process::' 'concurrency::' 'network::'; do
+            python3 -B scripts/native_qualification.py test --directory '${{ steps.native.outputs.directory }}' --pattern "$pattern" --profile "$profile" --jobs 2
+          done
+        done
+    - name: Qualify native SDK installation, consumers and relocation
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_qualification.py sdk --directory '${{ steps.native.outputs.directory }}' --variant core --version "$(cat VERSION)" --output "$RUNNER_TEMP/sdk-core" --jobs 2
+        python3 -B tests/native_sdk_consumer.py --prefix "$RUNNER_TEMP/sdk-core" --source "$GITHUB_WORKSPACE" --cmake "$(command -v cmake)" --network present --output "$RUNNER_TEMP/sdk-core-consumers"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: native-foundations-${{ matrix.name }}
+        path: |
+          ${{ runner.temp }}/native-qualification/evidence/
+          ${{ runner.temp }}/sdk-*-consumers/
   foundations-sanitizers:
     name: Foundations ASan + UBSan (Linux x86_64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - name: Configure sanitized Foundation suite
-        run: >-
-          cmake -S . -B sanitizer-build
-          -DCMAKE_BUILD_TYPE=Debug
-          -DVIX_BUILD_TESTS=ON
-          -DVIX_BUILD_EXAMPLES=OFF
-          -DVIX_BUILD_NETWORK=ON
-          -DVIX_ENABLE_WARNINGS=ON
-          "-DCMAKE_CXX_FLAGS=-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined"
-          "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
-      - name: Build and run sanitizer suite
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake --build sanitizer-build --parallel 2
-          ctest --test-dir sanitizer-build --show-only | tee "$RUNNER_TEMP/sanitizer-test-list.txt"
-          grep -Eq 'Total Tests: [1-9][0-9]*' "$RUNNER_TEMP/sanitizer-test-list.txt"
-          ctest --test-dir sanitizer-build --output-on-failure --parallel 1 --timeout 180 \
-            2>&1 | tee "$RUNNER_TEMP/sanitizer-ctest.txt"
-          if grep -Eiq 'tests did not run|Skipped' "$RUNNER_TEMP/sanitizer-ctest.txt"; then
-            echo "A sanitizer test was skipped." >&2
-            exit 1
-          fi
-
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Verify exact root-pinned submodules
+      shell: bash
+      run: |
+        set -euo pipefail
+        git submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
+        if grep -Eq '^[+-U]' "$RUNNER_TEMP/submodules.txt"; then exit 1; fi
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: x64
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-qualification
+        reference: bootstrap/reference/linux-x86_64-gcc13
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Execute ASan and UBSan Foundation registrations sequentially
+      shell: bash
+      run: |
+        set -euo pipefail
+        export VIX_TEST_CMAKE_EXECUTABLE="$(command -v cmake)"
+        for profile in debug; do
+          for pattern in 'standard::' 'files::' 'process::' 'concurrency::' 'network::'; do
+            python3 -B scripts/native_qualification.py test --directory '${{ steps.native.outputs.directory }}' --pattern "$pattern" --profile "$profile" --jobs 2 --sanitizer san
+          done
+        done
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: native-foundations-san
+        path: |
+          ${{ runner.temp }}/native-qualification/evidence/
+          ${{ runner.temp }}/sdk-*-consumers/
   static-analysis:
     name: Clang-Tidy current Foundation and CLI targets
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - name: Verify exact root-pinned submodule revisions
-        shell: bash
-        run: |
-          set -euo pipefail
-          git submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
-          if grep -Eq '^[+-U]' "$RUNNER_TEMP/submodules.txt"; then
-            echo "A submodule differs from the root-pinned gitlink." >&2
-            exit 1
-          fi
-      - name: Install Clang-Tidy and current target dependencies
-        run: |
-          for source in /etc/apt/sources.list.d/*microsoft*; do
-            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
-          done
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential clang-tidy cmake ninja-build pkg-config git \
-            nlohmann-json3-dev libssl-dev zlib1g-dev libsqlite3-dev \
-            libbrotli-dev libspdlog-dev libfmt-dev libcurl4-openssl-dev
-      - name: Analyze canonical Foundation targets
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S . -B foundation-analysis -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug -DVIX_BUILD_TESTS=OFF \
-            -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_NETWORK=ON \
-            -DVIX_ENABLE_WARNINGS=ON \
-            "-DCMAKE_CXX_CLANG_TIDY=clang-tidy;-warnings-as-errors=*"
-          cmake --build foundation-analysis --target vix_canonical_architecture --parallel 2
-      - name: Analyze current CLI executable and release tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S modules/cli -B cli-analysis -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug -DVIX_CLI_BUILD_TESTS=OFF \
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-            -DVIX_REQUESTS_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
-            -DVIX_CORE_WITH_UI=OFF -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF
-          shopt -s globstar nullglob
-          cli_sources=(modules/cli/src/**/*.cpp)
-          tool_sources=(modules/cli/tools/**/*.cpp)
-          cli_headers=(modules/cli/src/**/*.h modules/cli/src/**/*.hpp modules/cli/src/**/*.hh modules/cli/src/**/*.hxx
-                       modules/cli/include/**/*.h modules/cli/include/**/*.hpp modules/cli/include/**/*.hh modules/cli/include/**/*.hxx
-                       modules/cli/tools/**/*.h modules/cli/tools/**/*.hpp modules/cli/tools/**/*.hh modules/cli/tools/**/*.hxx)
-          if ((${#cli_sources[@]} == 0 || ${#tool_sources[@]} == 0 || ${#cli_headers[@]} == 0)); then
-            echo "CLI or distribution-tool Clang-Tidy source/header selection is empty." >&2
-            exit 1
-          fi
-          tidy_log="$RUNNER_TEMP/cli-clang-tidy.log"
-          tidy_status=0
-          clang-tidy -p cli-analysis \
-            --header-filter='.*modules/cli/(src|include|tools)/.*' \
-            --system-headers=false \
-            "${cli_sources[@]}" "${tool_sources[@]}" >"$tidy_log" 2>&1 || tidy_status=$?
-          cat "$tidy_log"
-          if ((tidy_status != 0)); then
-            echo "clang-tidy failed before first-party diagnostic qualification." >&2
-            exit "$tidy_status"
-          fi
-          if grep -Eq '(^|/)modules/cli/(src|include|tools)/[^:]*:[0-9]+:[0-9]+: (warning|error):' "$tidy_log"; then
-            echo "Clang-Tidy reported a first-party CLI or distribution diagnostic." >&2
-            exit 1
-          fi
-          cmake --build cli-analysis --target vix_cli vix_installer vix_release_tool --parallel 2
-
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Verify exact root-pinned submodules
+      shell: bash
+      run: |
+        set -euo pipefail
+        git submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
+        if grep -Eq '^[+-U]' "$RUNNER_TEMP/submodules.txt"; then exit 1; fi
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: x64
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-qualification
+        reference: bootstrap/reference/linux-x86_64-gcc13
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Provision Clang-Tidy for explicit qualification
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends clang-tidy
+    - name: Analyze native Foundation, CLI and distribution-tool commands
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_static_analysis.py --directory '${{ steps.native.outputs.directory }}' --clang-tidy "$(command -v clang-tidy)" --jobs 2
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: native-static-analysis
+        path: |
+          ${{ runner.temp }}/native-qualification/evidence/
+          ${{ runner.temp }}/sdk-*-consumers/
   cli-contracts:
     name: Current CLI build and complete contracts (pinned submodule)
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - name: Verify CLI is the root-pinned gitlink
-        shell: bash
-        run: |
-          set -euo pipefail
-          pinned_cli="$(git ls-tree HEAD modules/cli | awk '{print $3}')"
-          checked_cli="$(git -C modules/cli rev-parse HEAD)"
-          test -n "$pinned_cli"
-          test "$checked_cli" = "$pinned_cli"
-          if git -C modules/cli status --porcelain | grep -q .; then
-            echo "CLI submodule worktree is not clean at its pinned revision." >&2
-            exit 1
-          fi
-      - name: Install CLI build dependencies
-        run: |
-          for source in /etc/apt/sources.list.d/*microsoft*; do
-            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Verify exact root-pinned submodules
+      shell: bash
+      run: |
+        set -euo pipefail
+        git submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
+        if grep -Eq '^[+-U]' "$RUNNER_TEMP/submodules.txt"; then exit 1; fi
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: x64
+    - name: Provision explicit external-consumer and cross-fixture prerequisites
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends cmake ninja-build clang clang-format lld llvm g++-aarch64-linux-gnu gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+    - uses: android-actions/setup-android@v4.0.4
+      with:
+        cmdline-tools-version: '15859902'
+        packages: platform-tools
+    - name: Provision the pinned NDK used by the registered Android fixtures
+      run: sdkmanager "ndk;27.2.12479018"
+    - name: Bind actual qualification tools to the existing explicit fixture contracts
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B - <<'PYCODE'
+        import os, pathlib, shutil
+        programs = {'VIX_CLI_TEST_FOREIGN_CLANG':'clang++', 'VIX_CLI_TEST_APPLE_LINKER':'ld64.lld',
+         'VIX_CLI_TEST_APPLE_ARCHIVER':'llvm-ar', 'VIX_CLI_TEST_WASM_LINKER':'wasm-ld',
+         'VIX_CLI_TEST_WASI_ARCHIVER':'llvm-ar', 'VIX_CLI_TEST_CROSS_CXX':'aarch64-linux-gnu-g++',
+         'VIX_CLI_TEST_CROSS_C':'aarch64-linux-gnu-gcc', 'VIX_CLI_TEST_CROSS_AR':'aarch64-linux-gnu-ar',
+         'VIX_CLI_TEST_HOST_CXX':'g++'}
+        values = {}
+        for name, program in programs.items():
+            path = shutil.which(program)
+            if not path: raise SystemExit('Required registered qualification tool is missing: '+program)
+            values[name] = path
+        ndk = pathlib.Path(os.environ['ANDROID_HOME'])/'ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64'
+        if not (ndk/'bin/clang++').is_file(): raise SystemExit('Pinned qualification NDK is incomplete')
+        values['VIX_CLI_TEST_ANDROID_TOOLCHAIN'] = str(ndk)
+        values['VIX_ENGINE_TEST_ANDROID_TOOLCHAIN'] = str(ndk)
+        with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as stream:
+            for name, value in values.items(): stream.write(name+'='+value+'\n')
+        PYCODE
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-qualification
+        reference: bootstrap/reference/linux-x86_64-gcc13
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Prepare the matching public SDK
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_qualification.py sdk --directory '${{ steps.native.outputs.directory }}' --variant core --version "$(cat VERSION)" --output "$RUNNER_TEMP/cli-sdk" --jobs 2
+        echo "VIX_SELECTED_SDK_PREFIX=$RUNNER_TEMP/cli-sdk" >> "$GITHUB_ENV"
+        echo "CMAKE_PREFIX_PATH=$RUNNER_TEMP/cli-sdk" >> "$GITHUB_ENV"
+    - name: Build current CLI, installer and release tool
+      shell: bash
+      run: |
+        set -euo pipefail
+        for target in cli::cli cli::installer cli::release-tool; do
+         python3 -B scripts/native_qualification.py build --directory '${{ steps.native.outputs.directory }}' --target "$target" --jobs 2
+        done
+    - name: Execute all canonical CLI contracts, including command regressions
+      shell: bash
+      run: |
+        set -euo pipefail
+        export VIX_TEST_CMAKE_EXECUTABLE="$(command -v cmake)"
+        for profile in debug; do
+          for pattern in 'cli::'; do
+            python3 -B scripts/native_qualification.py test --directory '${{ steps.native.outputs.directory }}' --pattern "$pattern" --profile "$profile" --jobs 2
           done
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config git \
-            libssl-dev zlib1g-dev libsqlite3-dev libbrotli-dev \
-            libspdlog-dev libfmt-dev libcurl4-openssl-dev nlohmann-json3-dev
-      - name: Stage the matching native SDK for CLI contracts
-        shell: bash
-        run: |
-          set -euxo pipefail
-          cmake -S . -B cli-sdk-build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DVIX_BUILD_TESTS=OFF \
-            -DVIX_BUILD_EXAMPLES=OFF \
-            -DVIX_ENABLE_INSTALL=ON \
-            -DVIX_GENERATE_NATIVE_SDK_USAGE=ON
-          cmake --build cli-sdk-build --target vix_canonical_architecture --parallel 2
-          cmake --install cli-sdk-build --prefix "$RUNNER_TEMP/vix-cli-sdk"
-          test -f "$RUNNER_TEMP/vix-cli-sdk/include/vix/Print.hpp"
-          test -s "$RUNNER_TEMP/vix-cli-sdk/share/vix/native-sdk-usage.json"
-          echo "VIX_SELECTED_SDK_PREFIX=$RUNNER_TEMP/vix-cli-sdk" >> "$GITHUB_ENV"
-          echo "CMAKE_PREFIX_PATH=$RUNNER_TEMP/vix-cli-sdk" >> "$GITHUB_ENV"
-      - name: Configure current CLI with its registered tests
-        run: >-
-          cmake -S modules/cli -B cli-build -G Ninja
-          -DCMAKE_BUILD_TYPE=Debug
-          -DVIX_CLI_BUILD_TESTS=ON
-          -DVIX_REQUESTS_BUILD_TESTS=OFF
-          -DVIX_REQUESTS_BUILD_EXAMPLES=OFF
-          -DVIX_CORE_WITH_UI=OFF
-          -DVIX_CORE_FETCH_UI=OFF
-          -DVIX_CORE_WITH_MYSQL=OFF
-      - name: Build CLI, distribution tools, and every registered test executable
-        run: |
-          build_failed=0
-          cmake --build cli-build --target vix_cli vix_installer vix_release_tool --parallel 2 -- -k 0 || build_failed=1
-          cmake --build cli-build --parallel 2 -- -k 0 || build_failed=1
-          if [[ "$build_failed" -ne 0 ]]; then
-            exit 1
-          fi
-      - name: Run complete registered CLI suite, including aggregate contracts
-        shell: bash
-        run: |
-          set -euo pipefail
-          ctest --test-dir cli-build --show-only | tee "$RUNNER_TEMP/cli-test-list.txt"
-          grep -Eq 'Total Tests: [1-9][0-9]*' "$RUNNER_TEMP/cli-test-list.txt"
-          grep -Fq 'vix_cli_all_contracts' "$RUNNER_TEMP/cli-test-list.txt"
-          ctest --test-dir cli-build --output-on-failure --parallel 1 --timeout 240 \
-            2>&1 | tee "$RUNNER_TEMP/cli-ctest.txt"
-          if grep -Eiq 'tests did not run|Skipped' "$RUNNER_TEMP/cli-ctest.txt"; then
-            echo "A registered CLI contract or regression test was skipped." >&2
-            exit 1
-          fi
-
+        done
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: native-cli-contracts
+        path: |
+          ${{ runner.temp }}/native-qualification/evidence/
+          ${{ runner.temp }}/sdk-*-consumers/
   linux-musl:
     name: Foundations (Alpine musl, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -669,177 +430,150 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-            docker_platform: linux/amd64
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            docker_platform: linux/arm64
+        - arch: x86_64
+          runner: ubuntu-24.04
+          docker_platform: linux/amd64
+        - arch: arm64
+          runner: ubuntu-24.04-arm
+          docker_platform: linux/arm64
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - name: Build and run native musl suite
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm --platform '${{ matrix.docker_platform }}' \
-            -v "$GITHUB_WORKSPACE:/src" -w /src alpine:3.21.3 sh -euxc '
-              apk add --no-cache build-base cmake ninja linux-headers git python3
-              git config --global --add safe.directory /src
-              cmake -S . -B musl-build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-                -DVIX_BUILD_TESTS=ON -DVIX_BUILD_EXAMPLES=OFF \
-                -DVIX_BUILD_NETWORK=ON -DVIX_ENABLE_WARNINGS=ON
-              cmake --build musl-build --parallel 2
-              ctest --test-dir musl-build --show-only > /tmp/vix-musl-tests.txt
-              grep -Eq "Total Tests: [1-9][0-9]*" /tmp/vix-musl-tests.txt
-              if ! ctest --test-dir musl-build --output-on-failure --parallel 1 --timeout 180 \
-                > /tmp/vix-musl-ctest.txt 2>&1; then
-                cat /tmp/vix-musl-ctest.txt
-                exit 1
-              fi
-              cat /tmp/vix-musl-ctest.txt
-              if grep -Eiq "tests did not run|Skipped" /tmp/vix-musl-ctest.txt; then
-                echo "A required musl Foundation or SDK test was skipped." >&2
-                exit 1
-              fi
-            '
-
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Qualify native musl Foundation declarations
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir "$RUNNER_TEMP/musl-evidence"
+        docker run --rm --platform '${{ matrix.docker_platform }}' \
+          -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/musl-evidence:/evidence" \
+          -w /src alpine:3.21.3 sh -euxc '
+            apk add --no-cache build-base python3 git perl curl ca-certificates linux-headers
+            sh scripts/native_musl_qualification.sh "${{ matrix.arch }}" foundations
+          '
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: native-musl-${{ matrix.arch }}
+        path: ${{ runner.temp }}/musl-evidence/
   android-cross:
     name: Android NDK cross-build (${{ matrix.abi }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        abi: [arm64-v8a, x86_64]
+        include:
+        - abi: arm64-v8a
+          triple: aarch64-linux-android21
+        - abi: x86_64
+          triple: x86_64-linux-android21
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - uses: android-actions/setup-android@v4.0.4
-        with:
-          cmdline-tools-version: '15859902'
-          packages: 'platform-tools'
-      - name: Install pinned Android NDK
-        run: sdkmanager "ndk;27.2.12479018"
-      - name: Configure and compile Android Foundation tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S . -B "android-${{ matrix.abi }}-build" -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI='${{ matrix.abi }}' -DANDROID_PLATFORM=android-21 \
-            -DCMAKE_BUILD_TYPE=Debug -DVIX_BUILD_TESTS=ON \
-            -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_NETWORK=ON
-          cmake --build "android-${{ matrix.abi }}-build" --parallel 2
-      - name: Verify Android Print availability contract
-        shell: bash
-        run: |
-          set -euo pipefail
-          case '${{ matrix.abi }}' in
-            arm64-v8a) triple=aarch64-linux-android21 ;;
-            x86_64) triple=x86_64-linux-android21 ;;
-          esac
-          compiler="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/$triple-clang++"
-          if "$compiler" -std=c++20 -Istandard/include -c \
-              standard/tests/print/unavailable.cpp -o "$RUNNER_TEMP/print-unavailable.o" \
-              2>"$RUNNER_TEMP/print-unavailable.log"; then
-            echo "Print unexpectedly compiled on unqualified Android" >&2
-            exit 1
-          fi
-          grep -Fq 'vix::print is unavailable on Android and WASI' "$RUNNER_TEMP/print-unavailable.log"
-      - name: Report runtime execution as not provided by cross-build
-        run: echo "Cross-compilation only; Android emulator/device and Termux runtime qualification remain separate required evidence."
-
+    - uses: actions/checkout@v5
+      with:
+        submodules: recursive
+        persist-credentials: false
+        fetch-depth: 0
+    - uses: android-actions/setup-android@v4.0.4
+      with:
+        cmdline-tools-version: '15859902'
+        packages: platform-tools
+    - name: Install pinned Android NDK
+      run: sdkmanager "ndk;27.2.12479018"
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-cross
+        reference: bootstrap/reference/linux-x86_64-gcc13
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Compile and link every eligible canonical Foundation test
+      shell: bash
+      run: |
+        set -euo pipefail
+        toolchain="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64"
+        triple="${{ matrix.triple }}"
+        cxx="$toolchain/bin/$triple-clang++"
+        cc="$toolchain/bin/$triple-clang"
+        sysroot="$toolchain/sysroot"
+        for pattern in standard:: files:: process:: concurrency:: network::; do
+         python3 -B scripts/native_qualification.py compile-tests --directory '${{ steps.native.outputs.directory }}' --pattern "$pattern" --profile debug --triple "$triple" --compiler "$cxx" --c-compiler "$cc" --sysroot "$sysroot" --jobs 2
+        done
+        echo "Android target programs were compiled and linked, never executed on the Linux host."
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: android-cross-${{ matrix.abi }}
+        path: |
+          ${{ runner.temp }}/native-cross/evidence/
+          ${{ runner.temp }}/cross-sdk-consumers/
   wasi-preview2:
     name: WASI Preview 2 SDK and host-capability qualification
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - name: Install official wasi-sdk 34.0 and verify SHA-256
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/wasi-sdk-34.0-x86_64-linux.tar.gz"
-          curl --fail --location --retry 3 \
-            https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz \
-            -o "$archive"
-          echo 'b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  '"$archive" | sha256sum --check
-          mkdir -p "$RUNNER_TEMP/wasi-sdk"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
-          echo "VIX_WASI_SDK_ROOT=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
-      - name: Verify exception-free WASI Print availability contract
-        shell: bash
-        run: |
-          set -euo pipefail
-          if "$VIX_WASI_SDK_ROOT/bin/clang++" -std=c++20 -fno-exceptions \
-              -Istandard/include -c standard/tests/print/unavailable.cpp \
-              -o "$RUNNER_TEMP/print-unavailable.o" \
-              2>"$RUNNER_TEMP/print-unavailable.log"; then
-            echo "Print unexpectedly compiled on unqualified WASI" >&2
-            exit 1
-          fi
-          grep -Fq 'vix::print is unavailable on Android and WASI' "$RUNNER_TEMP/print-unavailable.log"
-      - name: Install pinned Wasmtime CLI from its locked release crate
-        run: cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
-      - name: Build combined WASI SDK and validate relocated public consumer
-        shell: bash
-        run: |
-          set -euo pipefail
-          toolchain="$GITHUB_WORKSPACE/domains/network/wasi-sdk-p2-toolchain.cmake"
-          wasmtime="$RUNNER_TEMP/wasmtime/bin/wasmtime"
-          test "$($wasmtime --version)" = "wasmtime 49.0.3"
-          cmake -S . -B wasi-sdk-build \
-            -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
-            -DVIX_WASI_SDK_ROOT="$VIX_WASI_SDK_ROOT" \
-            -DVIX_WASMTIME_EXECUTABLE="$wasmtime" \
-            -DVIX_BUILD_TESTS=ON -DVIX_BUILD_EXAMPLES=OFF -DVIX_BUILD_NETWORK=ON
-          cmake --build wasi-sdk-build \
-            --target vix_canonical_architecture vix_network_public_consumer_test \
-                    vix_network_wasi_cooperative_test --parallel 2
-          cmake -DVIX_BINARY_DIR="$GITHUB_WORKSPACE/wasi-sdk-build" \
-            -DVIX_SOURCE_DIR="$GITHUB_WORKSPACE" -DVIX_EXPECT_NETWORK=ON \
-            -DVIX_TARGET_SYSTEM=WASI -DVIX_TOOLCHAIN_FILE="$toolchain" \
-            -DVIX_WASI_SDK_ROOT="$VIX_WASI_SDK_ROOT" \
-            -DVIX_WASMTIME_EXECUTABLE="$wasmtime" \
-            -P cmake/VixSdkPackageTest.cmake
-          ctest --test-dir wasi-sdk-build --show-only -R '^vix_network_wasi_' \
-            | tee "$RUNNER_TEMP/wasi-network-test-list.txt"
-          grep -Eq 'Total Tests: [1-9][0-9]*' "$RUNNER_TEMP/wasi-network-test-list.txt"
-          grep -Fq 'vix_network_wasi_public_consumer' "$RUNNER_TEMP/wasi-network-test-list.txt"
-          grep -Fq 'vix_network_wasi_host_denied' "$RUNNER_TEMP/wasi-network-test-list.txt"
-          grep -Fq 'vix_network_wasi_cooperative_loopback' "$RUNNER_TEMP/wasi-network-test-list.txt"
-          ctest --test-dir wasi-sdk-build --output-on-failure --parallel 1 --timeout 120 \
-            -R '^vix_network_wasi_' 2>&1 | tee "$RUNNER_TEMP/wasi-network-ctest.txt"
-          if grep -Eiq 'tests did not run|Skipped' "$RUNNER_TEMP/wasi-network-ctest.txt"; then
-            echo "A required WASI Network test was skipped." >&2
-            exit 1
-          fi
-      - name: Build and execute WASI Preview 2 socket capability tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          toolchain="$GITHUB_WORKSPACE/domains/network/wasi-sdk-p2-toolchain.cmake"
-          wasmtime="$RUNNER_TEMP/wasmtime/bin/wasmtime"
-          cmake -S domains/network/tests/wasi -B wasi-socket-tests \
-            -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DVIX_WASI_SDK_ROOT="$VIX_WASI_SDK_ROOT" \
-            -DWASMTIME_EXECUTABLE="$wasmtime"
-          cmake --build wasi-socket-tests --parallel 2
-          ctest --test-dir wasi-socket-tests --show-only \
-            | tee "$RUNNER_TEMP/wasi-socket-test-list.txt"
-          grep -Eq 'Total Tests: [1-9][0-9]*' "$RUNNER_TEMP/wasi-socket-test-list.txt"
-          grep -Fq 'vix_wasi_p2_host_denies_network' "$RUNNER_TEMP/wasi-socket-test-list.txt"
-          grep -Fq 'vix_wasi_p2_loopback_tcp' "$RUNNER_TEMP/wasi-socket-test-list.txt"
-          ctest --test-dir wasi-socket-tests --output-on-failure --parallel 1 --timeout 120 \
-            2>&1 | tee "$RUNNER_TEMP/wasi-socket-ctest.txt"
-          if grep -Eiq 'tests did not run|Skipped' "$RUNNER_TEMP/wasi-socket-ctest.txt"; then
-            echo "A required WASI socket capability test was skipped." >&2
-            exit 1
-          fi
+    - uses: actions/checkout@v5
+      with:
+        submodules: recursive
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Install official wasi-sdk 34.0 and verify SHA-256
+      shell: bash
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/wasi-sdk-34.0-x86_64-linux.tar.gz"
+        curl --fail --location --retry 3 \
+          https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz \
+          -o "$archive"
+        echo 'b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  '"$archive" | sha256sum --check
+        mkdir -p "$RUNNER_TEMP/wasi-sdk"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
+        echo "VIX_WASI_SDK_ROOT=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
+    - name: Install pinned Wasmtime CLI from its locked release crate
+      run: cargo install wasmtime-cli --version 49.0.3 --locked --root "$RUNNER_TEMP/wasmtime"
+    - id: openssl
+      uses: ./.github/actions/openssl-provider
+    - id: native
+      uses: ./.github/actions/native-workspace
+      with:
+        directory: ${{ runner.temp }}/native-cross
+        reference: bootstrap/reference/linux-x86_64-gcc13
+        openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Enable only canonical WASI qualification features
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_qualification.py configure --directory '${{ steps.native.outputs.directory }}' --member files=wasi-tests --member process=wasi-tests --member concurrency=wasi-tests --member network=wasi-tests --jobs 2
+    - name: Execute canonical WASI Preview 2 and capability declarations
+      shell: bash
+      run: |
+        set -euo pipefail
+        triple=wasm32-wasip2
+        cxx="$VIX_WASI_SDK_ROOT/bin/wasm32-wasip2-clang++"
+        cc="$VIX_WASI_SDK_ROOT/bin/wasm32-wasip2-clang"
+        sysroot="$VIX_WASI_SDK_ROOT/share/wasi-sysroot"
+        export VIX_WASMTIME_EXECUTABLE="$RUNNER_TEMP/wasmtime/bin/wasmtime"
+        test "$("$VIX_WASMTIME_EXECUTABLE" --version)" = "wasmtime 49.0.3"
+        for pattern in standard::print-unavailable standard::args-noexcept standard::wasi-args- files::wasi- process::wasi- concurrency::wasi- network::wasi-; do
+         python3 -B scripts/native_qualification.py test --directory '${{ steps.native.outputs.directory }}' --pattern "$pattern" --profile release --triple "$triple" --compiler "$cxx" --c-compiler "$cc" --sysroot "$sysroot" --jobs 2
+        done
+    - name: Qualify native WASI SDK and installed/relocated external consumer
+      shell: bash
+      run: |
+        set -euo pipefail
+        triple=wasm32-wasip2
+        cxx="$VIX_WASI_SDK_ROOT/bin/wasm32-wasip2-clang++"
+        cc="$VIX_WASI_SDK_ROOT/bin/wasm32-wasip2-clang"
+        sysroot="$VIX_WASI_SDK_ROOT/share/wasi-sysroot"
+        python3 -B scripts/native_qualification.py sdk --directory '${{ steps.native.outputs.directory }}' --variant core --version "$(cat VERSION)" --output "$RUNNER_TEMP/cross-sdk" --triple "$triple" --compiler "$cxx" --c-compiler "$cc" --sysroot "$sysroot" --jobs 2
+        python3 -B tests/native_sdk_consumer.py --prefix "$RUNNER_TEMP/cross-sdk" --source "$GITHUB_WORKSPACE" --network present --cmake "$(command -v cmake)" --cmake-argument="-DCMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/domains/network/wasi-sdk-p2-toolchain.cmake" --cmake-argument="-DVIX_WASI_SDK_ROOT=$VIX_WASI_SDK_ROOT" --runner-json="[\"$RUNNER_TEMP/wasmtime/bin/wasmtime\",\"run\"]" --output "$RUNNER_TEMP/cross-sdk-consumers"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: wasi-preview2-native
+        path: |
+          ${{ runner.temp }}/native-cross/evidence/
+          ${{ runner.temp }}/cross-sdk-consumers/
