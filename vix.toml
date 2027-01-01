@@ -28,6 +28,12 @@ command = ["python3", "-B", "tests/release_publication_contract.py", "."]
 environment = { PYTHONOPTIMIZE = "0" }
 timeout-ms = 30000
 
+[[tests]]
+name = "distribution-assembly-contract"
+command = ["python3", "-B", "tests/distribution_assembly_contract.py", "."]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 30000
+
 [[workspace.members]]
 name = "standard"
 path = "standard"

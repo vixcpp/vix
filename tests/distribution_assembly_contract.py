@@ -3,10 +3,11 @@
 
 import os
 import json
+import hashlib
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
+from unittest import TestCase
 from unittest.mock import patch
 
 
@@ -15,20 +16,35 @@ def write(path: Path, content: str = "fixture\n") -> None:
     path.write_text(content)
 
 
-def assemble(root: Path, fixture: Path, output: Path, version: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["cmake", f"-DVIX_CLI_BINARY={fixture / 'vix'}",
-         f"-DVIX_SDK_PREFIX={fixture / 'native'}",
-         "-DVIX_CLI_RUNTIME_LIBRARIES=", "-DVIX_RUNTIME_LICENSE_FILES=",
-         f"-DVIX_RELEASE_TRUST={fixture / 'releases.toml'}",
-         f"-DVIX_DISTRIBUTION_SOURCE={fixture / 'source.toml'}",
-         f"-DVIX_TARGET_SDK_ROOT={fixture / 'targets'}",
-         f"-DVIX_TARGET_SDK_VERSION={version}",
-         "-DVIX_TARGET_SDK_TARGETS=android-arm64-v8a-api21;android-x86_64-api21;wasm32-wasip2",
-         f"-DVIX_OUTPUT_ROOT={output}",
-         "-P", str(root / "cmake/AssembleVixDistribution.cmake")],
-        text=True, capture_output=True, check=False,
-    )
+def assemble(root: Path, fixture: Path, output: Path, version: str) -> None:
+    import build_complete_host as host
+    # Deliberately nonexecuted byte fixtures: real SDK production and consumer
+    # compilation are qualified separately in native_sdk_payload.py.
+    with patch.object(host, "run", side_effect=AssertionError("assembly must not execute a tool")):
+        host.assemble_native_host_tree(root, fixture / "native", fixture / "vix", output,
+            host.native_host(), "vix.exe" if os.name == "nt" else "vix", version, "a" * 40,
+            fixture / "releases.toml", fixture / "source.toml", [], [], fixture / "targets",
+            ["android-arm64-v8a-api21", "android-x86_64-api21", "wasm32-wasip2"])
+
+
+def record_sdk_fixture(sdk: Path, host: str) -> None:
+    from native_sdk_payload import PROVENANCE
+    platform_name, abi = (("Windows", "MSVC") if host.endswith("-windows-msvc") else
+                          ("Darwin", "Mach-O") if host.endswith("-macos") else ("Linux", "ELF"))
+    architecture = host.split("-", 1)[0]
+    write(sdk / "vix.toml", 'format=2\n[project]\nname="nonexecuted-sdk-assembly-fixture"\n')
+    write(sdk / "share/vix/native-sdk-usage.json", json.dumps({
+        "format": 3, "platform": platform_name, "architecture": architecture,
+        "binary_abi": abi, "distribution": "a" * 40}))
+    # These are schema/data admission tests, not fabricated build or ABI proof.
+    # Arbitrary CMake IMPORTED_LOCATION entries are no longer build authority.
+    files = {path.relative_to(sdk).as_posix(): {
+        "bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        for path in sdk.rglob("*") if path.is_file() and path.relative_to(sdk).as_posix() != PROVENANCE}
+    write(sdk / PROVENANCE, json.dumps({"format": 1, "distribution": "a" * 40,
+        "version": "3.0.0", "configuration": "nonexecuted-assembly-fixture",
+        "toolchain_identity_sha256": hashlib.sha256(b"nonexecuted data fixture").hexdigest(),
+        "manifests": {"fixture/vix.toml": files["vix.toml"]["sha256"]}, "files": files}))
 
 
 def main() -> None:
@@ -38,6 +54,7 @@ def main() -> None:
     sys.path.insert(0, str(root / "scripts"))
     import build_complete_host as host
     import qualify_complete_host as qualification
+    check = TestCase()
     assert host.is_windows_crt_apiset("api-ms-win-crt-runtime-l1-1-0.dll")
     assert host.is_windows_crt_apiset("api-ms-win-crt-heap-l1-1-0.dll")
     assert not host.is_windows_crt_apiset("zlib1.dll")
@@ -61,6 +78,7 @@ def main() -> None:
               'IMPORTED_IMPLIB_RELEASE "${_IMPORT_PREFIX}/lib/vix_fixture.lib"\n')
         write(sdk / "lib/libvix_fixture.a")
         write(sdk / "lib/vix_fixture.lib")
+        record_sdk_fixture(sdk, host.native_host())
         targets = ("android-arm64-v8a-api21", "android-x86_64-api21", "wasm32-wasip2")
         for target in targets:
             prefix = fixture / "targets" / target
@@ -69,8 +87,7 @@ def main() -> None:
             write(prefix / "share/vix/target-sdk.toml",
                   f'format = 1\nversion = "3.0.0"\ntarget = "{target}"\n')
         output = fixture / "complete"
-        result = assemble(root, fixture, output, "3.0.0")
-        assert result.returncode == 0, result.stderr
+        assemble(root, fixture, output, "3.0.0")
         executable = "vix.exe" if os.name == "nt" else "vix"
         assert (output / "bin" / executable).is_file()
         if sys.platform.startswith("linux"):
@@ -80,14 +97,20 @@ def main() -> None:
         assert not (output / "bin/vix-installer").exists()
         for target in targets:
             assert (output / "target-sdks" / target / "share/vix/target-sdk.toml").is_file()
-        mismatch = assemble(root, fixture, fixture / "mismatch", "3.0.1")
-        assert mismatch.returncode != 0 and "identity does not match" in mismatch.stderr
-        stale = assemble(root, fixture, output, "3.0.0")
-        assert stale.returncode != 0 and "must not exist" in stale.stderr
+        with check.assertRaisesRegex(ValueError, "source revision or version differs"):
+            assemble(root, fixture, fixture / "mismatch", "3.0.1")
+        with check.assertRaises(FileExistsError):
+            assemble(root, fixture, output, "3.0.0")
+        target_metadata = fixture / "targets" / targets[0] / "share/vix/target-sdk.toml"
+        original = target_metadata.read_bytes()
+        target_metadata.write_bytes(original.replace(b'3.0.0', b'3.0.1'))
+        with check.assertRaisesRegex(ValueError, "target SDK identity differs"):
+            assemble(root, fixture, fixture / "target-mismatch", "3.0.0")
+        target_metadata.write_bytes(original)
         if sys.platform.startswith("linux"):
             (fixture / "vix-ubsan-report-hook.so").unlink()
-            missing_hook = assemble(root, fixture, fixture / "missing-hook", "3.0.0")
-            assert missing_hook.returncode != 0 and "missing its UBSan report hook" in missing_hook.stderr
+            with check.assertRaisesRegex(FileNotFoundError, "vix-ubsan-report-hook"):
+                assemble(root, fixture, fixture / "missing-hook", "3.0.0")
 
         # A Visual Studio runner already has the VC runtime in System32.
         # The complete archive must still choose redistributable DLLs from
