@@ -25,7 +25,7 @@ from native_sdk_payload import (copy_native_sdk_payload, file_digest,
                                 MAX_METADATA, MAX_PAYLOAD, unique_object,
                                 validate_official_sdk_api_path)
 from prepare_bootstrap_sources import source_path
-from write_complete_candidate import inventory
+from write_complete_candidate import archive_members, inventory
 
 
 def run(*arguments: str) -> str:
@@ -241,8 +241,8 @@ def tree_digest(root: Path) -> str:
     return result.hexdigest()
 
 
-def relocate_linux(tree: Path, dependencies: list[Path]) -> None:
-    run("patchelf", "--set-rpath", "$ORIGIN/../lib", str(tree / "bin/vix"))
+def relocate_linux(tree: Path, dependencies: list[Path], executable: str = "vix") -> None:
+    run("patchelf", "--set-rpath", "$ORIGIN/../lib", str(tree / "bin" / executable))
     for dependency in dependencies:
         target = tree / "lib" / dependency.name
         if target.is_file():
@@ -254,11 +254,12 @@ def relocate_linux(tree: Path, dependencies: list[Path]) -> None:
             run("patchelf", "--set-rpath", "$ORIGIN", str(target))
 
 
-def relocate_macos(tree: Path, cli: Path, sdk: Path, fmt_prefix: Path | None) -> None:
-    pending = [(cli, tree / "bin/vix", "@executable_path/../lib/")]
+def relocate_macos(tree: Path, cli: Path, sdk: Path, fmt_prefix: Path | None,
+                   executable: str = "vix", include_sdk_libraries: bool = True) -> None:
+    pending = [(cli, tree / "bin" / executable, "@executable_path/../lib/")]
     for source in (sdk / "lib").glob("*.dylib"):
         staged = tree / "lib" / source.name
-        if staged.is_file():
+        if include_sdk_libraries and staged.is_file():
             pending.append((source, staged, "@loader_path/"))
     seen = set()
     while pending:
@@ -274,6 +275,46 @@ def relocate_macos(tree: Path, cli: Path, sdk: Path, fmt_prefix: Path | None) ->
             pending.append((dependency, staged, "@loader_path/"))
         if target.suffix == ".dylib":
             run("install_name_tool", "-id", "@rpath/" + target.name, str(target))
+
+
+def _copy_distribution_input(source: Path, tree: Path, relative: str, mode: int = 0o644) -> None:
+    path = source_path(relative)
+    output = tree.joinpath(*path.parts)
+    if output.exists() or output.is_symlink():
+        raise ValueError("distribution inputs collide: " + relative)
+    source = source.resolve(strict=True)
+    size = source.stat().st_size
+    if size > MAX_PAYLOAD:
+        raise ValueError("distribution input exceeds its file budget: " + relative)
+    digest = file_digest(source, size)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, output)
+    output.chmod(mode)
+    if file_digest(output, size) != digest:
+        raise ValueError("distribution input changed while being copied: " + relative)
+
+
+def _distribution_common_inputs(repository: Path, trust: Path, source_config: Path) -> dict[str, Path]:
+    files = {
+        "share/vix/trust/releases.toml": trust,
+        "share/vix/distribution/source.toml": source_config,
+        "share/doc/vix/LICENSE": repository / "LICENSE",
+        "share/doc/vix/CLI-LICENSE": repository / "modules/cli/LICENSE",
+        "share/doc/vix/README.md": repository / "modules/cli/README.md",
+        "share/licenses/third-party/brotli.txt": repository / "third_party/brotli/LICENSE",
+        "share/licenses/third-party/zlib.txt": repository / "third_party/zlib/LICENSE",
+        "share/licenses/third-party/nlohmann-json.txt": repository / "third_party/nlohmann-json/LICENSE.MIT",
+        "share/licenses/third-party/fmt.txt": repository / "third_party/fmt/LICENSE",
+        "share/licenses/third-party/spdlog.txt": repository / "third_party/spdlog/LICENSE",
+        "share/licenses/third-party/openssl.txt": repository / "third_party/openssl/LICENSE.txt",
+        "share/licenses/third-party/asio.txt": repository / "modules/async/third_party/asio/LICENSE_1_0.txt",
+        "share/licenses/third-party/asio-COPYING.txt": repository / "modules/async/third_party/asio/COPYING",
+        "share/licenses/third-party/tomlplusplus.txt": repository / "modules/engine/include/vix/engine/detail/tomlplusplus/LICENSE",
+    }
+    # Legal notices belong to both binary tools, independently of SDK API exports.
+    for module in ("core", "async", "crypto", "engine", "env", "error", "io", "json", "log", "path", "requests", "template"):
+        files["share/licenses/vix/" + module + ".txt"] = repository / "modules" / module / "LICENSE"
+    return files
 
 
 def assemble_native_host_tree(repository: Path, sdk: Path, cli: Path, tree: Path,
@@ -298,20 +339,7 @@ def assemble_native_host_tree(repository: Path, sdk: Path, cli: Path, tree: Path
             getattr(observed, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
 
     def copy_input(source: Path, relative: str, mode: int = 0o644) -> None:
-        path = source_path(relative)
-        output = tree.joinpath(*path.parts)
-        if output.exists() or output.is_symlink():
-            raise ValueError("distribution inputs collide: " + relative)
-        source = source.resolve(strict=True)
-        size = source.stat().st_size
-        if size > MAX_PAYLOAD:
-            raise ValueError("distribution input exceeds its file budget: " + relative)
-        digest = file_digest(source, size)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, output)
-        output.chmod(mode)
-        if file_digest(output, size) != digest:
-            raise ValueError("distribution input changed while being copied: " + relative)
+        _copy_distribution_input(source, tree, relative, mode)
 
     if executable not in ("vix", "vix.exe"):
         raise ValueError("native distribution executable must be vix or vix.exe")
@@ -322,26 +350,7 @@ def assemble_native_host_tree(repository: Path, sdk: Path, cli: Path, tree: Path
         copy_input(library, ("bin/" if platform.system() == "Windows" else "lib/") + library.name)
     for notice in licenses:
         copy_input(notice, "share/licenses/runtime/" + notice.name)
-    fixed = {
-        "share/vix/trust/releases.toml": trust,
-        "share/vix/distribution/source.toml": source_config,
-        "share/doc/vix/LICENSE": repository / "LICENSE",
-        "share/doc/vix/CLI-LICENSE": repository / "modules/cli/LICENSE",
-        "share/doc/vix/README.md": repository / "modules/cli/README.md",
-        "share/licenses/third-party/brotli.txt": repository / "third_party/brotli/LICENSE",
-        "share/licenses/third-party/zlib.txt": repository / "third_party/zlib/LICENSE",
-        "share/licenses/third-party/nlohmann-json.txt": repository / "third_party/nlohmann-json/LICENSE.MIT",
-        "share/licenses/third-party/fmt.txt": repository / "third_party/fmt/LICENSE",
-        "share/licenses/third-party/spdlog.txt": repository / "third_party/spdlog/LICENSE",
-        "share/licenses/third-party/openssl.txt": repository / "third_party/openssl/LICENSE.txt",
-        "share/licenses/third-party/asio.txt": repository / "modules/async/third_party/asio/LICENSE_1_0.txt",
-        "share/licenses/third-party/asio-COPYING.txt": repository / "modules/async/third_party/asio/COPYING",
-        "share/licenses/third-party/tomlplusplus.txt": repository / "modules/engine/include/vix/engine/detail/tomlplusplus/LICENSE",
-    }
-    # Legal inventory for the complete Vix CLI product, separate from its
-    # compilation graph and the independently distributed Engine/Diagnostics API.
-    for module in ("core", "async", "crypto", "engine", "env", "error", "io", "json", "log", "path", "requests", "template"):
-        fixed["share/licenses/vix/" + module + ".txt"] = repository / "modules" / module / "LICENSE"
+    fixed = _distribution_common_inputs(repository, trust, source_config)
     for shell, name in (("bash", "vix"), ("zsh", "_vix"), ("fish", "vix.fish")):
         fixed["share/completions/" + shell + '/' + name] = repository / "modules/cli/share/completions" / shell / name
     for relative, source in fixed.items():
@@ -383,6 +392,118 @@ def assemble_native_host_tree(repository: Path, sdk: Path, cli: Path, tree: Path
         shutil.copytree(source, output, symlinks=True)
         if tree_digest(output) != before or tree_digest(source) != before:
             raise ValueError("qualified target SDK changed during distribution assembly: " + target)
+
+
+def assemble_native_installer_tree(repository: Path, installer: Path, tree: Path,
+                                   host: str, trust: Path, source_config: Path,
+                                   libraries: list[Path], licenses: list[Path]) -> None:
+    """Stage an installer and explicit qualified runtimes in an owned new tree.
+
+    This is the user installation tool, not Seed or the source bootstrap
+    Launcher. The caller owns host/ABI qualification, dependency resolution and
+    subsequent relocation, provisioning validation and archive publication.
+    """
+    supported = {architecture + suffix for architecture in ("x86_64", "aarch64")
+                 for suffix in ("-linux-gnu", "-windows-msvc", "-macos")}
+    if host not in supported:
+        raise ValueError("unsupported installer distribution host: " + host)
+    windows = host.endswith("-windows-msvc")
+    executable = "vix-installer.exe" if windows else "vix-installer"
+    inputs = [("bin/" + executable, installer, 0o755)]
+    inputs += [(("bin/" if windows else "lib/") + library.name, library, 0o644)
+               for library in libraries]
+    inputs += [("share/licenses/runtime/" + notice.name, notice, 0o644)
+               for notice in licenses]
+    inputs += [(name, source, 0o644)
+               for name, source in _distribution_common_inputs(repository, trust, source_config).items()]
+    names = set()
+    for relative, _, _ in inputs:
+        name = source_path(relative).as_posix().casefold()
+        if name in names:
+            raise ValueError("installer distribution inputs collide: " + relative)
+        names.add(name)
+    if tree.exists() or tree.is_symlink():
+        raise ValueError("installer distribution output must be a new owned tree")
+    tree.mkdir(parents=True)
+    for relative, source, mode in inputs:
+        _copy_distribution_input(source, tree, relative, mode)
+
+
+def stage_runtime_licenses(notices: list[Path], openssl_license: Path,
+                          directory: Path) -> list[Path]:
+    directory.mkdir()
+    staged = []
+    for notice in notices:
+        name = "openssl.copyright" if notice == openssl_license else notice.parent.name + ".copyright"
+        destination = directory / name
+        if destination.exists():
+            if destination.read_bytes() != notice.read_bytes():
+                raise ValueError(f"runtime license notice name collides: {name}")
+            continue
+        shutil.copy2(notice, destination)
+        staged.append(destination)
+    return staged
+
+
+def prepare_installer_candidate(repository: Path, installer: Path, output: Path,
+                                host: str, archive_format: str, version: str,
+                                source_sha: str, sdk: Path, trust: Path,
+                                source_config: Path, openssl_license: Path,
+                                fmt_prefix: Path | None, epoch: int) -> dict:
+    """Prepare a separate unsigned installer archive; never install or publish it.
+
+    The containing release preparation has already admitted the native host,
+    SDK and source identity. The executable must independently pass its existing
+    provisioning check after relocation. This check does not provision tools.
+    """
+    if native_host() != host:
+        raise ValueError("installer must be assembled on its declared native host")
+    if (not re.fullmatch(r"[0-9a-f]{40}", source_sha) or
+            not re.fullmatch(r"[0-9][A-Za-z0-9.+-]{0,127}", version)):
+        raise ValueError("installer candidate requires a portable version and exact source revision")
+    validate_host_sdk(read_sdk_usage(sdk), host)
+    if archive_format not in ("tar.gz", "zip"):
+        raise ValueError("unsupported installer archive format")
+    if output.exists() or output.is_symlink():
+        raise ValueError("installer candidate output must not already exist")
+    system = platform.system()
+    libraries = (linux_runtime(installer) if system == "Linux" else
+                 windows_runtime(installer, sdk) if system == "Windows" else [])
+    notices = runtime_licenses(libraries, openssl_license, sdk)
+    if fmt_prefix is not None and any(
+            dependency.resolve().is_relative_to(fmt_prefix)
+            for dependency in mac_dependencies(installer, sdk, fmt_prefix).values()):
+        notices.append(repository / "cmake/licenses/fmt-MIT.txt")
+    output.mkdir(parents=True)
+    notices = stage_runtime_licenses(notices, openssl_license, output / "license-inputs")
+    tree = output / "tree"
+    assemble_native_installer_tree(repository, installer, tree, host, trust, source_config,
+                                   libraries, notices)
+    executable = "vix-installer.exe" if system == "Windows" else "vix-installer"
+    if system == "Linux":
+        relocate_linux(tree, libraries, executable)
+    elif system == "Darwin":
+        relocate_macos(tree, installer, sdk, fmt_prefix, executable, include_sdk_libraries=False)
+    run(str(tree / "bin" / executable), "--validate-provisioning")
+    archive = output / f"vix-installer-{host}-{version}-distribution-{source_sha[:12]}.{archive_format}"
+    archive_tree(tree, archive, epoch)
+    identities = {}
+    members = archive_members(archive, identities)
+    expected = {path.relative_to(tree).as_posix() for path in tree.rglob("*") if path.is_file()}
+    if set(members) != expected:
+        raise ValueError("installer archive differs from its staged inventory")
+    for name, (size, digest) in identities.items():
+        if file_digest(tree / name, size) != digest:
+            raise ValueError("installer archive content differs from staging: " + name)
+    result = {"format": 1, "host": host, "version": version, "source_sha": source_sha,
+              "file": archive.name, "size": archive.stat().st_size,
+              "sha256": file_digest(archive, archive.stat().st_size),
+              "files": {name: {"bytes": size, "sha256": digest}
+                        for name, (size, digest) in identities.items()}}
+    # This is preparation evidence, not a signature or a claim of complete
+    # platform qualification. No success inventory is written before validation.
+    (output / "candidate.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    return result
 
 
 def archive_tree(tree: Path, archive: Path, epoch: int) -> None:
@@ -427,6 +548,8 @@ def main() -> None:
                  "output", "source-ref"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--sdk-build", help="CMake build evidence for legacy format-2 SDKs only")
+    parser.add_argument("--installer", type=Path,
+                        help="also prepare a separate native installer candidate, without installing it")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.source_sha) or \
             not re.fullmatch(r"[0-9a-f]{40}", args.cli_sha):
@@ -466,16 +589,7 @@ def main() -> None:
             dependency.resolve().is_relative_to(fmt_prefix)
             for dependency in mac_dependencies(cli, sdk, fmt_prefix).values()):
         licenses.append(Path(__file__).resolve().parent.parent / "cmake/licenses/fmt-MIT.txt")
-    license_inputs = output / "license-inputs"
-    license_inputs.mkdir()
-    staged_licenses = []
-    for notice in licenses:
-        name = "openssl.copyright" if notice == openssl_license else notice.parent.name + ".copyright"
-        destination = license_inputs / name
-        if destination.exists() and destination.read_bytes() != notice.read_bytes():
-            raise ValueError(f"runtime license notice name collides: {name}")
-        shutil.copy2(notice, destination)
-        staged_licenses.append(destination)
+    staged_licenses = stage_runtime_licenses(licenses, openssl_license, output / "license-inputs")
     if native_sdk:
         assemble_native_host_tree(Path(args.definitions).resolve().parent.parent,
                                   sdk, cli, tree, args.host, host["executable"], args.version, args.source_sha,
@@ -529,6 +643,12 @@ def main() -> None:
     archive_tree(tree, archive, epoch)
     result = inventory(archive, args.host, args.version, args.source_sha,
                        host["executable"], definitions["target_sdks"])
+    if args.installer:
+        prepare_installer_candidate(Path(args.definitions).resolve().parent.parent,
+                                    args.installer.resolve(), output / "installer", args.host,
+                                    host["archive"], args.version, args.source_sha, sdk,
+                                    Path(args.trust).resolve(), Path(args.source_config).resolve(),
+                                    openssl_license, fmt_prefix, epoch)
     (output / "candidate.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
 
 

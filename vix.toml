@@ -4,6 +4,11 @@ format = 2
 name = "vix"
 cxx-standard = "c++20"
 
+[[tests]]
+name = "native-installer-payload"
+command = ["python3", "-B", "tests/native_installer_payload.py"]
+timeout-ms = 30000
+
 [[workspace.members]]
 name = "standard"
 path = "standard"
