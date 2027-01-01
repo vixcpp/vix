@@ -91,3 +91,4 @@ version = "1.6.2"
 "json::json" = { alias = "vix::json", package = "vix_json", minimum = "1.4.1" }
 "template::template" = { alias = "vix::template", package = "template", minimum = "0.1.0" }
 "openssl::ssl" = { alias = "OpenSSL::SSL", package = "OpenSSL", minimum = "3.0.0" }
+"ui::ui" = { alias = "vix::ui", package = "ui", minimum = "0.8.0", optional = true }

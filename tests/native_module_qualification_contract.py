@@ -33,10 +33,13 @@ class ModulePolicies(unittest.TestCase):
         with patch.object(module.native, "context", return_value=(self.source, self.directory / "seed")), \
              patch.object(module, "inventory", side_effect=[self.targets, self.tests]), \
              patch.object(module.native, "configure") as configured, \
-             patch.object(module.native, "build") as built, \
+             patch.object(module.native, "build", return_value=dict(artifacts={"cli::cli": "/current/native/cli"})) as built, \
              patch.object(module.native, "run_tests") as tested, \
+             patch.object(module.native, "resource_check", return_value=1), \
+             patch.object(module.native, "execute") as executed, \
              patch.object(module.shutil, "which", return_value="/literal tools Ω/valgrind"):
             module.qualify(self.directory, "json", mode, matrix, 2)
+        self.executions = executed.call_args_list
         return configured, built, tested
 
     def test_native_matrix_selects_declared_roles_and_profiles(self):
@@ -51,11 +54,21 @@ class ModulePolicies(unittest.TestCase):
         tested.assert_not_called()
         self.assertEqual([call.args[1] for call in built.call_args_list], ["json::benchmark"])
 
+    def test_selected_sanitized_examples_use_the_common_native_cli_request(self):
+        _, built, tested = self.invoke("sanitized", dict(examples=True))
+        self.assertEqual([call.args[1] for call in built.call_args_list], ["cli::cli"])
+        command = self.executions[0].args[0]
+        self.assertEqual(command[:3], [Path("/current/native/cli"), "build", "json::example"])
+        self.assertIn("--san", command)
+        self.assertIn("--backend", command)
+        self.assertEqual(tested.call_args.args[3], "san")
+
     def test_valgrind_uses_existing_literal_native_runner(self):
         configured, _, tested = self.invoke("valgrind", {})
-        prefix = configured.call_args.kwargs["test_prefix"]
+        prefix = configured.call_args_list[0].kwargs["test_prefix"]
         self.assertEqual(prefix[0], "/literal tools Ω/valgrind")
         self.assertIn("--error-exitcode=99", prefix)
+        self.assertEqual(configured.call_args.kwargs["test_timeouts"], {"json::check": 20000})
         self.assertIsNone(tested.call_args.args[3])
 
     def test_configuration_preserves_both_profiles_and_explicit_ipo(self):
@@ -125,6 +138,77 @@ class ModulePolicies(unittest.TestCase):
         self.assertEqual((provider / target["artifact"]).read_bytes(), archive.read_bytes())
         model = tomllib.loads((self.source / "vix.toml").read_text())
         self.assertEqual(model["workspace"]["members"], [dict(name="benchmark", path="qualification/providers/benchmark")])
+
+    def test_runtime_checks_are_native_registrations_and_do_not_leak_between_policies(self):
+        import tomllib
+        path = self.source / "modules/json/vix.toml"
+        original = path.read_text()
+        target = dict(name="json::benchmark", kind="executable", test=False, sources=["benchmarks/main.cpp"])
+        module.register_runtime_checks(self.source, "json", [target], True, False)
+        tests = tomllib.loads(path.read_text())["tests"]
+        self.assertEqual(tests, [{"name": "native-qualification-benchmark", "target": "benchmark", "arguments": [], "timeout-ms": 60000}])
+        module.register_runtime_checks(self.source, "json", [], False, False)
+        self.assertEqual(path.read_text(), original)
+
+    def test_cli_help_checks_preserve_literal_program_arguments(self):
+        import tomllib
+        path = self.source / "modules/cli/vix.toml"
+        path.parent.mkdir()
+        path.write_text('format=2\n')
+        target = dict(name="cli::cli", kind="executable", test=True, sources=["src/main.cpp"])
+        module.register_runtime_checks(self.source, "cli", [target], False, True)
+        registrations = tomllib.loads(path.read_text())["tests"]
+        self.assertEqual([entry["arguments"] for entry in registrations], [["--help"], ["--version"], ["upgrade", "--help"]])
+        self.assertTrue(all(entry["target"] == "cli" for entry in registrations))
+
+    def test_explicit_selection_cannot_silently_accept_an_unavailable_target(self):
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            self.invoke("build", dict(targets=["json::missing"]))
+
+    def test_a_member_cannot_select_another_members_targets(self):
+        with self.assertRaisesRegex(ValueError, "bounded member"):
+            self.invoke("build", dict(targets=["cli::cli"]))
+
+    def test_cli_primary_target_and_wrapped_help_use_the_existing_native_test_path(self):
+        path = self.source / "modules/cli/vix.toml"
+        path.parent.mkdir()
+        path.write_text('format=2\n')
+        target = dict(name="cli::cli", kind="executable", test=True, sources=["src/main.cpp"])
+        with patch.object(module.native, "context", return_value=(self.source, self.directory / "seed")), \
+             patch.object(module, "inventory", side_effect=[[target], [dict(name="cli::unit", kind="run", target="cli::unit")]]), \
+             patch.object(module.native, "configure") as configured, \
+             patch.object(module.native, "build", return_value={}) as built, \
+             patch.object(module.native, "run_tests") as tested, \
+             patch.object(module.shutil, "which", return_value="/literal tools Ω/valgrind"):
+            module.qualify(self.directory, "cli", "valgrind", dict(targets=["cli::cli"], examples=True, tests=False), 1)
+        self.assertEqual([call.args[1] for call in built.call_args_list], ["cli::cli"])
+        self.assertTrue(all(call.kwargs["test_prefix"] is None for call in configured.call_args_list))
+        self.assertEqual(tested.call_args.args[1], "cli::native-qualification-")
+        import tomllib
+        registrations = tomllib.loads(path.read_text())["tests"]
+        self.assertTrue(all(entry["runner"][0] == "/literal tools Ω/valgrind" for entry in registrations))
+
+    def test_configuration_campaign_restores_engine_projected_defaults_between_cases(self):
+        baseline = self.source / "vix.toml"
+        original = b'format=2\n# canonical declaration fixture\n'
+        baseline.write_bytes(original)
+        frontend = self.source / ".vix/frontend"
+        frontend.parent.mkdir()
+        frontend.write_bytes(b"current host frontend")
+        seen = []
+        def qualify(directory, member, mode, configuration, jobs, retained):
+            seen.append(baseline.read_bytes())
+            baseline.write_text('format=2\n# preceding explicit OFF or runner policy\n')
+            module.native.sources.write_json(self.directory / "evidence/module-qualification.json", dict(status="PASS"))
+        arguments = ["native_module_qualification.py", "--directory", str(self.directory), "--member", "json", "--mode", "build",
+                     "--policies", '[{"examples":false},{"examples":true}]']
+        with patch.object(sys, "argv", arguments), \
+             patch.object(module.native, "context", return_value=(self.source, self.directory / "seed")), \
+             patch.object(module.native, "build", return_value=dict(artifacts={"cli::cli": str(frontend)})), \
+             patch.object(module.native, "configure", return_value={"vix.toml": original}), \
+             patch.object(module, "qualify", side_effect=qualify):
+            module.main()
+        self.assertEqual(seen, [original, original])
 
 
 class ExactModuleIntegration(unittest.TestCase):

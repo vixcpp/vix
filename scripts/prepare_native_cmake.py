@@ -42,7 +42,7 @@ def declarations(source: Path):
         if not isinstance(entry.get("providers", {}), dict) or len(entry.get("providers", {})) > 256:
             raise ValueError("external provider bindings exceed their type or entry budget")
         for value in entry.get("providers", {}).values():
-            if not isinstance(value, dict) or set(value) != {"alias", "package", "minimum"} or any(not isinstance(item, str) or not item for item in value.values()) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", value["package"]) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value["minimum"]):
+            if not isinstance(value, dict) or not {"alias", "package", "minimum"} <= set(value) or set(value) - {"alias", "package", "minimum", "optional"} or any(not isinstance(value[key], str) or not value[key] for key in ("alias", "package", "minimum")) or type(value.get("optional", False)) is not bool or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", value["package"]) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value["minimum"]):
                 raise ValueError("invalid explicit external provider configuration")
         if not isinstance(entry.get("notices", []), list) or len(entry.get("notices", [])) > 256:
             raise ValueError("invalid external source notice inventory")
@@ -63,7 +63,7 @@ def prepare(source: Path, tool: Path, member: str, output: Path):
     for name, binding in spec["exports"].items():
         command += ["--export", name + "=" + binding["target"], "--cmake-export", binding["target"] + "=" + binding["alias"]]
     for name, binding in spec.get("providers", {}).items():
-        command += ["--cmake-boundary", name + "=" + binding["alias"]]
+        command += ["--cmake-optional-boundary" if binding.get("optional", False) else "--cmake-boundary", name + "=" + binding["alias"]]
     identity = packages.sources.digest(tool)
     with tempfile.TemporaryFile() as data:
         subprocess.run(command, stdout=data, check=True, timeout=30)

@@ -68,64 +68,56 @@ nonblocking connect/accept/read/write, descriptor retirement, host-denied
 capabilities, and deadline/cancellation arbitration remain runtime acceptance
 criteria, not verified claims.
 
-For domain CMake tests, set `VIX_WASMTIME_EXECUTABLE` to the pinned Wasmtime
-49.0.3 binary. The registered public-consumer and denial tests do not grant
-network access; the loopback test grants both TCP and inherited-network
-capabilities explicitly. Missing host permissions fail the test rather than
-being reported as a skip.
+## Native qualification entrypoint
 
-Domain validation entrypoint (not executed in this implementation phase):
+Set `VIX_WASMTIME_EXECUTABLE` to the explicitly provisioned Wasmtime 49.0.3
+binary. The registered public-consumer and denial tests do not grant network
+access; loopback tests grant TCP and inherited-network capabilities explicitly.
+Missing host permissions fail the test rather than being reported as a skip.
 
-```sh
-cmake -S domains/network -B out/network-wasi-p2 \
-  -DCMAKE_TOOLCHAIN_FILE="$PWD/domains/network/wasi-sdk-p2-toolchain.cmake" \
-  -DVIX_WASMTIME_EXECUTABLE=/opt/wasmtime-v49.0.3-x86_64-linux/wasmtime
-cmake --build out/network-wasi-p2 -j2
-ctest --test-dir out/network-wasi-p2 --output-on-failure
-```
-
-For the combined installed Standard/Files/Process/Network SDK test gate, use
-the repository root and pass the same runtime path. The aggregate consumer
-test installs the SDK, configures a separate consumer with the same toolchain,
-builds it, and executes that consumer under Wasmtime:
+The following commands operate on a separately prepared native qualification
+workspace, not the maintainer's source checkout. `qualification` names that
+operation directory. Its reference Seed and local dependencies must already
+have been verified. No WASI execution is claimed by documenting these commands:
 
 ```sh
-cmake -S . -B out/vix-wasi-p2 \
-  -DCMAKE_TOOLCHAIN_FILE="$PWD/domains/network/wasi-sdk-p2-toolchain.cmake" \
-  -DVIX_WASI_SDK_ROOT=/opt/wasi-sdk-34.0-x86_64-linux \
-  -DVIX_WASMTIME_EXECUTABLE=/opt/wasmtime-v49.0.3-x86_64-linux/wasmtime \
-  -DVIX_BUILD_TESTS=ON
-cmake --build out/vix-wasi-p2 -j2
-ctest --test-dir out/vix-wasi-p2 --output-on-failure
+qualification=/absolute/path/to/prepared/native-operation
+export VIX_WASI_SDK_ROOT=/absolute/path/to/wasi-sdk-34
+export VIX_WASMTIME_EXECUTABLE=/absolute/path/to/wasmtime-49.0.3/bin/wasmtime
+python3 -B scripts/native_qualification.py configure --directory "$qualification" \
+  --member network=wasi-tests --jobs 2
+python3 -B scripts/native_qualification.py test --directory "$qualification" \
+  --pattern network::wasi- --profile release --triple wasm32-wasip2 \
+  --compiler "$VIX_WASI_SDK_ROOT/bin/wasm32-wasip2-clang++" \
+  --c-compiler "$VIX_WASI_SDK_ROOT/bin/wasm32-wasip2-clang" \
+  --sysroot "$VIX_WASI_SDK_ROOT/share/wasi-sysroot" --jobs 2
 ```
 
-## Domain-local SDK and libc probe
+The canonical registrations include the C libc socket contract and the C++
+public/cooperative provider fixtures. Engine owns their graph, compilation,
+linkage and expected test results; the explicit host runner controls Wasmtime
+permissions. The `denied` case enables TCP without granting addresses and
+expects `EACCES`/`EPERM`. The `loopback` case additionally grants inherited
+network access and checks bind/listen/connect/accept, transfer, polling,
+half-close/EOF and close.
 
-The wrapper delegates to the exact upstream P2 toolchain and checks that the
-SDK path is explicitly supplied:
+## SDK and external CMake compatibility
 
-```sh
-export VIX_WASI_SDK_ROOT=/opt/wasi-sdk-34.0-x86_64-linux
-cmake -S domains/network/tests/wasi -B out/network-wasi-p2 \
-  -DCMAKE_TOOLCHAIN_FILE="$PWD/domains/network/wasi-sdk-p2-toolchain.cmake" \
-  -DWASMTIME_EXECUTABLE=/opt/wasmtime-v49.0.3-x86_64-linux/wasmtime
-cmake --build out/network-wasi-p2 -j2
-ctest --test-dir out/network-wasi-p2 --output-on-failure
-```
+Prepare the target SDK through the native release tool, using the same triple,
+drivers and sysroot. `scripts/native_qualification.py sdk --help` lists its
+explicit inputs. Test the installed and relocated payload independently with
+`tests/native_sdk_consumer.py`; this consumer uses CMake as an external
+compatibility test, not to build Vix or the SDK.
 
-The `denied` case uses `-S tcp=y` without granting addresses and expects
-`EACCES`/`EPERM`. The `loopback` case uses `-S tcp=y -S inherit-network=y`
-and checks bind/listen/connect/accept, send/receive, `poll`, half-close/EOF,
-and close. Runtime flags are deliberately explicit because host policy is
-part of the test. These probe commands are prepared for human execution and
-were not run here.
+`domains/network/wasi-sdk-p2-toolchain.cmake` is retained for these external
+consumers. It delegates to the selected upstream SDK's P2 configuration and
+requires an explicit SDK root. There are no internal domain CMake build files.
 
 ## Provider acceptance still required
 
-Before CMake selects WASI for `vix::network`, implement and test a genuine
-single-thread-compatible operation engine or a supported threading strategy.
-Then add public consumer and provider tests for permission denial, refusal,
-multiple operations, cancellation/deadline arbitration, exactly-once
-completion, resource destruction, EOF and shutdown. Distinguish separately:
-SDK compilation, component instantiation, host-permitted TCP execution, and
-Network API conformance. None is verified by the libc probe alone.
+The native implementation and registrations remain subject to actual wasi-sdk
+34 and Wasmtime 49.0.3 qualification: host-denied capabilities, refusal, multiple
+operations, deadline/cancellation arbitration, exactly-once completion, resource
+destruction, EOF and shutdown. Distinguish SDK compilation, final linkage,
+component instantiation, host-permitted TCP execution and Network API
+conformance. None is established by the C libc probe or command fixtures alone.

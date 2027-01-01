@@ -10,16 +10,45 @@ The root integration branch is `next` until a release is prepared. Do not change
 
 ## Build and test
 
-Use a compatible C++20 compiler and the dependencies described by the current CMake configuration. A representative Linux root build is:
+Use a compatible C++20 toolchain and the providers declared in `vix.toml`.
+The internal build uses Engine through Seed or the development CLI. From a
+prepared source distribution, use its generated system-toolchain entrypoint;
+it does not require an installed Vix, CMake, Ninja, Git or Python.
+
+For a Git checkout, the maintainer preparation helpers require Git and Python
+3.11+. The authenticated reference below is specifically GNU/Linux x86-64 with
+GCC 13 and a `/usr` tool root; it is not a universal foreign-host recipe:
 
 ```sh
 git clone --recurse-submodules https://github.com/vixcpp/vix.git
 cd vix
 git switch next
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
+python3 -B scripts/bootstrap_reference_seed.py --repository . \
+  --reference bootstrap/reference/linux-x86_64-gcc13 \
+  --output /tmp/vix-reference-seed --tool-root system=/usr
+/tmp/vix-reference-seed/vix-seed . --target bootstrap::seed --profile release --jobs 2
 ```
+
+Preparation rejects an existing output rather than replacing it. The verified
+reference Seed builds the current Seed; the build result reports its artifact
+path. Full CLI/SDK builds also need the matching local OpenSSL provider declared
+in `third_party/openssl/vix.toml`, with the provenance and upstream license in
+that directory. Provider preparation is explicit and target-specific; no
+compiler or dependency is downloaded during native manifest loading/building.
+
+With the development CLI and prepared dependencies, use the root workspace:
+
+```sh
+vix build cli::cli --backend native -r
+vix build cli::installer --backend native -r
+vix build cli::release-tool --backend native -r
+vix test engine:: --backend native --fail-fast
+vix test cli:: --backend native --fail-fast
+```
+
+CMake remains supported for external projects, independently prepared library
+packages and installed SDK consumers. Compatibility metadata is generated from
+native models; owner CMake source lists are not a second internal authority.
 
 The complete CI matrix contains additional compiler, sanitizer, platform, installed SDK, and relocation checks. Run focused tests during development and the relevant complete suite before proposing a merge. Preserve strict warnings and security assertions; do not disable a failing test to obtain a green result.
 

@@ -23,6 +23,22 @@ on:
         required: false
         type: string
         default: '{}'
+      policies-json:
+        required: false
+        type: string
+        default: '[{}]'
+      optional-ui:
+        required: false
+        type: boolean
+        default: false
+      native-sdk:
+        required: false
+        type: boolean
+        default: false
+      full-cli-contracts:
+        required: false
+        type: boolean
+        default: false
       integration-ref:
         required: false
         type: string
@@ -44,6 +60,7 @@ jobs:
       VIX_MODULE_MODE: ${{ inputs.mode }}
       VIX_MODULE_MATRIX: ${{ inputs.matrix-json }}
       VIX_MODULE_ENVIRONMENT: ${{ inputs.environment-json }}
+      VIX_MODULE_POLICIES: ${{ inputs.policies-json }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -67,13 +84,15 @@ jobs:
           sudo apt-get update
           # CMake and Ninja are external consumer/fixture tools only.
           sudo apt-get install -y --no-install-recommends build-essential clang llvm lld \
-            clang-tidy cppcheck valgrind cmake ninja-build nlohmann-json3-dev libbenchmark-dev pkg-config
+            clang-tidy cppcheck valgrind cmake ninja-build nlohmann-json3-dev libbenchmark-dev pkg-config patchelf
       - name: Provision external consumer tools on macOS
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
           brew install cmake ninja nlohmann-json
+      - uses: ./.github/actions/cli-qualification-prerequisites
+        if: inputs.full-cli-contracts
       - id: integration
         name: Bind the exact module revision into the native workspace
         shell: bash
@@ -130,15 +149,51 @@ jobs:
           directory: ${{ runner.temp }}/native-module-qualification
           revision: ${{ steps.integration.outputs.revision }}
           openssl: ${{ steps.openssl.outputs.prefix }}
+      - name: Prepare the pinned optional external UI compatibility fixture
+        if: inputs.optional-ui
+        shell: bash
+        env:
+          VIX_NATIVE_DIRECTORY: ${{ steps.native.outputs.directory }}
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import hashlib, json, os, pathlib, shutil, subprocess, urllib.request
+          directory = pathlib.Path(os.environ['VIX_NATIVE_DIRECTORY'])
+          specification = json.loads((directory / 'sources/tests/fixtures/providers/ui.json').read_text())
+          archive = directory / 'evidence/optional-ui-sources.tar.gz'
+          with urllib.request.urlopen(specification['archive'], timeout=60) as response, archive.open('xb') as output:
+              total = 0
+              while data := response.read(65536):
+                  total += len(data)
+                  if total > 16 * 1024 * 1024:
+                      raise SystemExit('Optional UI archive exceeds its explicit acquisition budget')
+                  output.write(data)
+          if hashlib.sha256(archive.read_bytes()).hexdigest() != specification['sha256']:
+              raise SystemExit('Optional UI archive differs from its pinned provenance')
+          subprocess.run(['python3', '-B', 'scripts/native_optional_ui_fixture.py', '--directory', str(directory),
+                          '--archive', str(archive), '--cmake', shutil.which('cmake'), '--jobs', '2'], check=True)
+          PY
+      - name: Prepare the matching native public SDK for CLI contracts
+        if: inputs.native-sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/native_qualification.py sdk --directory '${{ steps.native.outputs.directory }}' \
+            --variant core --version "$(cat VERSION)" --output "$RUNNER_TEMP/cli-sdk" --jobs 2
+          echo "VIX_SELECTED_SDK_PREFIX=$RUNNER_TEMP/cli-sdk" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$RUNNER_TEMP/cli-sdk" >> "$GITHUB_ENV"
       - name: Qualify through the common native frontends
         shell: bash
         run: |
           set -euo pipefail
           python3 -B scripts/native_module_qualification.py --directory '${{ steps.native.outputs.directory }}' \
-            --member "$VIX_MODULE_MEMBER" --mode "$VIX_MODULE_MODE" --matrix "$VIX_MODULE_MATRIX" --jobs 2
+            --member "$VIX_MODULE_MEMBER" --mode "$VIX_MODULE_MODE" --matrix "$VIX_MODULE_MATRIX" \
+            --policies "$VIX_MODULE_POLICIES" --jobs 2
       - name: Qualify generated source packages and relocated external consumers
         if: inputs.mode == 'package'
         shell: bash
+        env:
+          OPENSSL_ROOT_DIR: ${{ steps.openssl.outputs.prefix }}
         run: |
           set -euo pipefail
           case "$VIX_MODULE_MEMBER" in
@@ -148,6 +203,8 @@ jobs:
             async|core|crypto|io|log|requests|template)
               python3 -B scripts/native_cmake_qualification.py --directory '${{ steps.native.outputs.directory }}' \
                 --member "$VIX_MODULE_MEMBER" --cmake "$(command -v cmake)" --jobs 2 ;;
+            cli)
+              python3 -B scripts/native_cli_installation.py --directory '${{ steps.native.outputs.directory }}' --jobs 2 ;;
             *) echo 'No external consumer policy for the requested member' >&2; exit 1 ;;
           esac
       - uses: actions/upload-artifact@v4

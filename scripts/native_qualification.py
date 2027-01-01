@@ -165,7 +165,8 @@ def build(directory: Path, target: str, profile: str, jobs: int) -> dict:
 
 def configure(directory: Path, selections: list[str], tests: str, ipo: str | None, jobs: int,
               version: str | None = None, installer_trust: Path | None = None,
-              installer_source: Path | None = None, test_prefix: list[str] | None = None) -> None:
+              installer_source: Path | None = None, test_prefix: list[str] | None = None,
+              test_timeouts: dict[str, int] | None = None) -> dict[str, bytes]:
     source, _ = context(directory)
     tool = build(directory, "cli::qualification-config", "release", jobs)["artifacts"]["cli::qualification-config"]
     command = [tool, str(source), "--documents", "--tests=" + tests, *selections]
@@ -177,6 +178,8 @@ def configure(directory: Path, selections: list[str], tests: str, ipo: str | Non
             command.append("--" + option + "=" + str(value.absolute() if isinstance(value, Path) else value))
     if test_prefix is not None:
         command.append("--test-prefix=" + json.dumps(test_prefix, ensure_ascii=False))
+    if test_timeouts is not None:
+        command.append("--test-timeouts=" + json.dumps(test_timeouts, ensure_ascii=False))
     # Typed interpretation is entirely performed by the common native model.
     with tempfile.TemporaryFile() as stream:
         subprocess.run(command, cwd=directory, stdout=stream, check=True)
@@ -201,11 +204,15 @@ def configure(directory: Path, selections: list[str], tests: str, ipo: str | Non
     # Validate the entire output set before changing any file. This is an owned
     # disposable qualification copy, never a maintainer working tree.
     for relative, content in files.items():
-        (source / relative).write_bytes(content)
+        target = source / relative
+        if target.read_bytes() != content:
+            target.write_bytes(content)
     sources.write_json(directory / "projection.json", {"format": 1, "selections": selections,
         "tests": tests, "ipo": ipo, "release_version": version,
         "test_prefix": test_prefix,
+        "test_timeouts": test_timeouts,
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}})
+    return files
 
 
 def prepare_sdk(directory: Path, output: Path, profile: str, version: str, core: bool,
@@ -268,7 +275,8 @@ def prepare_sdk(directory: Path, output: Path, profile: str, version: str, core:
 
 def run_tests(directory: Path, pattern: str, profile: str, sanitizer: str | None,
               repeat: int, jobs: int, triple: str | None = None, sysroot: Path | None = None,
-              compiler: str | None = None, c_compiler: str | None = None) -> None:
+              compiler: str | None = None, c_compiler: str | None = None,
+              frontend: Path | None = None) -> None:
     if type(repeat) is not int or not 1 <= repeat <= 100:
         raise ValueError("native qualification repetition must be from 1 through 100")
     if profile not in ("debug", "release"):
@@ -276,7 +284,13 @@ def run_tests(directory: Path, pattern: str, profile: str, sanitizer: str | None
     if not triple and (sysroot is not None or compiler is not None or c_compiler is not None):
         raise ValueError("target compiler/SDK overrides require an explicit target triple")
     source, _ = context(directory)
-    cli = build(directory, "cli::cli", "release", jobs)["artifacts"]["cli::cli"]
+    # A campaign may hold its already-built current host frontend while varying
+    # a target module's feature configuration. This is an execution input, not
+    # another compilation cache or permission to substitute an installed Vix.
+    if frontend is not None and not frontend.resolve(strict=True).is_relative_to((source / ".vix").resolve(strict=True)):
+        raise ValueError("retained qualification frontend must be a current artifact of this isolated native workspace")
+    cli = str(frontend.resolve(strict=True)) if frontend is not None else build(directory, "cli::cli", "release", jobs)["artifacts"]["cli::cli"]
+    frontend_identity = sources.digest(Path(cli)) if frontend is not None else None
     command = [cli, "test", "-d", str(source), "--backend", "native", "--fail-fast", "--preset",
                "dev" if profile == "debug" else "release"]
     # Existing fail-fast semantics serialize both test compilation and execution;
@@ -311,6 +325,8 @@ def run_tests(directory: Path, pattern: str, profile: str, sanitizer: str | None
         if (len(summaries) != 1 or int(summaries[0][0]) == 0 or int(summaries[0][1]) != 0 or
                 int(summaries[0][2] or '0') != 0):
             raise ValueError("native qualification requires executed passing tests without skips; inspect " + str(evidence))
+        if frontend_identity is not None and sources.digest(Path(cli)) != frontend_identity:
+            raise ValueError("the explicitly retained qualification frontend changed during execution")
 
 
 def compile_tests(directory: Path, pattern: str, profile: str, triple: str,

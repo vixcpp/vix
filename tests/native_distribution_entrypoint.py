@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build_complete_host as preparation
+import native_cli_installation as installation
 
 
 class NativeDistributionEntrypoint(unittest.TestCase):
@@ -56,6 +57,15 @@ class NativeDistributionEntrypoint(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "must not already exist"):
                 self.invoke(dict(format=3))
         self.assertEqual(marker.read_text(), "existing qualified content\n")
+
+    def test_missing_runtime_preparation_tool_cannot_start_a_build(self):
+        with patch.object(installation.native, "context", return_value=(self.root, self.root / "seed")), \
+             patch.object(installation.platform, "system", return_value="Linux"), \
+             patch.object(installation.shutil, "which", return_value=None), \
+             patch.object(installation.native, "prepare_sdk") as build, \
+             self.assertRaisesRegex(ValueError, "explicit host runtime tool: patchelf"):
+            installation.qualify(self.root, 1)
+        build.assert_not_called()
 
 
 if __name__ == "__main__":

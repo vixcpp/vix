@@ -1,0 +1,33 @@
+name: Provision explicit CLI qualification fixtures
+description: Acquire the declared external and cross toolchains used by existing CLI regression registrations
+runs:
+  using: composite
+  steps:
+  - name: Provision explicit external-consumer and cross-fixture prerequisites
+    shell: bash
+    run: 'set -euo pipefail
+
+      sudo apt-get update
+
+      sudo apt-get install -y --no-install-recommends cmake ninja-build clang clang-format lld llvm g++-aarch64-linux-gnu
+      gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+
+      '
+  - uses: android-actions/setup-android@v4.0.4
+    with:
+      cmdline-tools-version: '15859902'
+      packages: platform-tools
+  - name: Provision the pinned NDK used by the registered Android fixtures
+    run: sdkmanager "ndk;27.2.12479018"
+    shell: bash
+  - name: Bind actual qualification tools to the existing explicit fixture contracts
+    shell: bash
+    run: "set -euo pipefail\npython3 -B - <<'PYCODE'\nimport os, pathlib, shutil\nprograms = {'VIX_CLI_TEST_FOREIGN_CLANG':'clang++',\
+      \ 'VIX_CLI_TEST_APPLE_LINKER':'ld64.lld',\n 'VIX_CLI_TEST_APPLE_ARCHIVER':'llvm-ar', 'VIX_CLI_TEST_WASM_LINKER':'wasm-ld',\n\
+      \ 'VIX_CLI_TEST_WASI_ARCHIVER':'llvm-ar', 'VIX_CLI_TEST_CROSS_CXX':'aarch64-linux-gnu-g++',\n 'VIX_CLI_TEST_CROSS_C':'aarch64-linux-gnu-gcc',\
+      \ 'VIX_CLI_TEST_CROSS_AR':'aarch64-linux-gnu-ar',\n 'VIX_CLI_TEST_HOST_CXX':'g++'}\nvalues = {}\nfor name, program in\
+      \ programs.items():\n    path = shutil.which(program)\n    if not path: raise SystemExit('Required registered qualification\
+      \ tool is missing: '+program)\n    values[name] = path\nndk = pathlib.Path(os.environ['ANDROID_HOME'])/'ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64'\n\
+      if not (ndk/'bin/clang++').is_file(): raise SystemExit('Pinned qualification NDK is incomplete')\nvalues['VIX_CLI_TEST_ANDROID_TOOLCHAIN']\
+      \ = str(ndk)\nvalues['VIX_ENGINE_TEST_ANDROID_TOOLCHAIN'] = str(ndk)\nwith open(os.environ['GITHUB_ENV'],'a',encoding='utf-8')\
+      \ as stream:\n    for name, value in values.items(): stream.write(name+'='+value+'\\n')\nPYCODE\n"

@@ -27,6 +27,14 @@ def qualify(directory: Path, member: str, cmake: Path, profile: str, jobs: int, 
     tool = native.build(directory, "cli::package-source-tool", "release", jobs)["artifacts"]["cli::package-source-tool"]
     work = Path(tempfile.mkdtemp(prefix="external-module-cmake-", dir=directory / "evidence"))
     prefix = work / "installed prefix"
+    external_prefixes = []
+    ui_receipt = directory / "evidence/optional-ui-provider.json"
+    if ui_receipt.is_file():
+        ui = native.bounded_json(ui_receipt)
+        provider = Path(ui["prefix"]).resolve(strict=True)
+        if ui.get("format") != 1 or not provider.is_relative_to((directory / "evidence").resolve(strict=True)):
+            raise ValueError("optional external UI fixture prefix escapes this qualification operation")
+        external_prefixes.append(provider)
     selected, visiting, receipts = [], set(), {}
 
     def install(name):
@@ -43,7 +51,8 @@ def qualify(directory: Path, member: str, cmake: Path, profile: str, jobs: int, 
                 install(by_name[configuration])
         build = work / "builds" / name
         native.execute([cmake, "-S", tree, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=" + profile.title(),
-                        "-DCMAKE_INSTALL_PREFIX=" + str(prefix), "-DCMAKE_PREFIX_PATH=" + str(prefix)],
+                        "-DCMAKE_INSTALL_PREFIX=" + str(prefix),
+                        "-DCMAKE_PREFIX_PATH=" + ";".join(map(str, [prefix, *external_prefixes]))],
                        work, work / (name + "-configure.log"), jobs)
         native.execute([cmake, "--build", build, "--config", profile.title(), "--parallel", native.resource_check(jobs)],
                        work, work / (name + "-build.log"), jobs)
@@ -66,7 +75,8 @@ def qualify(directory: Path, member: str, cmake: Path, profile: str, jobs: int, 
         build = work / ("consumer-build-" + selected_member)
         native.execute([cmake, "-S", consumer, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=" + profile.title(),
                         "-DVIX_CONSUMER_KIND=" + selected_member, "-DVIX_CONSUMER_PACKAGE=" + spec["name"],
-                        "-DVIX_CONSUMER_VERSION=" + spec["version"], "-DCMAKE_PREFIX_PATH=" + str(relocated)],
+                        "-DVIX_CONSUMER_VERSION=" + spec["version"],
+                        "-DCMAKE_PREFIX_PATH=" + ";".join(map(str, [relocated, *external_prefixes]))],
                        work, work / (selected_member + "-consumer-configure.log"), jobs)
         native.execute([cmake, "--build", build, "--config", profile.title(), "--parallel", native.resource_check(jobs)],
                        work, work / (selected_member + "-consumer-build.log"), jobs)
