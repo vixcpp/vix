@@ -113,11 +113,26 @@ def is_windows_vc_runtime(name: str) -> bool:
     return re.fullmatch(r"(?:msvcp|vcruntime|concrt|vcomp)\d+(?:_\d+)?\.dll", name, re.I) is not None
 
 
-def msvc_redist_file(name: str) -> Path:
+def windows_runtime_layout(sdk: Path) -> tuple[str, str]:
+    usage = read_sdk_usage(sdk)
+    if usage.get("platform") != "Windows" or usage.get("binary_abi") != "MSVC":
+        raise ValueError("Windows runtime inputs require an observed Windows/MSVC SDK")
+    layouts = {"x86_64": ("x64", "x64-windows"),
+               "aarch64": ("arm64", "arm64-windows")}
+    architecture = usage.get("architecture")
+    layout = layouts.get(architecture) if isinstance(architecture, str) else None
+    if layout is None:
+        raise ValueError("unsupported Windows distribution runtime architecture")
+    return layout
+
+
+def msvc_redist_file(name: str, architecture: str) -> Path:
+    if architecture not in ("x64", "arm64"):
+        raise ValueError("unsupported MSVC redistributable architecture")
     root = os.environ.get("VCToolsRedistDir")
     if not root:
         raise ValueError("MSVC redistributable directory is unavailable")
-    matches = [file for directory in (Path(root) / "x64").glob("Microsoft.VC*.CRT")
+    matches = [file for directory in (Path(root) / architecture).glob("Microsoft.VC*.CRT")
                for file in directory.iterdir() if file.name.casefold() == name.casefold()]
     if len(matches) != 1:
         raise ValueError(f"MSVC redistributable file is missing or ambiguous: {name}")
@@ -125,12 +140,16 @@ def msvc_redist_file(name: str) -> Path:
 
 
 def windows_runtime(cli: Path, sdk: Path) -> list[Path]:
+    architecture, triplet = windows_runtime_layout(sdk)
     dependencies = []
-    system_root = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    system = os.environ.get("SystemRoot")
+    if not system:
+        raise ValueError("Windows system directory is unavailable in the preparation environment")
+    system_root = Path(system) / "System32"
     search = [cli.parent, sdk / "bin"]
     vcpkg = os.environ.get("VCPKG_ROOT")
     if vcpkg:
-        search += [Path(vcpkg) / "installed/x64-windows/bin"]
+        search += [Path(vcpkg) / "installed" / triplet / "bin"]
     pending = [cli]
     seen = set()
     while pending:
@@ -145,7 +164,7 @@ def windows_runtime(cli: Path, sdk: Path) -> list[Path]:
             if is_windows_crt_apiset(name):
                 continue
             if is_windows_vc_runtime(name):
-                match = msvc_redist_file(name)
+                match = msvc_redist_file(name, architecture)
             elif (system_root / name).is_file():
                 continue
             else:
@@ -176,18 +195,19 @@ def runtime_licenses(libraries: list[Path], openssl_license: Path, sdk: Path) ->
                 raise ValueError(f"runtime license notice is missing: {package}")
             notices.append(notice)
     elif platform.system() == "Windows":
+        architecture, triplet = windows_runtime_layout(sdk)
         vcpkg = os.environ.get("VCPKG_ROOT")
         for library in libraries:
             if is_windows_vc_runtime(library.name):
-                if library != msvc_redist_file(library.name):
+                if library != msvc_redist_file(library.name, architecture):
                     raise ValueError(f"MSVC runtime is not from the redistributable directory: {library}")
                 notices.append(Path(__file__).resolve().parent.parent /
                                "cmake/licenses/msvc-runtime-redistribution.txt")
             elif library.name.casefold() == "libz.dll" and vcpkg:
-                original = Path(vcpkg) / "installed/x64-windows/bin/libz.dll"
+                original = Path(vcpkg) / "installed" / triplet / "bin/libz.dll"
                 if not original.is_file() or library.read_bytes() != original.read_bytes():
                     raise ValueError("Windows zlib runtime differs from the qualified vcpkg binary")
-                notice = Path(vcpkg) / "installed/x64-windows/share/zlib/copyright"
+                notice = Path(vcpkg) / "installed" / triplet / "share/zlib/copyright"
                 if not notice.is_file():
                     raise ValueError("zlib runtime license is missing")
                 notices.append(notice)

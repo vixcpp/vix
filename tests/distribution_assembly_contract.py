@@ -2,6 +2,7 @@
 """Exercise complete archive assembly without a managed installer."""
 
 import os
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -31,6 +32,8 @@ def assemble(root: Path, fixture: Path, output: Path, version: str) -> subproces
 
 
 def main() -> None:
+    if not __debug__:
+        raise RuntimeError("Distribution contract assertions must remain enabled")
     root = Path(sys.argv[1]).resolve()
     sys.path.insert(0, str(root / "scripts"))
     import build_complete_host as host
@@ -112,6 +115,8 @@ def main() -> None:
 
         variables = {"SystemRoot": str(fixture), "VCPKG_ROOT": str(vcpkg),
                      "VCToolsRedistDir": str(fixture / "redist")}
+        usage = {"format": 3, "platform": "Windows", "binary_abi": "MSVC", "architecture": "x86_64"}
+        write(sdk / "share/vix/native-sdk-usage.json", json.dumps(usage))
         with patch.dict(os.environ, variables), patch.object(host, "run", fake_dumpbin):
             libraries = host.windows_runtime(fixture / "vix.exe", sdk)
             assert {library.name for library in libraries} == {
@@ -128,6 +133,56 @@ def main() -> None:
                     assert "differs from the qualified vcpkg binary" in str(error)
                 else:
                     raise AssertionError("unverified zlib binary was accepted")
+
+        write(fixture / "libz.dll", "verified zlib fixture\n")
+        usage["architecture"] = "aarch64"
+        write(sdk / "share/vix/native-sdk-usage.json", json.dumps(usage))
+        arm_redist = fixture / "redist/arm64/Microsoft.VC143.CRT"
+        for name in ("MSVCP140.dll", "VCRUNTIME140.dll"):
+            write(arm_redist / name, "distinct ARM64 runtime fixture\n")
+        write(vcpkg / "installed/arm64-windows/bin/libz.dll", "verified zlib fixture\n")
+        write(vcpkg / "installed/arm64-windows/share/zlib/copyright")
+        with patch.dict(os.environ, variables), patch.object(host, "run", fake_dumpbin):
+            libraries = host.windows_runtime(fixture / "vix.exe", sdk)
+            assert all(path.parent == arm_redist for path in libraries if host.is_windows_vc_runtime(path.name))
+            with patch.object(host.platform, "system", return_value="Windows"):
+                notices = host.runtime_licenses(libraries, fixture / "openssl-license.txt", sdk)
+            assert vcpkg / "installed/arm64-windows/share/zlib/copyright" in notices
+            assert vcpkg / "installed/x64-windows/share/zlib/copyright" not in notices
+            (arm_redist / "MSVCP140.dll").unlink()
+            try:
+                host.windows_runtime(fixture / "vix.exe", sdk)
+            except ValueError as error:
+                assert "redistributable file is missing" in str(error)
+            else:
+                raise AssertionError("missing ARM64 runtime silently fell back to x64")
+        for architecture in ("unsupported", [], None):
+            usage["architecture"] = architecture
+            write(sdk / "share/vix/native-sdk-usage.json", json.dumps(usage))
+            try:
+                host.windows_runtime_layout(sdk)
+            except ValueError as error:
+                assert "unsupported Windows distribution runtime architecture" in str(error)
+            else:
+                raise AssertionError("unknown runtime architecture silently selected x64")
+        usage["architecture"] = "x86_64"
+        usage["binary_abi"] = "ELF"
+        write(sdk / "share/vix/native-sdk-usage.json", json.dumps(usage))
+        try:
+            host.windows_runtime_layout(sdk)
+        except ValueError as error:
+            assert "observed Windows/MSVC SDK" in str(error)
+        else:
+            raise AssertionError("foreign SDK accepted for Windows runtime resolution")
+        usage["binary_abi"] = "MSVC"
+        write(sdk / "share/vix/native-sdk-usage.json", json.dumps(usage))
+        with patch.dict(os.environ, {**variables, "SystemRoot": ""}), patch.object(host, "run", fake_dumpbin):
+            try:
+                host.windows_runtime(fixture / "vix.exe", sdk)
+            except ValueError as error:
+                assert "system directory is unavailable" in str(error)
+            else:
+                raise AssertionError("missing SystemRoot was replaced by a hardcoded system path")
 
         packaged = fixture / "packaged/bin"
         for name in ("vix.exe", "libz.dll", "MSVCP140.dll", "VCRUNTIME140.dll"):
