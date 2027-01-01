@@ -1,0 +1,86 @@
+{
+  "declared_host": "linux-x86_64",
+  "files": {
+    "launcher-linux-x86_64-gcc13.recipe": {
+      "bytes": 241074,
+      "sha256": "249267b9732baf0e807713172cf224760e2825673627b5f92e310ba730315b8c"
+    },
+    "seed-linux-x86_64-gcc13.recipe": {
+      "bytes": 534802,
+      "sha256": "61260b7f1e4ea760f05fc09491019cf1172511fac9e45cdf8d8f52b2b023b945"
+    },
+    "stage0-linux-x86_64-gcc13.sh": {
+      "bytes": 89834,
+      "sha256": "67b88084748d569fb2b484774ce503f4c09bb697d67b27cad29774e57d524bfe"
+    }
+  },
+  "format": 1,
+  "manifest_format": 2,
+  "repositories": [
+    {
+      "path": ".",
+      "revision": "64acafe9b816458adfc9815b712fd8abff7df997"
+    },
+    {
+      "path": "modules/async",
+      "revision": "e1ca2bbe3d3c6c01c73204ad86b069c1dd0d0cd4"
+    },
+    {
+      "path": "modules/async/third_party/asio",
+      "revision": "bd500f0a018db9a845ebaaed5c0318343ae9f497"
+    },
+    {
+      "path": "modules/cli",
+      "revision": "cd3640aa2fd05c133c704ef344e80bec09becef9"
+    },
+    {
+      "path": "modules/core",
+      "revision": "28d9aba1a8f76ecb82bd0deab01358d5427bca43"
+    },
+    {
+      "path": "modules/crypto",
+      "revision": "d44d5189ff88f4a52ed3474e76093aeb3fe36fad"
+    },
+    {
+      "path": "modules/engine",
+      "revision": "28acdc633c051579fa8bde512ba83d116d3e2634"
+    },
+    {
+      "path": "modules/env",
+      "revision": "3a5256a718240c98d8e8796f221ac9e7ef74f16d"
+    },
+    {
+      "path": "modules/error",
+      "revision": "6f5ff76a60f8d6dc13dec135e3cbd7dc43b6fb58"
+    },
+    {
+      "path": "modules/io",
+      "revision": "0e7b8fb73fb361552a5c502701c9f4a0fd90d483"
+    },
+    {
+      "path": "modules/json",
+      "revision": "6bae62997cb53facfddb356d79acb2c908cc129f"
+    },
+    {
+      "path": "modules/log",
+      "revision": "ad22ccc728d17ddef56902ed912040b93796a6c2"
+    },
+    {
+      "path": "modules/path",
+      "revision": "f01966787eb4596fe559dc80ad0fbc12a14d980a"
+    },
+    {
+      "path": "modules/requests",
+      "revision": "8cad5430b112bfe315d7cef4488b91340db585d1"
+    },
+    {
+      "path": "modules/template",
+      "revision": "46dc1e3bf62f79a59ffbc3bd94aeed9472999bfc"
+    }
+  ],
+  "revision": "64acafe9b816458adfc9815b712fd8abff7df997",
+  "root_order": [
+    "system"
+  ],
+  "variant": "linux-x86_64-gcc13"
+}
