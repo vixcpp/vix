@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -23,7 +24,7 @@ class Qualification(unittest.TestCase):
         self.seed.parent.mkdir()
         self.seed.write_bytes(b"explicit reference Seed fixture")
         (self.root / "qualification.json").write_text(json.dumps(dict(
-            format=1, seed_sha256=hashlib.sha256(self.seed.read_bytes()).hexdigest())))
+            format=1, revision="a" * 40, seed_sha256=hashlib.sha256(self.seed.read_bytes()).hexdigest())))
 
     def test_context_requires_the_same_reference_seed(self):
         self.assertEqual(qualification.context(self.root), (self.source, self.seed))
@@ -104,6 +105,75 @@ class Qualification(unittest.TestCase):
         for output in (self.root, self.source / "new-output"):
             with self.subTest(output=output), self.assertRaisesRegex(ValueError, "new directory outside"):
                 qualification.prepare(self.source, "HEAD", self.root, output, ["system=/usr"], None)
+
+    def test_sdk_uses_canonical_aliases_and_existing_native_release_tool(self):
+        spec = self.source / "packages/sdk/prepare.toml"
+        spec.parent.mkdir(parents=True)
+        spec.write_text('format=1\ntarget="sdk"\ncore-target="sdk-core"\n'
+                        '[components]\nStandard="standard::standard"\nHTTP="http::http"\n'
+                        '[core-components]\nStandard="standard::standard"\n')
+        commands = []
+        def execute(arguments, directory, log, jobs):
+            self.assertEqual(arguments[0:2], ["/explicit/native-release-tool", "--sdk-spec"])
+            commands.append(tomllib.loads(Path(arguments[2]).read_text()))
+            log.write_text("native SDK publication fixture")
+            return ""
+        with patch.object(qualification, "build", return_value=dict(artifacts={"cli::release-tool": "/explicit/native-release-tool"})), \
+             patch.object(qualification, "execute", side_effect=execute), \
+             patch.object(qualification, "resource_check", return_value=1):
+            qualification.prepare_sdk(self.root, self.root / "SDK Ω", "release", "3.0.2-dev.fixture", True,
+                "/target compiler/clang++", "/target compiler/clang", "wasm32-wasip2", self.root / "sysroot Ω", 1)
+        self.assertEqual(commands[0]["target"], "sdk-core")
+        self.assertEqual(commands[0]["components"], {"Standard": "standard::standard"})
+        self.assertEqual(commands[0]["target-triple"], "wasm32-wasip2")
+        self.assertEqual(commands[0]["compiler"], "/target compiler/clang++")
+        self.assertEqual(commands[0]["revision"], "a" * 40)
+        self.assertEqual(commands[0]["sysroot"], str(self.root / "sysroot Ω"))
+        self.assertTrue((self.root / "evidence/sdk-preparation.toml").is_file())
+
+    def test_sdk_alias_inventory_cannot_introduce_build_rules(self):
+        spec = self.source / "packages/sdk/prepare.toml"
+        spec.parent.mkdir(parents=True)
+        spec.write_text('format=1\ntarget="sdk"\ncore-target="sdk-core"\nsources=["invented.cpp"]\n'
+                        '[components]\nStandard="standard::standard"\n[core-components]\nStandard="standard::standard"\n')
+        with patch.object(qualification, "build", side_effect=AssertionError("invalid metadata must not build")), \
+             self.assertRaisesRegex(ValueError, "alias inventory"):
+            qualification.prepare_sdk(self.root, self.root / "sdk", "release", "3.0.2", False,
+                                      None, None, None, None, 1)
+
+    def test_native_tests_are_serial_and_require_actual_passing_observations(self):
+        calls = []
+        output = ["Finished 2 passed, 0 failed"]
+        def execute(arguments, directory, log, jobs):
+            calls.append(arguments)
+            self.assertEqual(jobs, 1)
+            log.write_text(output[0])
+            return output[0]
+        with patch.object(qualification, "build", return_value=dict(artifacts={"cli::cli": "/explicit/new-cli"})), \
+             patch.object(qualification, "execute", side_effect=execute):
+            qualification.run_tests(self.root, "standard::args", "release", None, 2, 2)
+            self.assertEqual(len(calls), 2)
+            self.assertIn("--fail-fast", calls[0])
+            self.assertIn("--diagnostics=off", calls[0])
+            self.assertEqual(calls[0][-1], "standard::args")
+            for text in ("No tests matched", "Finished 0 passed, 0 failed", "Finished 2 passed, 0 failed, 1 skipped"):
+                output[0] = text
+                with self.subTest(text=text), self.assertRaisesRegex(ValueError, "executed passing"):
+                    qualification.run_tests(self.root, "fixture", "debug", "asan", 1, 1)
+            self.assertIn("--asan", calls[-1])
+
+    def test_failed_process_logs_survive_temporary_directory_cleanup(self):
+        def execute(arguments, directory, log, jobs):
+            log.write_text("specific failed native process")
+            raise ValueError("build failed")
+        with patch.object(qualification, "execute", side_effect=execute), \
+             patch.object(qualification, "resource_check", return_value=1), \
+             self.assertRaisesRegex(ValueError, "build failed"):
+            qualification.build(self.root, "failed", "debug", 1)
+        files = list((self.root / "evidence").glob("*.log"))
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0].read_text(), "specific failed native process")
+        self.assertEqual(list((self.root / "evidence").glob("*.json")), [])
 
 
 if __name__ == "__main__":

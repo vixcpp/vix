@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 import bootstrap_reference_seed as bootstrap
 
@@ -67,8 +68,13 @@ def copy_provider(prefix: Path, destination: Path) -> None:
     if destination.exists() or destination.is_symlink():
         raise ValueError("native provider destination already exists")
     headers = prefix / "include/openssl"
-    libraries = [prefix / "lib" / name for name in
-                 (("libcrypto.lib", "libssl.lib") if os.name == "nt" else ("libcrypto.a", "libssl.a"))]
+    names = ("libcrypto.lib", "libssl.lib") if os.name == "nt" else ("libcrypto.a", "libssl.a")
+    layouts = {tuple((prefix / directory / name).resolve() for name in names)
+               for directory in ("lib", "lib64")
+               if all((prefix / directory / name).is_file() for name in names)}
+    if len(layouts) != 1:
+        raise ValueError("prepared OpenSSL requires target headers, static libraries and its upstream license; library layout is absent or ambiguous")
+    libraries = list(next(iter(layouts)))
     license_file = next((prefix / name for name in ("LICENSE.txt", "LICENSE", "share/doc/openssl/LICENSE.txt")
                          if (prefix / name).is_file()), None)
     if not headers.is_dir() or not all(path.is_file() for path in libraries) or license_file is None:
@@ -130,7 +136,14 @@ def build(directory: Path, target: str, profile: str, jobs: int) -> dict:
     jobs = resource_check(jobs)
     with tempfile.TemporaryDirectory(prefix=".native-build-", dir=directory) as temporary:
         log = Path(temporary) / "build.log"
-        text = execute([seed, source, "--target", target, "--profile", profile, "--jobs", jobs], directory, log, jobs)
+        evidence = directory / "evidence"
+        evidence.mkdir(exist_ok=True)
+        name = hashlib.sha256((target + "/" + profile).encode()).hexdigest()
+        try:
+            text = execute([seed, source, "--target", target, "--profile", profile, "--jobs", jobs], directory, log, jobs)
+        finally:
+            if log.is_file():
+                shutil.copyfile(log, evidence / (name + ".log"))
         artifacts = {}
         for line in text.splitlines():
             match = re.fullmatch(r"Artifact \[([^\]]+)\]: (.+)", line)
@@ -145,10 +158,6 @@ def build(directory: Path, target: str, profile: str, jobs: int) -> dict:
         if match is None:
             raise ValueError("native build did not return complete task statistics")
         result = dict(format=1, target=target, profile=profile, artifacts=artifacts, tasks=int(match[1]))
-        evidence = directory / "evidence"
-        evidence.mkdir(exist_ok=True)
-        name = hashlib.sha256((target + "/" + profile).encode()).hexdigest()
-        shutil.copyfile(log, evidence / (name + ".log"))
         sources.write_json(evidence / (name + ".json"), result)
         return result
 
@@ -188,6 +197,80 @@ def configure(directory: Path, selections: list[str], tests: str, ipo: str | Non
         "tests": tests, "ipo": ipo, "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}})
 
 
+def prepare_sdk(directory: Path, output: Path, profile: str, version: str, core: bool,
+                compiler: str | None, c_compiler: str | None, triple: str | None,
+                sysroot: Path | None, jobs: int) -> None:
+    source, _ = context(directory)
+    with (source / "packages/sdk/prepare.toml").open("rb") as stream:
+        exports = tomllib.load(stream)
+    if (set(exports) != {"format", "target", "core-target", "components", "core-components"} or
+            type(exports["format"]) is not int or exports["format"] != 1):
+        raise ValueError("unsupported native SDK alias inventory")
+    # This specification contains export bindings, never source/compile rules.
+    # The existing release tool validates public names against its SDK contract
+    # and executes Engine's common target resolution/build/publication path.
+    components = exports["core-components" if core else "components"]
+    target = exports["core-target" if core else "target"]
+    if (not isinstance(target, str) or not isinstance(components, dict) or not components or
+            any(not isinstance(name, str) or not isinstance(value, str) for name, value in components.items())):
+        raise ValueError("invalid native SDK export bindings")
+    tool = build(directory, "cli::release-tool", "release", jobs)["artifacts"]["cli::release-tool"]
+    identity = bounded_json(directory / "qualification.json")
+    fields = {"format": 1, "project-root": str(source), "state-directory": str(source),
+        "output-prefix": str(output.absolute()), "target": target, "profile": profile,
+        "version": version, "revision": identity["revision"], "jobs": resource_check(jobs)}
+    for name, value in (("compiler", compiler), ("c-compiler", c_compiler),
+                        ("target-triple", triple), ("sysroot", str(sysroot.absolute()) if sysroot else None)):
+        if value is not None:
+            fields[name] = value
+    # JSON scalar quoting is TOML-compatible for these string/integer fields.
+    # Native SDK preparation owns parsing, target validation and tool policy.
+    with tempfile.TemporaryDirectory(prefix=".native-sdk-", dir=directory) as temporary:
+        spec = Path(temporary) / "sdk.toml"
+        content = "\n".join(name + " = " + json.dumps(value, ensure_ascii=False) for name, value in fields.items())
+        content += "\n[components]\n" + "\n".join(json.dumps(name) + " = " + json.dumps(value)
+                                                    for name, value in components.items()) + "\n"
+        spec.write_text(content, encoding="utf-8")
+        evidence = directory / "evidence"
+        evidence.mkdir(exist_ok=True)
+        shutil.copyfile(spec, evidence / "sdk-preparation.toml")
+        try:
+            execute([tool, "--sdk-spec", spec], directory, Path(temporary) / "sdk.log", jobs)
+        finally:
+            if (Path(temporary) / "sdk.log").is_file():
+                shutil.copyfile(Path(temporary) / "sdk.log", evidence / "sdk-preparation.log")
+
+
+def run_tests(directory: Path, pattern: str, profile: str, sanitizer: str | None,
+              repeat: int, jobs: int) -> None:
+    if not 1 <= repeat <= 100:
+        raise ValueError("native qualification repetition must be from 1 through 100")
+    source, _ = context(directory)
+    cli = build(directory, "cli::cli", "release", jobs)["artifacts"]["cli::cli"]
+    command = [cli, "test", "-d", str(source), "--backend", "native", "--fail-fast", "--preset", profile]
+    # Existing fail-fast semantics serialize both test compilation and execution;
+    # no hidden environment variable or unbounded automatic parallelism.
+    command += ["--" + sanitizer] if sanitizer is not None else ["--diagnostics=off"]
+    if pattern:
+        command.append(pattern)
+    evidence = directory / "evidence"
+    evidence.mkdir(exist_ok=True)
+    label = hashlib.sha256((pattern + '/' + profile + '/' + str(sanitizer)).encode()).hexdigest()
+    for index in range(repeat):
+        with tempfile.TemporaryDirectory(prefix=".native-test-", dir=directory) as temporary:
+            log = Path(temporary) / "tests.log"
+            try:
+                text = execute(command, directory, log, 1)
+            finally:
+                if log.is_file():
+                    shutil.copyfile(log, evidence / (label + '-' + str(index) + '.log'))
+        plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+        summaries = re.findall(r"Finished ([0-9]+) passed, ([0-9]+) failed(?:, ([0-9]+) skipped)?", plain)
+        if (len(summaries) != 1 or int(summaries[0][0]) == 0 or int(summaries[0][1]) != 0 or
+                int(summaries[0][2] or '0') != 0):
+            raise ValueError("native qualification requires executed passing tests without skips; inspect " + str(evidence))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
@@ -198,24 +281,43 @@ def main() -> None:
     preparation.add_argument("--output", type=Path, required=True)
     preparation.add_argument("--tool-root", action="append", required=True)
     preparation.add_argument("--openssl", type=Path)
-    for action in ("build", "configure"):
+    for action in ("build", "configure", "sdk", "test"):
         command = actions.add_parser(action)
         command.add_argument("--directory", type=Path, required=True)
         command.add_argument("--jobs", type=int, choices=(1, 2), default=2)
         if action == "build":
             command.add_argument("--target", required=True)
             command.add_argument("--profile", choices=("debug", "release"), default="release")
-        else:
+        elif action == "configure":
             command.add_argument("--member", action="append", default=[])
             command.add_argument("--tests", choices=("all", "compiled", "commands"), default="all")
             command.add_argument("--ipo", choices=("on", "off"))
+        elif action == "sdk":
+            command.add_argument("--output", type=Path, required=True)
+            command.add_argument("--profile", choices=("debug", "release"), default="release")
+            command.add_argument("--version", required=True)
+            command.add_argument("--core", action="store_true")
+            command.add_argument("--compiler")
+            command.add_argument("--c-compiler")
+            command.add_argument("--triple")
+            command.add_argument("--sysroot", type=Path)
+        else:
+            command.add_argument("--pattern", default="")
+            command.add_argument("--profile", choices=("debug", "release"), default="debug")
+            command.add_argument("--sanitizer", choices=("san", "asan", "ubsan", "tsan"))
+            command.add_argument("--repeat", type=int, default=1)
     options = parser.parse_args()
     if options.action == "prepare":
         prepare(options.repository, options.revision, options.reference, options.output, options.tool_root, options.openssl)
     elif options.action == "build":
         print(json.dumps(build(options.directory, options.target, options.profile, options.jobs), sort_keys=True))
-    else:
+    elif options.action == "configure":
         configure(options.directory, options.member, options.tests, options.ipo, options.jobs)
+    elif options.action == "sdk":
+        prepare_sdk(options.directory, options.output, options.profile, options.version, options.core,
+                    options.compiler, options.c_compiler, options.triple, options.sysroot, options.jobs)
+    else:
+        run_tests(options.directory, options.pattern, options.profile, options.sanitizer, options.repeat, options.jobs)
 
 
 if __name__ == "__main__":

@@ -187,7 +187,7 @@ name = "cli"
 path = "modules/cli"
 
 [[targets]]
-name = "sdk"
+name = "sdk-core"
 kind = "interface"
 default-build = false
 
@@ -215,6 +215,12 @@ visibility = "interface"
 member = "concurrency"
 target = "concurrency"
 visibility = "interface"
+
+[[targets]]
+name = "sdk"
+kind = "interface"
+default-build = false
+uses = { interface = ["sdk-core"] }
 
 [[targets.local-uses]]
 member = "tls"
