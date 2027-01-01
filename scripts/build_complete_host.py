@@ -22,7 +22,8 @@ import tomllib
 import zipfile
 
 from native_sdk_payload import (copy_native_sdk_payload, file_digest,
-                                MAX_METADATA, MAX_PAYLOAD, unique_object)
+                                MAX_METADATA, MAX_PAYLOAD, unique_object,
+                                validate_official_sdk_api_path)
 from prepare_bootstrap_sources import source_path
 from write_complete_candidate import inventory
 
@@ -368,6 +369,7 @@ def assemble_native_host_tree(repository: Path, sdk: Path, cli: Path, tree: Path
             if count > 100000:
                 raise ValueError("qualified target SDK exceeds its entry budget")
             relative = source_path(entry.relative_to(source).as_posix())
+            validate_official_sdk_api_path(relative.as_posix())
             if aliased_entry(entry) and not entry.is_symlink():
                 raise ValueError("target SDK contains an unsupported Windows reparse entry: " + target)
             if relative.parts[0] not in ("include", "lib", "bin", "share") and relative.as_posix() != "vix.toml":

@@ -28,6 +28,11 @@ def unique_object(pairs):
     return value
 
 
+def validate_official_sdk_api_path(name: str) -> None:
+    if name.lower().startswith(("include/vix/engine/", "include/vix/diagnostics/")):
+        raise ValueError("independent Engine or Diagnostics APIs cannot enter the official SDK")
+
+
 def parse_native_sdk_inventory(data: bytes, distribution: str, version: str) -> dict:
     if len(data) > MAX_METADATA:
         raise ValueError("native SDK inventory exceeds its metadata limit")
@@ -62,8 +67,7 @@ def parse_native_sdk_inventory(data: bytes, distribution: str, version: str) -> 
         if (len(name.encode("utf-8")) > 4096 or ".vix" in (part.lower() for part in path.parts) or
                 not (path.parts[0] in ("include", "lib") or name in ("vix.toml", "share/vix/native-sdk-usage.json"))):
             raise ValueError("native SDK file is outside the public library payload")
-        if name.lower().startswith(("include/vix/engine/", "include/vix/diagnostics/")):
-            raise ValueError("independent Engine or Diagnostics APIs cannot enter the official SDK")
+        validate_official_sdk_api_path(name)
         key = name.translate(ascii_case)
         if key in folded:
             raise ValueError("native SDK payload paths collide")

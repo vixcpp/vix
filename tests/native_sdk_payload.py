@@ -240,6 +240,17 @@ Standard='api'
             host_preparation.assemble_native_host_tree(repository, self.source, binary, self.root / "wrong-target-version",
                 host, binary.name, "1.2.3", "a" * 40, trust, source_config, [], [], targets, ["wasm32-wasip2"])
         self.assertEqual(host_preparation.tree_digest(complete), previous)
+        (target / "share/vix/target-sdk.toml").write_text("format=1\nversion='1.2.3'\ntarget='wasm32-wasip2'\n")
+        for namespace in ("engine", "diagnostics"):
+            internal = target / "include/vix" / namespace / "PrivateFromOfficialSdk.hpp"
+            internal.parent.mkdir(parents=True, exist_ok=True)
+            internal.write_text("independent Registry API fixture\n")
+            destination = self.root / ("leaked-" + namespace)
+            with self.assertRaisesRegex(ValueError, "independent Engine or Diagnostics APIs"):
+                host_preparation.assemble_native_host_tree(repository, self.source, binary, destination,
+                    host, binary.name, "1.2.3", "a" * 40, trust, source_config, [], [], targets, ["wasm32-wasip2"])
+            self.assertFalse((destination / "target-sdks/wasm32-wasip2").exists())
+            internal.unlink()
 
     def test_contradictory_sdk_host_observations_are_rejected(self):
         usage = host_preparation.read_sdk_usage(self.source)
