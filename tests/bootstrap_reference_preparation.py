@@ -1,7 +1,9 @@
 """Targeted reference preparation transactions; real Engine tests are separate."""
 
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -83,6 +85,7 @@ class ReferencePreparation(unittest.TestCase):
         self.assertEqual(reference["revision"], "a" * 40)
         self.assertEqual(reference["variant"], self.variant)
         self.assertEqual(reference["root_order"], ["system"])
+        self.assertEqual(preparation.read_reference(self.output), reference)
         for name, record in reference["files"].items():
             self.assertEqual(preparation.sources.digest(self.output / name), record["sha256"])
         self.assertFalse((self.repository / "bootstrap").exists())
@@ -194,6 +197,57 @@ class ReferencePreparation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid metadata file"):
                 self.prepare()
         self.assertFalse(self.output.exists())
+
+    def test_reference_container_rejects_unknown_and_invalid_fields(self):
+        self.prepare()
+        path = self.output / "reference.json"
+        original = json.loads(path.read_text())
+        for changes in ({"format": True}, {"format": 2}, {"manifest_format": 3},
+                        {"manifest_format": True}, {"variant": "../escape"},
+                        {"root_order": ["system", "system"]}, {"root_order": [None]},
+                        {"files": {}}, {"revision": "unknown"}, {"unknown": True},
+                        {"repositories": [{"path": "../escape", "revision": "a" * 40}]},
+                        {"repositories": [{"path": ".", "revision": "b" * 40}]}):
+            with self.subTest(changes=changes):
+                path.write_text(json.dumps(dict(original, **changes)))
+                with self.assertRaises(ValueError):
+                    preparation.read_reference(self.output)
+        path.write_text('{"format":1,"format":1}')
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            preparation.read_reference(self.output)
+        path.write_bytes(b"x" * 65537)
+        with self.assertRaisesRegex(ValueError, "byte budget"):
+            preparation.read_reference(self.output)
+
+    def test_reference_content_identity_ignores_restored_timestamp(self):
+        self.prepare()
+        path = self.output / self.names[0]
+        before = path.stat()
+        contents = path.read_bytes()
+        path.write_bytes(b"X" + contents[1:])
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with self.assertRaisesRegex(ValueError, "content differs"):
+            preparation.read_reference(self.output)
+        path.write_bytes(contents)
+        preparation.read_reference(self.output)
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            preparation.read_reference(self.output)
+
+    def test_bounded_file_identity_rejects_size_type_and_midread_changes(self):
+        path = self.root / "bounded input"
+        path.write_bytes(b"abcd")
+        self.assertEqual(preparation.sources.digest(path, 4), hashlib.sha256(b"abcd").hexdigest())
+        for size in (True, -1, 3, 5, preparation.sources.MAX_FILE_BYTES + 1):
+            with self.subTest(size=size), self.assertRaisesRegex(ValueError, "bounded size"):
+                preparation.sources.digest(path, size)
+        original = Path.open
+        for data, reason in ((b"abc", "truncated"), (b"abcde", "grew")):
+            def replaced(opened, *arguments, **keywords):
+                return io.BytesIO(data) if opened == path else original(opened, *arguments, **keywords)
+            with self.subTest(data=data), patch.object(Path, "open", replaced):
+                with self.assertRaisesRegex(ValueError, reason):
+                    preparation.sources.digest(path, 4)
 
 
 if __name__ == "__main__":

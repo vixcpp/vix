@@ -8,12 +8,93 @@ The output is a new private candidate directory, never a publication.
 """
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
 import prepare_bootstrap_sources as sources
+
+
+def reference_directory(source: Path, variant: str, names: list[str]) -> Path:
+    metadata = source
+    for part in ("bootstrap", "reference", variant):
+        metadata /= part
+        if metadata.is_symlink() or (metadata.exists() and not metadata.is_dir()):
+            raise ValueError("bootstrap reference metadata must use ordinary source directories")
+        metadata.mkdir(exist_ok=True)
+    declared = {*names, "reference.json"}
+    if any(path.name not in declared or path.is_symlink() or not path.is_file()
+           for path in metadata.iterdir()):
+        raise ValueError("bootstrap reference metadata contains undeclared entries")
+    return metadata
+
+
+def preserved_inputs(origin: dict, variant: str, names: list[str]) -> dict:
+    replaced = {(Path("bootstrap/reference") / variant / name).as_posix()
+                for name in [*names, "reference.json"]}
+    return dict(origin, files=[item for item in origin["files"] if item["path"] not in replaced])
+
+
+def unique_fields(pairs):
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError("duplicate bootstrap reference field")
+        result[name] = value
+    return result
+
+
+def read_reference(directory: Path) -> dict:
+    metadata = directory / "reference.json"
+    size = metadata.lstat().st_size
+    if size > 65536:
+        raise ValueError("bootstrap reference metadata exceeds its byte budget")
+    identity = sources.digest(metadata, size)
+    with metadata.open("rb") as stream:
+        data = stream.read(65537)
+    if hashlib.sha256(data).hexdigest() != identity:
+        raise ValueError("bootstrap reference metadata changed during admission")
+    value = json.loads(data, object_pairs_hook=unique_fields)
+    fields = {"format", "revision", "variant", "repositories", "files", "declared_host", "manifest_format", "root_order"}
+    if (not isinstance(value, dict) or set(value) != fields or type(value["format"]) is not int or value["format"] != 1 or
+            not isinstance(value["revision"], str) or not re.fullmatch(r"[0-9a-f]{40}", value["revision"]) or
+            not isinstance(value["variant"], str) or not isinstance(value["declared_host"], str) or
+            not 0 < len(value["declared_host"]) <= 256 or type(value["manifest_format"]) is not int or
+            value["manifest_format"] not in (1, 2) or not isinstance(value["root_order"], list) or
+            not 0 < len(value["root_order"]) <= 32 or
+            any(not isinstance(root, str) or not 0 < len(root) <= 256 or "\0" in root for root in value["root_order"]) or
+            len(set(value["root_order"])) != len(value["root_order"])):
+        raise ValueError("unsupported bootstrap reference metadata contract")
+    names = sources.bootstrap_input_names(value["variant"])
+    if not isinstance(value["files"], dict) or set(value["files"]) != set(names):
+        raise ValueError("bootstrap reference requires its exact native recipe/entrypoint set")
+    repositories = value["repositories"]
+    if not isinstance(repositories, list) or not 0 < len(repositories) <= 4096:
+        raise ValueError("bootstrap reference repository inventory is absent or excessive")
+    paths = set()
+    for repository in repositories:
+        if (not isinstance(repository, dict) or set(repository) != {"path", "revision"} or
+                not isinstance(repository["revision"], str) or not re.fullmatch(r"[0-9a-f]{40}", repository["revision"])):
+            raise ValueError("bootstrap reference repository identity is invalid")
+        path = repository["path"]
+        if path != ".":
+            sources.source_path(path)
+        if path in paths:
+            raise ValueError("bootstrap reference repository paths are duplicated")
+        paths.add(path)
+    if {"path": ".", "revision": value["revision"]} not in repositories:
+        raise ValueError("bootstrap reference root repository identity differs")
+    for name, record in value["files"].items():
+        if (not isinstance(record, dict) or set(record) != {"bytes", "sha256"} or
+                type(record["bytes"]) is not int or not 0 <= record["bytes"] <= sources.MAX_FILE_BYTES or
+                not isinstance(record["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])):
+            raise ValueError("bootstrap reference file identity is invalid")
+        if sources.digest(directory / name, record["bytes"]) != record["sha256"]:
+            raise ValueError("bootstrap reference content differs: " + name)
+    return value
 
 
 def inspect_recipe(launcher: Path, recipe: Path) -> dict:
@@ -56,17 +137,8 @@ def prepare(repository: Path, revision: str, output: Path, seed: Path,
         source = stage / "sources"
         origin = sources.snapshot(repository, revision, source)
         sources.verify_sources(source, origin)
-        relative = Path("bootstrap/reference") / variant
-        metadata = source
-        for part in relative.parts:
-            metadata /= part
-            if metadata.is_symlink() or (metadata.exists() and not metadata.is_dir()):
-                raise ValueError("bootstrap reference metadata must use ordinary source directories")
-            metadata.mkdir(exist_ok=True)
+        metadata = reference_directory(source, variant, names)
         declared = {*names, "reference.json"}
-        if any(path.name not in declared or path.is_symlink() or not path.is_file()
-               for path in metadata.iterdir()):
-            raise ValueError("bootstrap reference metadata contains undeclared entries")
         # Declare the complete namespace before Engine observes any inputs.
         # Only these generated metadata files may change afterwards. They must
         # not be compilation inputs: the post-generation Launcher checks below
@@ -92,8 +164,7 @@ def prepare(repository: Path, revision: str, output: Path, seed: Path,
                      "manifest_format": seed_info["manifest_format"], "root_order": seed_info["roots"]}
         sources.write_json(metadata / "reference.json", reference)
         # Preserve every committed input except the explicitly regenerated data.
-        replaced = {(relative / name).as_posix() for name in declared}
-        preserved = dict(origin, files=[item for item in origin["files"] if item["path"] not in replaced])
+        preserved = preserved_inputs(origin, variant, names)
         sources.verify_sources(source, preserved)
         for index, name in enumerate(names[:2]):
             command = [str(launcher), "resolve", str(metadata / name), str(source),

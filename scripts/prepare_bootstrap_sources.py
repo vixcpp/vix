@@ -61,9 +61,25 @@ def source_path(name: str) -> PurePosixPath:
     return path
 
 
-def digest(path: Path) -> str:
+def digest(path: Path, expected_bytes: int | None = None) -> str:
+    if expected_bytes is not None:
+        observed = path.lstat()
+        if (type(expected_bytes) is not int or not 0 <= expected_bytes <= MAX_FILE_BYTES or
+                not stat.S_ISREG(observed.st_mode) or observed.st_size != expected_bytes or
+                getattr(observed, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+            raise ValueError("source input is nonregular or differs from its bounded size")
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        if expected_bytes is None:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+        identity, total = hashlib.sha256(), 0
+        while chunk := stream.read(min(65536, expected_bytes - total + 1)):
+            total += len(chunk)
+            if total > expected_bytes:
+                raise ValueError("source input grew during bounded verification")
+            identity.update(chunk)
+        if total != expected_bytes:
+            raise ValueError("source input was truncated during bounded verification")
+        return identity.hexdigest()
 
 
 def snapshot(repository: Path, revision: str, destination: Path,
