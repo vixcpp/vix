@@ -85,7 +85,27 @@ int main()
       require(native::make_native_test_arguments(*test, executable) == expected,
           "common Engine must preserve literal runner and artifact argument boundaries");
     }
-    std::cout << "Seven historical WASI registrations retain source, assertions, runner and capability policy\n";
+    const auto standard = native::parse_native_manifest_file(root / "standard/vix.toml");
+    require(standard.valid(), "canonical Standard manifest must parse");
+    std::size_t argsCases = 0;
+    for (const auto &test : standard.value->tests)
+      if (test.name.starts_with("wasi-args-"))
+      {
+        const auto original = std::find_if(standard.value->tests.begin(), standard.value->tests.end(),
+            [&](const auto &entry) { return entry.name == test.name.substr(5); });
+        require(original != standard.value->tests.end() && original->target == test.target &&
+            original->arguments == test.arguments && original->expectedExitCode == test.expectedExitCode,
+            "WASI Args must preserve each existing source target, arguments and exact normal status");
+        require(test.operatingSystems == std::vector{native::NativeOperatingSystem::wasi} &&
+            std::find(original->operatingSystems.begin(), original->operatingSystems.end(), native::NativeOperatingSystem::wasi) ==
+                original->operatingSystems.end(), "WASI and native Args runner policies must remain distinct");
+        require(test.runner == std::vector<std::string>{"python3", "-B", "../tests/WasiFixtureRunner.py",
+            "--require-version", "49.0.3", "--"} && !test.skipExitCode && test.timeout == original->timeout,
+            "WASI Args must retain its pinned runtime, deadline and actual exit result");
+        ++argsCases;
+      }
+    require(argsCases == 18, "all eighteen existing Args runtime scenarios require an explicit WASI runner");
+    std::cout << "Seven Domain and eighteen Standard Args WASI registrations retain source, runner and status policy\n";
     return 0;
   }
   catch (const std::exception &error)

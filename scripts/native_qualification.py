@@ -48,11 +48,11 @@ def bounded_json(path: Path) -> dict:
     return value
 
 
-def execute(command: list, directory: Path, log: Path, jobs=1) -> str:
+def execute(command: list, directory: Path, log: Path, jobs=1, environment=None) -> str:
     resource_check(jobs)
     with log.open("xb") as stream:
         result = subprocess.run(list(map(str, command)), cwd=directory, stdout=stream,
-                                stderr=subprocess.STDOUT, check=False)
+                                stderr=subprocess.STDOUT, check=False, env=environment)
     # Logs remain complete on disk; bounded tails keep diagnostics usable.
     with log.open("rb") as stream:
         stream.seek(max(0, log.stat().st_size - MAX_JSON))
@@ -106,6 +106,7 @@ def prepare(repository: Path, revision: str, reference: Path, output: Path,
     output = output.absolute()
     if output.exists() or output.is_symlink() or output.resolve().is_relative_to(repository):
         raise ValueError("qualification output must be a new directory outside the repository")
+    resource_check(1)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".vix-native-qualification-", dir=output.parent) as temporary:
         stage = Path(temporary)
@@ -199,18 +200,24 @@ def configure(directory: Path, selections: list[str], tests: str, ipo: str | Non
 
 def prepare_sdk(directory: Path, output: Path, profile: str, version: str, core: bool,
                 compiler: str | None, c_compiler: str | None, triple: str | None,
-                sysroot: Path | None, jobs: int) -> None:
+                sysroot: Path | None, jobs: int, variant: str | None = None) -> None:
     source, _ = context(directory)
     with (source / "packages/sdk/prepare.toml").open("rb") as stream:
         exports = tomllib.load(stream)
-    if (set(exports) != {"format", "target", "core-target", "components", "core-components"} or
-            type(exports["format"]) is not int or exports["format"] != 1):
+    if (set(exports) != {"format", "variants"} or type(exports["format"]) is not int or exports["format"] != 2 or
+            not isinstance(exports["variants"], dict) or not 0 < len(exports["variants"]) <= 32):
         raise ValueError("unsupported native SDK alias inventory")
     # This specification contains export bindings, never source/compile rules.
     # The existing release tool validates public names against its SDK contract
     # and executes Engine's common target resolution/build/publication path.
-    components = exports["core-components" if core else "components"]
-    target = exports["core-target" if core else "target"]
+    name = variant or ("core" if core else "complete")
+    if core and variant is not None:
+        raise ValueError("select one explicit SDK variant")
+    declaration = exports["variants"].get(name)
+    if not isinstance(declaration, dict) or set(declaration) != {"target", "components"}:
+        raise ValueError("unknown or invalid native SDK export variant: " + name)
+    components = declaration["components"]
+    target = declaration["target"]
     if (not isinstance(target, str) or not isinstance(components, dict) or not components or
             any(not isinstance(name, str) or not isinstance(value, str) for name, value in components.items())):
         raise ValueError("invalid native SDK export bindings")
@@ -242,17 +249,33 @@ def prepare_sdk(directory: Path, output: Path, profile: str, version: str, core:
 
 
 def run_tests(directory: Path, pattern: str, profile: str, sanitizer: str | None,
-              repeat: int, jobs: int) -> None:
-    if not 1 <= repeat <= 100:
+              repeat: int, jobs: int, triple: str | None = None, sysroot: Path | None = None,
+              compiler: str | None = None, c_compiler: str | None = None) -> None:
+    if type(repeat) is not int or not 1 <= repeat <= 100:
         raise ValueError("native qualification repetition must be from 1 through 100")
+    if profile not in ("debug", "release"):
+        raise ValueError("native test profile must be debug or release")
+    if not triple and (sysroot is not None or compiler is not None or c_compiler is not None):
+        raise ValueError("target compiler/SDK overrides require an explicit target triple")
     source, _ = context(directory)
     cli = build(directory, "cli::cli", "release", jobs)["artifacts"]["cli::cli"]
-    command = [cli, "test", "-d", str(source), "--backend", "native", "--fail-fast", "--preset", profile]
+    command = [cli, "test", "-d", str(source), "--backend", "native", "--fail-fast", "--preset",
+               "dev" if profile == "debug" else "release"]
     # Existing fail-fast semantics serialize both test compilation and execution;
     # no hidden environment variable or unbounded automatic parallelism.
     command += ["--" + sanitizer] if sanitizer is not None else ["--diagnostics=off"]
     if pattern:
         command.append(pattern)
+    if triple:
+        command += ["--platform", triple]
+    if sysroot is not None:
+        command += ["--sysroot", str(sysroot.absolute())]
+    child_environment = None
+    if compiler is not None or c_compiler is not None:
+        child_environment = dict(os.environ)
+        for name, value in (("CXX", compiler), ("CC", c_compiler)):
+            if value is not None:
+                child_environment[name] = value
     evidence = directory / "evidence"
     evidence.mkdir(exist_ok=True)
     label = hashlib.sha256((pattern + '/' + profile + '/' + str(sanitizer)).encode()).hexdigest()
@@ -260,7 +283,8 @@ def run_tests(directory: Path, pattern: str, profile: str, sanitizer: str | None
         with tempfile.TemporaryDirectory(prefix=".native-test-", dir=directory) as temporary:
             log = Path(temporary) / "tests.log"
             try:
-                text = execute(command, directory, log, 1)
+                text = (execute(command, directory, log, 1, environment=child_environment)
+                        if child_environment is not None else execute(command, directory, log, 1))
             finally:
                 if log.is_file():
                     shutil.copyfile(log, evidence / (label + '-' + str(index) + '.log'))
@@ -297,6 +321,7 @@ def main() -> None:
             command.add_argument("--profile", choices=("debug", "release"), default="release")
             command.add_argument("--version", required=True)
             command.add_argument("--core", action="store_true")
+            command.add_argument("--variant")
             command.add_argument("--compiler")
             command.add_argument("--c-compiler")
             command.add_argument("--triple")
@@ -306,6 +331,10 @@ def main() -> None:
             command.add_argument("--profile", choices=("debug", "release"), default="debug")
             command.add_argument("--sanitizer", choices=("san", "asan", "ubsan", "tsan"))
             command.add_argument("--repeat", type=int, default=1)
+            command.add_argument("--triple")
+            command.add_argument("--sysroot", type=Path)
+            command.add_argument("--compiler")
+            command.add_argument("--c-compiler")
     options = parser.parse_args()
     if options.action == "prepare":
         prepare(options.repository, options.revision, options.reference, options.output, options.tool_root, options.openssl)
@@ -315,9 +344,10 @@ def main() -> None:
         configure(options.directory, options.member, options.tests, options.ipo, options.jobs)
     elif options.action == "sdk":
         prepare_sdk(options.directory, options.output, options.profile, options.version, options.core,
-                    options.compiler, options.c_compiler, options.triple, options.sysroot, options.jobs)
+                    options.compiler, options.c_compiler, options.triple, options.sysroot, options.jobs, options.variant)
     else:
-        run_tests(options.directory, options.pattern, options.profile, options.sanitizer, options.repeat, options.jobs)
+        run_tests(options.directory, options.pattern, options.profile, options.sanitizer, options.repeat, options.jobs,
+                  options.triple, options.sysroot, options.compiler, options.c_compiler)
 
 
 if __name__ == "__main__":

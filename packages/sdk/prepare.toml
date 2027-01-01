@@ -1,9 +1,10 @@
 # Public SDK aliases only; source, target and dependency authority is vix.toml.
-format = 1
-target = "sdk"
-core-target = "sdk-core"
+format = 2
 
-[components]
+[variants.complete]
+target = "sdk"
+
+[variants.complete.components]
 Standard = "standard::standard"
 Files = "files::files"
 Process = "process::process"
@@ -13,9 +14,32 @@ TLS = "tls::tls"
 HTTP = "http::http"
 HTTPS = "http::https"
 
-[core-components]
+[variants.core]
+target = "sdk-core"
+
+[variants.core.components]
 Standard = "standard::standard"
 Files = "files::files"
 Process = "process::process"
 Network = "network::network"
 Concurrency = "concurrency::concurrency"
+
+[variants.foundations]
+target = "sdk-foundations"
+
+[variants.foundations.components]
+Standard = "standard::standard"
+Files = "files::files"
+Process = "process::process"
+Concurrency = "concurrency::concurrency"
+
+[variants.http]
+target = "sdk-http"
+
+[variants.http.components]
+Standard = "standard::standard"
+Files = "files::files"
+Process = "process::process"
+Network = "network::network"
+Concurrency = "concurrency::concurrency"
+HTTP = "http::http"

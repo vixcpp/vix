@@ -109,9 +109,9 @@ class Qualification(unittest.TestCase):
     def test_sdk_uses_canonical_aliases_and_existing_native_release_tool(self):
         spec = self.source / "packages/sdk/prepare.toml"
         spec.parent.mkdir(parents=True)
-        spec.write_text('format=1\ntarget="sdk"\ncore-target="sdk-core"\n'
-                        '[components]\nStandard="standard::standard"\nHTTP="http::http"\n'
-                        '[core-components]\nStandard="standard::standard"\n')
+        spec.write_text('format=2\n[variants.complete]\ntarget="sdk"\n'
+                        '[variants.complete.components]\nStandard="standard::standard"\nHTTP="http::http"\n'
+                        '[variants.core]\ntarget="sdk-core"\n[variants.core.components]\nStandard="standard::standard"\n')
         commands = []
         def execute(arguments, directory, log, jobs):
             self.assertEqual(arguments[0:2], ["/explicit/native-release-tool", "--sdk-spec"])
@@ -134,8 +134,8 @@ class Qualification(unittest.TestCase):
     def test_sdk_alias_inventory_cannot_introduce_build_rules(self):
         spec = self.source / "packages/sdk/prepare.toml"
         spec.parent.mkdir(parents=True)
-        spec.write_text('format=1\ntarget="sdk"\ncore-target="sdk-core"\nsources=["invented.cpp"]\n'
-                        '[components]\nStandard="standard::standard"\n[core-components]\nStandard="standard::standard"\n')
+        spec.write_text('format=2\nsources=["invented.cpp"]\n[variants.complete]\ntarget="sdk"\n'
+                        '[variants.complete.components]\nStandard="standard::standard"\n')
         with patch.object(qualification, "build", side_effect=AssertionError("invalid metadata must not build")), \
              self.assertRaisesRegex(ValueError, "alias inventory"):
             qualification.prepare_sdk(self.root, self.root / "sdk", "release", "3.0.2", False,
@@ -161,6 +161,7 @@ class Qualification(unittest.TestCase):
                 with self.subTest(text=text), self.assertRaisesRegex(ValueError, "executed passing"):
                     qualification.run_tests(self.root, "fixture", "debug", "asan", 1, 1)
             self.assertIn("--asan", calls[-1])
+            self.assertEqual(calls[-1][calls[-1].index("--preset") + 1], "dev")
 
     def test_failed_process_logs_survive_temporary_directory_cleanup(self):
         def execute(arguments, directory, log, jobs):
@@ -174,6 +175,25 @@ class Qualification(unittest.TestCase):
         self.assertEqual(len(files), 1)
         self.assertEqual(files[0].read_text(), "specific failed native process")
         self.assertEqual(list((self.root / "evidence").glob("*.json")), [])
+
+    def test_cross_test_options_do_not_change_the_host_frontend_build_environment(self):
+        seen = []
+        def execute(arguments, directory, log, jobs, environment=None):
+            seen.append((arguments, environment))
+            log.write_text("Finished 1 passed, 0 failed")
+            return log.read_text()
+        with patch.dict(qualification.os.environ, {"CXX": "selected host compiler"}), \
+             patch.object(qualification, "build", return_value=dict(artifacts={"cli::cli": "/explicit/host-cli"})), \
+             patch.object(qualification, "execute", side_effect=execute):
+            qualification.run_tests(self.root, "wasi-args", "release", None, 1, 1,
+                "wasm32-wasip2", self.root / "target SDK Ω", "target compiler Ω", "target C compiler")
+            self.assertEqual(qualification.os.environ["CXX"], "selected host compiler")
+        self.assertIn("wasm32-wasip2", seen[0][0])
+        self.assertIn(str(self.root / "target SDK Ω"), seen[0][0])
+        self.assertEqual(seen[0][1]["CXX"], "target compiler Ω")
+        self.assertEqual(seen[0][1]["CC"], "target C compiler")
+        with self.assertRaisesRegex(ValueError, "explicit target triple"):
+            qualification.run_tests(self.root, "fixture", "debug", None, 1, 1, compiler="unscoped compiler")
 
 
 if __name__ == "__main__":

@@ -420,12 +420,13 @@ kind = "executable"
 default-build = false
 sources = ["tests/args/basic.cpp"]
 uses = { private = ["standard"] }
-compile = { private = { assertions = true } }
+compile = { private = { warnings-as-errors = true, warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true } }
 
 [[tests]]
 name = "args-basic"
 target = "args-basic"
 timeout-ms = 15000
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[targets]]
 name = "args-multi-tu"
@@ -433,12 +434,13 @@ kind = "executable"
 default-build = false
 sources = ["tests/args/multi_tu.cpp", "tests/args/other_tu.cpp"]
 uses = { private = ["standard"] }
-compile = { private = { assertions = true } }
+compile = { private = { warnings-as-errors = true, warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true } }
 
 [[tests]]
 name = "args-multi-tu"
 target = "args-multi-tu"
 timeout-ms = 15000
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[targets]]
 name = "args-fault"
@@ -446,7 +448,7 @@ kind = "executable"
 default-build = false
 sources = ["tests/args/fault.cpp"]
 uses = { private = ["standard"] }
-compile = { private = { assertions = true } }
+compile = { private = { warnings-as-errors = true, warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true } }
 
 [[tests]]
 name = "args-fault-negative"
@@ -454,6 +456,7 @@ target = "args-fault"
 timeout-ms = 15000
 arguments = ["negative"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-null-metadata"
@@ -461,6 +464,7 @@ target = "args-fault"
 timeout-ms = 15000
 arguments = ["null_metadata"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-null-program"
@@ -468,6 +472,7 @@ target = "args-fault"
 timeout-ms = 15000
 arguments = ["null_program"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-null-user"
@@ -475,6 +480,7 @@ target = "args-fault"
 timeout-ms = 15000
 arguments = ["null_user"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-null-iteration"
@@ -482,6 +488,7 @@ target = "args-fault"
 timeout-ms = 15000
 arguments = ["null_iteration"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-bounds"
@@ -489,6 +496,7 @@ target = "args-fault"
 timeout-ms = 15000
 arguments = ["bounds"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-end-dereference"
@@ -496,6 +504,7 @@ target = "args-fault"
 timeout-ms = 15000
 arguments = ["end_dereference"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-end-increment"
@@ -503,6 +512,7 @@ target = "args-fault"
 timeout-ms = 15000
 arguments = ["end_increment"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[targets]]
 name = "args-fault-ndebug"
@@ -510,7 +520,7 @@ kind = "executable"
 default-build = false
 sources = ["tests/args/fault.cpp"]
 uses = { private = ["standard"] }
-compile = { private = { assertions = false } }
+compile = { private = { warnings-as-errors = true, warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = false } }
 
 [[tests]]
 name = "args-fault-ndebug-negative"
@@ -518,6 +528,7 @@ target = "args-fault-ndebug"
 timeout-ms = 15000
 arguments = ["negative"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-ndebug-null-metadata"
@@ -525,6 +536,7 @@ target = "args-fault-ndebug"
 timeout-ms = 15000
 arguments = ["null_metadata"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-ndebug-null-program"
@@ -532,6 +544,7 @@ target = "args-fault-ndebug"
 timeout-ms = 15000
 arguments = ["null_program"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-ndebug-null-user"
@@ -539,6 +552,7 @@ target = "args-fault-ndebug"
 timeout-ms = 15000
 arguments = ["null_user"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-ndebug-null-iteration"
@@ -546,6 +560,7 @@ target = "args-fault-ndebug"
 timeout-ms = 15000
 arguments = ["null_iteration"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-ndebug-bounds"
@@ -553,6 +568,7 @@ target = "args-fault-ndebug"
 timeout-ms = 15000
 arguments = ["bounds"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-ndebug-end-dereference"
@@ -560,6 +576,7 @@ target = "args-fault-ndebug"
 timeout-ms = 15000
 arguments = ["end_dereference"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[tests]]
 name = "args-fault-ndebug-end-increment"
@@ -567,6 +584,7 @@ target = "args-fault-ndebug"
 timeout-ms = 15000
 arguments = ["end_increment"]
 expected-exit-code = 42
+when = { os = ["linux", "macos", "windows", "android"] }
 
 [[targets]]
 name = "args-noexcept"
@@ -574,7 +592,7 @@ kind = "static"
 default-build = false
 sources = ["tests/args/noexcept_usage.cpp"]
 uses = { private = ["standard"] }
-compile = { private = { assertions = true, exceptions = false } }
+compile = { private = { warnings-as-errors = true, warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, exceptions = false } }
 
 [[tests]]
 name = "args-noexcept"
@@ -589,7 +607,7 @@ default-build = false
 sources = ["tests/print/print_test.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-internal"
@@ -605,7 +623,7 @@ default-build = false
 sources = ["tests/print/standalone.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-standalone"
@@ -621,7 +639,7 @@ default-build = false
 sources = ["tests/print/umbrella.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-umbrella"
@@ -637,7 +655,7 @@ default-build = false
 sources = ["tests/print/public_test.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[targets]]
 name = "print-multi-tu"
@@ -646,7 +664,7 @@ default-build = false
 sources = ["tests/print/multi_tu.cpp", "tests/print/other_tu.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-portable"
@@ -673,7 +691,7 @@ default-build = false
 sources = ["tests/print/unsupported.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-reject-type"
@@ -690,7 +708,7 @@ default-build = false
 sources = ["tests/print/unsupported_range.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-reject-range"
@@ -707,7 +725,7 @@ default-build = false
 sources = ["tests/print/unsupported_nested.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-reject-nested"
@@ -724,7 +742,7 @@ default-build = false
 sources = ["tests/print/unsupported_function_pointer.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-reject-function-pointer"
@@ -741,7 +759,7 @@ default-build = false
 sources = ["tests/print/unsupported_member_pointer.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-reject-member-pointer"
@@ -758,7 +776,7 @@ default-build = false
 sources = ["tests/print/unsupported_wide.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-reject-wide"
@@ -775,7 +793,7 @@ default-build = false
 sources = ["tests/print/unsupported_wide_scalar.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-reject-wide-scalar"
@@ -792,7 +810,7 @@ default-build = false
 sources = ["tests/print/unsupported_utf16.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-reject-utf16"
@@ -809,7 +827,7 @@ default-build = false
 sources = ["tests/print/unsupported_utf16_string.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-reject-utf16-string"
@@ -826,7 +844,7 @@ default-build = false
 sources = ["tests/print/unsupported_utf32.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-reject-utf32"
@@ -843,7 +861,7 @@ default-build = false
 sources = ["tests/print/unsupported_utf32_view.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "print-reject-utf32-view"
@@ -860,7 +878,7 @@ default-build = false
 sources = ["tests/input/contract_test.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "input-contract"
@@ -876,7 +894,7 @@ default-build = false
 sources = ["tests/input/umbrella.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "input-umbrella"
@@ -892,7 +910,7 @@ default-build = false
 sources = ["tests/input/multi_tu.cpp", "tests/input/other_tu.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "input-multi-tu"
@@ -908,7 +926,7 @@ default-build = false
 sources = ["tests/input/multi_prompt.cpp", "tests/input/other_tu.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "input-multi-prompt"
@@ -924,7 +942,7 @@ default-build = false
 sources = ["tests/input/failure_test.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "input-failures"
@@ -940,7 +958,7 @@ default-build = false
 sources = ["tests/input/drain_failure.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true } }
 
 [[tests]]
 name = "input-drain-failure"
@@ -956,7 +974,7 @@ default-build = false
 sources = ["tests/input/usage.cpp"]
 uses = { private = ["standard"] }
 system = { private = ["threads"] }
-compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true, exceptions = false } }
+compile = { private = { warning-options = { gnu = ["-Wpedantic", "-Wunused-parameter"], msvc = ["/we4100"] }, assertions = true, warnings = "strict", warnings-as-errors = true, exceptions = false } }
 
 [[tests]]
 name = "input-usage"
@@ -964,3 +982,162 @@ target = "input-usage"
 when = { os = ["linux", "macos", "windows"] }
 kind = "compile-pass"
 timeout-ms = 30000
+
+# The same Args cases retain an explicit host runner for foreign WASI artifacts.
+[[tests]]
+name = "wasi-args-basic"
+target = "args-basic"
+timeout-ms = 15000
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-multi-tu"
+target = "args-multi-tu"
+timeout-ms = 15000
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-negative"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["negative"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-null-metadata"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["null_metadata"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-null-program"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["null_program"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-null-user"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["null_user"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-null-iteration"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["null_iteration"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-bounds"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["bounds"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-end-dereference"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["end_dereference"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-end-increment"
+target = "args-fault"
+timeout-ms = 15000
+arguments = ["end_increment"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-ndebug-negative"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["negative"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-ndebug-null-metadata"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["null_metadata"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-ndebug-null-program"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["null_program"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-ndebug-null-user"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["null_user"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-ndebug-null-iteration"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["null_iteration"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-ndebug-bounds"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["bounds"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-ndebug-end-dereference"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["end_dereference"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
+
+[[tests]]
+name = "wasi-args-fault-ndebug-end-increment"
+target = "args-fault-ndebug"
+timeout-ms = 15000
+arguments = ["end_increment"]
+expected-exit-code = 42
+when = { os = ["wasi"] }
+runner = ["python3", "-B", "../tests/WasiFixtureRunner.py", "--require-version", "49.0.3", "--"]
