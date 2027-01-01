@@ -10,10 +10,15 @@ import sys
 import native_qualification as native
 
 
-def analyze(directory: Path, clang_tidy: Path, jobs: int) -> None:
+def analyze(directory: Path, clang_tidy: Path, jobs: int,
+            targets=("sdk-core", "cli::cli", "cli::installer", "cli::release-tool"),
+            prefixes=("domains/concurrency/", "domains/files/", "domains/process/", "domains/network/", "modules/cli/")) -> None:
     directory = directory.resolve(strict=True)
     source, _ = native.context(directory)
     clang_tidy = clang_tidy.resolve(strict=True)
+    if not targets or not prefixes:
+        raise ValueError("native analysis requires explicit targets and source ownership")
+    owners = "|".join(re.escape(prefix.rstrip("/")) for prefix in (*prefixes, "standard/"))
     # Reference Seed builds the current Seed. Only the current frontend owns
     # the optional command-evidence API; no historical CLI/SDK is consulted.
     seed = native.build(directory, "bootstrap::seed", "release", jobs)["artifacts"]["bootstrap::seed"]
@@ -21,7 +26,7 @@ def analyze(directory: Path, clang_tidy: Path, jobs: int) -> None:
     evidence.mkdir(parents=True, exist_ok=False)
     reviewed = set()
     results = []
-    for target in ("sdk-core", "cli::cli", "cli::installer", "cli::release-tool"):
+    for target in targets:
         label = target.replace("::", "-")
         command_directory = evidence / label
         command_directory.mkdir()
@@ -48,21 +53,20 @@ def analyze(directory: Path, clang_tidy: Path, jobs: int) -> None:
             # the CLI and release tools. Do not discard a distinct context.
             identity = (file, json.dumps(command, sort_keys=True))
             foundation = relative.startswith(("domains/concurrency/", "domains/files/", "domains/process/", "domains/network/"))
-            frontend = relative.startswith("modules/cli/")
-            if (foundation or frontend) and identity not in reviewed:
+            if relative.startswith(prefixes) and identity not in reviewed:
                 selected.append((file, foundation))
                 reviewed.add(identity)
         if not selected:
             raise ValueError("native analysis selected no current first-party translation units: " + target)
         for index, (file, foundation) in enumerate(selected):
             arguments = [clang_tidy, "-p", command_directory,
-                         "--header-filter=.*(standard|domains/(concurrency|files|process|network)|modules/cli)/.*",
+                         "--header-filter=.*(" + owners + ")/.*",
                          "--system-headers=false"]
             if foundation:
                 arguments.append("--warnings-as-errors=*")
             log = command_directory / (str(index) + ".log")
             text = native.execute([*arguments, file], source, log, 1)
-            if re.search(r"(?:standard|domains/(?:concurrency|files|process|network)|modules/cli)/[^\r\n]*:[0-9]+:[0-9]+: (?:warning|error):", text):
+            if re.search(r"(?:" + owners + r")/[^\r\n]*:[0-9]+:[0-9]+: (?:warning|error):", text.replace("\\", "/")):
                 raise ValueError("Clang-Tidy reported a first-party diagnostic: " + str(log))
         results.append(dict(target=target, reviewed=len(selected), status="PASS"))
     native.sources.write_json(evidence / "results.json", dict(status="PASS", results=results,

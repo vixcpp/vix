@@ -165,7 +165,7 @@ def build(directory: Path, target: str, profile: str, jobs: int) -> dict:
 
 def configure(directory: Path, selections: list[str], tests: str, ipo: str | None, jobs: int,
               version: str | None = None, installer_trust: Path | None = None,
-              installer_source: Path | None = None) -> None:
+              installer_source: Path | None = None, test_prefix: list[str] | None = None) -> None:
     source, _ = context(directory)
     tool = build(directory, "cli::qualification-config", "release", jobs)["artifacts"]["cli::qualification-config"]
     command = [tool, str(source), "--documents", "--tests=" + tests, *selections]
@@ -175,6 +175,8 @@ def configure(directory: Path, selections: list[str], tests: str, ipo: str | Non
                           ("installer-source", installer_source)):
         if value is not None:
             command.append("--" + option + "=" + str(value.absolute() if isinstance(value, Path) else value))
+    if test_prefix is not None:
+        command.append("--test-prefix=" + json.dumps(test_prefix, ensure_ascii=False))
     # Typed interpretation is entirely performed by the common native model.
     with tempfile.TemporaryFile() as stream:
         subprocess.run(command, cwd=directory, stdout=stream, check=True)
@@ -202,6 +204,7 @@ def configure(directory: Path, selections: list[str], tests: str, ipo: str | Non
         (source / relative).write_bytes(content)
     sources.write_json(directory / "projection.json", {"format": 1, "selections": selections,
         "tests": tests, "ipo": ipo, "release_version": version,
+        "test_prefix": test_prefix,
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}})
 
 

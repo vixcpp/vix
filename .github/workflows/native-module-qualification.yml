@@ -1,0 +1,146 @@
+name: Native module qualification
+
+on:
+  workflow_call:
+    inputs:
+      member:
+        required: true
+        type: string
+      mode:
+        required: true
+        type: string
+      identity:
+        required: true
+        type: string
+      runner:
+        required: true
+        type: string
+      matrix-json:
+        required: false
+        type: string
+        default: '{}'
+      environment-json:
+        required: false
+        type: string
+        default: '{}'
+      integration-ref:
+        required: false
+        type: string
+        default: next
+      timeout-minutes:
+        required: false
+        type: number
+        default: 60
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    env:
+      VIX_MODULE_MEMBER: ${{ inputs.member }}
+      VIX_MODULE_MODE: ${{ inputs.mode }}
+      VIX_MODULE_MATRIX: ${{ inputs.matrix-json }}
+      VIX_MODULE_ENVIRONMENT: ${{ inputs.environment-json }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: vixcpp/vix
+          ref: ${{ inputs.integration-ref }}
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: Provision explicit qualification tools on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          # CMake and Ninja are external consumer/fixture tools only.
+          sudo apt-get install -y --no-install-recommends build-essential clang llvm lld \
+            clang-tidy cppcheck valgrind cmake ninja-build nlohmann-json3-dev libbenchmark-dev
+      - name: Provision external consumer tools on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install cmake ninja nlohmann-json
+      - id: integration
+        name: Bind the exact module revision into the native workspace
+        shell: bash
+        env:
+          VIX_MODULE_REPOSITORY: ${{ github.repository }}
+          VIX_MODULE_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/native_module_integration.py --root "$GITHUB_WORKSPACE" \
+            --member "$VIX_MODULE_MEMBER" --repository "$VIX_MODULE_REPOSITORY" --revision "$VIX_MODULE_REVISION"
+      - id: case
+        name: Select the declared compiler and preserve sanitizer policies
+        shell: bash
+        run: |
+          python3 -B - <<'PY'
+          import hashlib, json, os, re, shutil, subprocess
+          matrix = json.loads(os.environ['VIX_MODULE_MATRIX'])
+          environment = json.loads(os.environ['VIX_MODULE_ENVIRONMENT'])
+          if not isinstance(matrix, dict) or not isinstance(environment, dict):
+              raise SystemExit('Qualification matrix/environment must be objects')
+          compiler = matrix.get('compiler', 'clang' if os.environ['VIX_MODULE_MODE'] == 'analysis' else '')
+          if compiler not in ('', 'gcc', 'clang', 'msvc'):
+              raise SystemExit('Unknown explicit module compiler family')
+          if compiler in ('gcc', 'clang'):
+              names = ('gcc', 'g++') if compiler == 'gcc' else ('clang', 'clang++')
+              for variable, name in zip(('CC', 'CXX'), names):
+                  if os.environ['RUNNER_OS'] == 'macOS' and compiler == 'clang':
+                      value = subprocess.check_output(['xcrun', '-f', name], text=True).strip()
+                  else:
+                      value = shutil.which(name)
+                  if not value:
+                      raise SystemExit('Declared compiler is unavailable: ' + name)
+                  environment[variable] = value
+          for name, value in environment.items():
+              if not re.fullmatch(r'[A-Z][A-Z0-9_]*', name) or name.startswith(('GITHUB_', 'RUNNER_')) or name in ('PATH', 'HOME'):
+                  raise SystemExit('Invalid qualification environment name')
+              if not isinstance(value, str) or any(ord(character) < 32 for character in value):
+                  raise SystemExit('Invalid qualification environment value')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as stream:
+              for name, value in environment.items():
+                  stream.write(name + '=' + value + '\n')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+              stream.write('identity=' + hashlib.sha256(json.dumps(matrix, sort_keys=True).encode()).hexdigest()[:16] + '\n')
+          PY
+      - id: openssl
+        uses: ./.github/actions/openssl-provider
+      - id: native
+        uses: ./.github/actions/native-workspace
+        with:
+          directory: ${{ runner.temp }}/native-module-qualification
+          revision: ${{ steps.integration.outputs.revision }}
+          openssl: ${{ steps.openssl.outputs.prefix }}
+      - name: Qualify through the common native frontends
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/native_module_qualification.py --directory '${{ steps.native.outputs.directory }}' \
+            --member "$VIX_MODULE_MEMBER" --mode "$VIX_MODULE_MODE" --matrix "$VIX_MODULE_MATRIX" --jobs 2
+      - name: Qualify generated source packages and relocated external consumers
+        if: inputs.mode == 'package'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/native_source_package_qualification.py --directory '${{ steps.native.outputs.directory }}' \
+            --repository "$GITHUB_WORKSPACE" --member "$VIX_MODULE_MEMBER" --cmake "$(command -v cmake)" --jobs 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-${{ inputs.member }}-${{ inputs.identity }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.case.outputs.identity }}
+          path: ${{ runner.temp }}/native-module-qualification/evidence/

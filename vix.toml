@@ -5,6 +5,12 @@ name = "vix"
 cxx-standard = "c++20"
 
 [[tests]]
+name = "native-module-orchestration"
+command = ["python3", "-B", "tests/native_module_qualification_contract.py"]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 30000
+
+[[tests]]
 name = "native-qualification-orchestration"
 command = ["python3", "-B", "tests/native_qualification_contract.py"]
 environment = { PYTHONOPTIMIZE = "0" }

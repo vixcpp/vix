@@ -16,6 +16,10 @@ inputs:
     description: Explicit prepared OpenSSL prefix containing target headers, static libraries and its license
     required: false
     default: ''
+  revision:
+    description: Exact integration revision; empty uses the triggering root revision
+    required: false
+    default: ''
 outputs:
   directory:
     description: Isolated qualification operation directory
@@ -36,6 +40,7 @@ runs:
         VIX_NATIVE_REFERENCE: ${{ inputs.reference }}
         VIX_NATIVE_TOOL_ROOTS: ${{ inputs.tool-roots }}
         VIX_NATIVE_OPENSSL: ${{ inputs.openssl }}
+        VIX_NATIVE_REVISION: ${{ inputs.revision }}
       run: |
         python3 - <<'PY'
         import json, os, pathlib, subprocess, sys
@@ -75,7 +80,7 @@ runs:
         if not isinstance(roots, list) or not 0 < len(roots) <= 32 or any(not isinstance(x, str) for x in roots):
             raise SystemExit('Bootstrap root bindings must be an explicit bounded JSON string array')
         command = [sys.executable, '-B', str(repository / 'scripts/native_qualification.py'), 'prepare',
-                   '--repository', str(repository), '--revision', os.environ['GITHUB_SHA'],
+                   '--repository', str(repository), '--revision', os.environ.get('VIX_NATIVE_REVISION') or os.environ['GITHUB_SHA'],
                    '--reference', str(reference), '--output', str(directory)]
         for binding in roots:
             command += ['--tool-root', binding]

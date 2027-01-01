@@ -1,0 +1,164 @@
+"""Qualify module orchestration boundaries without running component suites."""
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import subprocess
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import native_module_qualification as module
+import native_module_integration as integration
+
+
+class ModulePolicies(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="native module Ω ")
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+        self.source = self.directory / "sources"
+        (self.source / "modules/json").mkdir(parents=True)
+        (self.source / "modules/json/vix.toml").write_text('format=2\n')
+        (self.directory / "evidence").mkdir()
+        self.targets = [dict(name="json::json", kind="interface", test=False, sources=[]),
+            dict(name="json::check", kind="executable", test=True, sources=["tests/check.cpp"]),
+            dict(name="json::example", kind="executable", test=False, sources=["examples/main.cpp"]),
+            dict(name="json::benchmark", kind="executable", test=False, sources=["benchmarks/main.cpp"])]
+        self.tests = [dict(name="json::check", kind="run", target="json::check")]
+
+    def invoke(self, mode, matrix, **changes):
+        with patch.object(module.native, "context", return_value=(self.source, self.directory / "seed")), \
+             patch.object(module, "inventory", side_effect=[self.targets, self.tests]), \
+             patch.object(module.native, "configure") as configured, \
+             patch.object(module.native, "build") as built, \
+             patch.object(module.native, "run_tests") as tested, \
+             patch.object(module.shutil, "which", return_value="/literal tools Ω/valgrind"):
+            module.qualify(self.directory, "json", mode, matrix, 2)
+        return configured, built, tested
+
+    def test_native_matrix_selects_declared_roles_and_profiles(self):
+        _, built, tested = self.invoke("release", dict(examples=True, benchmarks=False, build_type="Release"))
+        self.assertEqual([call.args[1] for call in built.call_args_list], ["json::example"])
+        self.assertEqual(tested.call_args.args[1:5], ("json::", "release", None, 1))
+
+    def test_sanitizer_and_build_only_cases_are_distinct(self):
+        _, _, tested = self.invoke("sanitized", {})
+        self.assertEqual(tested.call_args.args[3], "san")
+        _, built, tested = self.invoke("build", dict(tests=False, benchmarks=True))
+        tested.assert_not_called()
+        self.assertEqual([call.args[1] for call in built.call_args_list], ["json::benchmark"])
+
+    def test_valgrind_uses_existing_literal_native_runner(self):
+        configured, _, tested = self.invoke("valgrind", {})
+        prefix = configured.call_args.kwargs["test_prefix"]
+        self.assertEqual(prefix[0], "/literal tools Ω/valgrind")
+        self.assertIn("--error-exitcode=99", prefix)
+        self.assertIsNone(tested.call_args.args[3])
+
+    def test_configuration_preserves_both_profiles_and_explicit_ipo(self):
+        configured, _, tested = self.invoke("configuration", dict(lto="ON"))
+        self.assertEqual(configured.call_args.args[3], "on")
+        self.assertEqual([call.args[2] for call in tested.call_args_list], ["debug", "release"])
+
+    def test_system_provider_replaces_complete_owned_content(self):
+        provider = self.directory / "system provider Ω"
+        provider.mkdir()
+        (provider / "json.hpp").write_text("explicit system provider")
+        staged = self.source / "third_party/nlohmann-json/include/nlohmann"
+        staged.mkdir(parents=True)
+        (staged / "stale.hpp").write_text("old vendor must not leak")
+        with patch.object(module.native, "context", return_value=(self.source, self.directory / "seed")), \
+             patch.dict(os.environ, VIX_SYSTEM_NLOHMANN_JSON=str(provider)):
+            module.system_json(self.directory)
+        self.assertEqual([file.name for file in staged.iterdir()], ["json.hpp"])
+        record = json.loads((self.directory / "evidence/system-json-provider.json").read_text())["files"][0]
+        self.assertEqual(record["sha256"], module.native.sources.digest(provider / "json.hpp"))
+
+    def test_alias_provider_cannot_replace_existing_content(self):
+        provider = self.directory / "provider"
+        provider.mkdir()
+        (provider / "json.hpp").write_text("provider")
+        try:
+            (provider / "alias.hpp").symlink_to(provider / "json.hpp")
+        except OSError:
+            self.skipTest("host does not permit symlink creation")
+        staged = self.source / "third_party/nlohmann-json/include/nlohmann"
+        staged.mkdir(parents=True)
+        (staged / "original.hpp").write_text("preserve original")
+        with patch.object(module.native, "context", return_value=(self.source, self.directory / "seed")), \
+             patch.dict(os.environ, VIX_SYSTEM_NLOHMANN_JSON=str(provider)), self.assertRaisesRegex(ValueError, "aliased"):
+            module.system_json(self.directory)
+        self.assertEqual((staged / "original.hpp").read_text(), "preserve original")
+
+    def test_integration_cannot_mutate_a_maintainer_checkout(self):
+        with patch.dict(os.environ, GITHUB_ACTIONS="false"), \
+             patch.object(integration.subprocess, "run") as execute, self.assertRaisesRegex(ValueError, "disposable"):
+            integration.integrate(self.directory, "json", "vixcpp/json", "a" * 40)
+        execute.assert_not_called()
+
+
+class ExactModuleIntegration(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="exact native gitlinks Ω ")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name) / "root"
+        self.root.mkdir()
+        self.module = self.root / "modules/json"
+        self.module.mkdir(parents=True)
+        for directory in (self.root, self.module):
+            self.git(directory, "init", "-q")
+            self.git(directory, "config", "user.name", "Integration fixture")
+            self.git(directory, "config", "user.email", "fixture@example.invalid")
+        (self.module / "vix.toml").write_text('format=2\n')
+        self.git(self.module, "add", "vix.toml")
+        self.git(self.module, "commit", "-qm", "Record original fixture")
+        self.before = self.git(self.module, "rev-parse", "HEAD")
+        self.git(self.module, "remote", "add", "origin", "https://github.com/vixcpp/json.git")
+        self.git(self.root, "update-index", "--add", "--cacheinfo", "160000," + self.before + ",modules/json")
+        (self.root / "maintainer.txt").write_text("preserve source\n")
+        self.git(self.root, "add", "maintainer.txt")
+        self.git(self.root, "commit", "-qm", "Record pinned integration fixture")
+        (self.module / "vix.toml").write_text('format=2\n# requested fixture revision\n')
+        self.git(self.module, "add", "vix.toml")
+        self.git(self.module, "commit", "-qm", "Record requested fixture revision")
+        self.requested = self.git(self.module, "rev-parse", "HEAD")
+        self.git(self.module, "checkout", "-q", "--detach", self.before)
+
+    @staticmethod
+    def git(directory, *arguments):
+        return subprocess.check_output(["git", "-C", str(directory), *arguments], text=True).strip()
+
+    def test_exact_gitlink_snapshot_without_network_or_push(self):
+        original = subprocess.run
+        commands = []
+        def execute(command, *arguments, **keywords):
+            commands.append(command)
+            if len(command) > 3 and command[3] == "fetch":
+                self.assertEqual(command[-2:], ["origin", self.requested])
+                return subprocess.CompletedProcess(command, 0)
+            return original(command, *arguments, **keywords)
+        with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_WORKSPACE=str(self.root)), \
+             patch.object(integration.subprocess, "run", side_effect=execute):
+            revision = integration.integrate(self.root, "json", "vixcpp/json", self.requested)
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), revision)
+        self.assertEqual(self.git(self.root, "ls-tree", "HEAD", "modules/json").split()[2], self.requested)
+        self.assertEqual(self.git(self.root, "status", "--porcelain"), "")
+        self.assertFalse(any("push" in command for command in commands))
+
+    def test_dirty_checkout_and_repository_mismatch_remain_untouched(self):
+        original = self.git(self.root, "rev-parse", "HEAD")
+        marker = self.root / "maintainer.txt"
+        marker.write_text("preserve modified source\n")
+        with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_WORKSPACE=str(self.root)):
+            for repository, reason in (("vixcpp/json", "clean"), ("vixcpp/other", "identity")):
+                with self.assertRaisesRegex(ValueError, reason):
+                    integration.integrate(self.root, "json", repository, self.requested)
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), original)
+        self.assertEqual(marker.read_text(), "preserve modified source\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
