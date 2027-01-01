@@ -547,7 +547,7 @@ def main() -> None:
                  "sdk", "targets", "trust", "source-config", "openssl-license",
                  "output", "source-ref"):
         parser.add_argument("--" + name, required=True)
-    parser.add_argument("--sdk-build", help="CMake build evidence for legacy format-2 SDKs only")
+    parser.add_argument("--sdk-build", help=argparse.SUPPRESS)
     parser.add_argument("--installer", type=Path,
                         help="also prepare a separate native installer candidate, without installing it")
     args = parser.parse_args()
@@ -568,11 +568,10 @@ def main() -> None:
     sdk = Path(args.sdk).resolve()
     cli = Path(args.cli).resolve()
     usage = read_sdk_usage(sdk)
-    native_sdk = usage["format"] == 3
-    if native_sdk and args.sdk_build:
-        raise ValueError("format-3 SDK assembly uses native publication evidence; omit --sdk-build")
-    if not native_sdk and not args.sdk_build:
-        raise ValueError("legacy format-2 SDK assembly requires --sdk-build")
+    if usage["format"] != 3:
+        raise ValueError("distribution preparation requires an SDK produced from native build publication evidence")
+    if args.sdk_build:
+        raise ValueError("native SDK assembly uses publication evidence; --sdk-build is obsolete")
     system = platform.system()
     fmt_prefix = None
     if system == "Linux":
@@ -580,8 +579,6 @@ def main() -> None:
     elif system == "Windows":
         libraries = windows_runtime(cli, sdk)
     else:
-        if not native_sdk:
-            fmt_prefix = Path(run("brew", "--prefix", "fmt").strip()).resolve()
         libraries = []
     openssl_license = Path(args.openssl_license).resolve()
     licenses = runtime_licenses(libraries, openssl_license, sdk)
@@ -590,26 +587,10 @@ def main() -> None:
             for dependency in mac_dependencies(cli, sdk, fmt_prefix).values()):
         licenses.append(Path(__file__).resolve().parent.parent / "cmake/licenses/fmt-MIT.txt")
     staged_licenses = stage_runtime_licenses(licenses, openssl_license, output / "license-inputs")
-    if native_sdk:
-        assemble_native_host_tree(Path(args.definitions).resolve().parent.parent,
-                                  sdk, cli, tree, args.host, host["executable"], args.version, args.source_sha,
-                                  Path(args.trust).resolve(), Path(args.source_config).resolve(),
-                                  libraries, staged_licenses, Path(args.targets).resolve(), definitions["target_sdks"])
-    else:
-        # Explicit compatibility path for already prepared legacy SDKs. It is
-        # never used as a fallback for missing format-3 publication evidence.
-        command = ["cmake", f"-DVIX_CLI_BINARY={cli}", f"-DVIX_SDK_PREFIX={sdk}",
-                   "-DVIX_SDK_LIBRARIES=" + ";".join(map(str, openssl_libraries(sdk))),
-                   "-DVIX_CLI_RUNTIME_LIBRARIES=" + ";".join(map(str, libraries)),
-                   "-DVIX_RUNTIME_LICENSE_FILES=" + ";".join(map(str, staged_licenses)),
-                   f"-DVIX_RELEASE_TRUST={Path(args.trust).resolve()}",
-                   f"-DVIX_DISTRIBUTION_SOURCE={Path(args.source_config).resolve()}",
-                   f"-DVIX_TARGET_SDK_ROOT={Path(args.targets).resolve()}",
-                   f"-DVIX_TARGET_SDK_VERSION={args.version}",
-                   "-DVIX_TARGET_SDK_TARGETS=" + ";".join(definitions["target_sdks"]),
-                   f"-DVIX_OUTPUT_ROOT={tree}", "-P",
-                   str(Path(args.definitions).resolve().parent / "AssembleVixDistribution.cmake")]
-        subprocess.run(command, check=True)
+    assemble_native_host_tree(Path(args.definitions).resolve().parent.parent,
+                              sdk, cli, tree, args.host, host["executable"], args.version, args.source_sha,
+                              Path(args.trust).resolve(), Path(args.source_config).resolve(),
+                              libraries, staged_licenses, Path(args.targets).resolve(), definitions["target_sdks"])
     for target in definitions["target_sdks"]:
         original = Path(args.targets).resolve() / target
         bundled = tree / "target-sdks" / target
@@ -619,15 +600,6 @@ def main() -> None:
         relocate_linux(tree, libraries)
     elif system == "Darwin":
         relocate_macos(tree, cli, sdk, fmt_prefix)
-    # Relocation changes the exact library bytes. Regenerate the installed
-    # usage contract only after all binary fixups, so direct consumers validate
-    # the libraries that are actually inside the archive.
-    if not native_sdk:
-        run(sys.executable,
-            str(Path(args.definitions).resolve().parent / "GenerateNativeSdkUsage.py"),
-            "--prefix", str(tree), "--sdk-build", str(Path(args.sdk_build).resolve()),
-            "--distribution", args.source_sha,
-            "--output", str(tree / "share/vix/native-sdk-usage.json"))
     if run(str(tree / "bin" / host["executable"]), "--version").strip() != "vix " + args.version:
         raise ValueError("staged CLI version differs from the requested release")
     metadata = tree / "share/vix/release-build-info.toml"
