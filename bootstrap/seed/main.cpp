@@ -3,6 +3,7 @@
 #include <vix/engine/NativeBootstrapPlan.hpp>
 #include <vix/engine/NativeBootstrapRecipe.hpp>
 #include <vix/engine/NativeBootstrapEntry.hpp>
+#include <vix/engine/NativeCompileDatabase.hpp>
 #include <vix/bootstrap/FrontendText.hpp>
 
 #include <charconv>
@@ -59,6 +60,7 @@ namespace
                  "  --target NAME             Select a native target or workspace target\n"
                  "  --profile debug|release   Build profile (default: debug)\n"
                  "  -j, --jobs N              Positive maximum number of build workers\n"
+                 "  --compilation-database FILE  Publish native tooling metadata outside the source tree\n"
                  "  --bootstrap-plan FILE     Export a complete cold build for Stage 0\n"
                  "  --bootstrap-recipe FILE   Export a portable recipe outside the source tree\n"
                  "  --bootstrap-entrypoint FILE  Export a provisional host entrypoint\n"
@@ -123,6 +125,7 @@ namespace
     bool jobsSeen = false;
     bool positionalOnly = false;
     std::optional<fs::path> bootstrapPlan;
+    std::optional<fs::path> compilationDatabase;
     std::optional<fs::path> bootstrapRecipe;
     std::optional<fs::path> bootstrapEntry;
     std::vector<vix::engine::bootstrap::RecipeRoot> bootstrapRoots;
@@ -136,12 +139,18 @@ namespace
       if (!positionalOnly && argument == "--") { positionalOnly = true; continue; }
       if (!positionalOnly && (argument == "--target" || argument == "--profile" ||
                               argument == "--jobs" || argument == "-j" || argument == "--bootstrap-plan" ||
-                              argument == "--bootstrap-recipe" || argument == "--bootstrap-entrypoint" || argument == "--bootstrap-root" || argument == "--bootstrap-variant"))
+                              argument == "--bootstrap-recipe" || argument == "--bootstrap-entrypoint" || argument == "--bootstrap-root" || argument == "--bootstrap-variant" || argument == "--compilation-database"))
       {
         if (++index == argc || std::string_view{argv[index]}.empty())
           throw std::invalid_argument(std::string{argument} + " requires a value");
         const std::string_view value{argv[index]};
-        if (argument == "--bootstrap-entrypoint")
+        if (argument == "--compilation-database")
+        {
+          if (compilationDatabase) throw std::invalid_argument("--compilation-database may occur only once");
+          compilationDatabase = fs::absolute(argument_path(value));
+          request.controls.retainCompileCommands = true;
+        }
+        else if (argument == "--bootstrap-entrypoint")
         {
           if (bootstrapEntry) throw std::invalid_argument("--bootstrap-entrypoint may occur only once");
           bootstrapEntry = fs::absolute(argument_path(value));
@@ -205,6 +214,17 @@ namespace
 
     if (bootstrapRecipe.has_value() + bootstrapPlan.has_value() + bootstrapEntry.has_value() > 1)
       throw std::invalid_argument("select exactly one bootstrap export mode");
+    if (compilationDatabase && (bootstrapRecipe || bootstrapPlan || bootstrapEntry))
+      throw std::invalid_argument("compilation metadata cannot be combined with a bootstrap export");
+    if (compilationDatabase)
+    {
+      const auto source = fs::weakly_canonical(fs::absolute(request.projectRoot));
+      const auto output = fs::weakly_canonical(*compilationDatabase);
+      const auto relative = output.lexically_relative(source);
+      if ((relative.empty() && output.root_path() == source.root_path()) || (!relative.empty() && !relative.is_absolute() &&
+          std::none_of(relative.begin(), relative.end(), [](const auto &part) { return part == ".."; })))
+        throw std::invalid_argument("compilation database must be outside the source tree");
+    }
     if ((bootstrapRecipe || bootstrapEntry) && (!bootstrapVariant || bootstrapRoots.empty()))
       throw std::invalid_argument("bootstrap recipe/entrypoint export requires --bootstrap-variant and at least one --bootstrap-root");
     if (!bootstrapRecipe && !bootstrapEntry && (bootstrapVariant || !bootstrapRoots.empty()))
@@ -268,6 +288,21 @@ namespace
       std::cout << '\n';
     }
     std::cout << "Tasks executed: " << result.execution.tasksRun << '\n';
+    if (compilationDatabase)
+    {
+      const auto database = vix::engine::native::native_compilation_database(result.plan);
+      if (!database.json) throw std::runtime_error(database.issue);
+      TemporaryState staged;
+      const auto file = staged.path / "compile_commands.json";
+      std::ofstream stream(file, std::ios::binary);
+      stream << *database.json; stream.close();
+      if (!stream) throw std::runtime_error("cannot stage complete native compilation database");
+      const auto published = vix::engine::publish_standalone_artifact(file,
+          fs::absolute(request.projectRoot) / "vix.toml", *compilationDatabase, nullptr,
+          vix::engine::StandaloneArtifactMode::data);
+      if (!published.succeeded) throw std::runtime_error(published.diagnostic);
+      std::cout << "Compilation database: "; text(std::cout, path_text(published.output)); std::cout << '\n';
+    }
     if (!result.execution.diagnosticsComplete)
       std::cerr << "note: diagnostic evidence is incomplete\n";
     return 0;

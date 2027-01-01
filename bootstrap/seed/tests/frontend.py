@@ -1,6 +1,7 @@
 """Targeted Seed checks. Python is a test dependency, never a Seed dependency."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -114,6 +115,33 @@ class Frontend(unittest.TestCase):
         source.write_text("int main(){return 41;}\n", encoding="utf-8")
         os.utime(source, ns=(old.st_atime_ns, old.st_mtime_ns))
         self.run_artifact(self.artifact(self.run_seed("-j", "1")), 41)
+
+    def test_compilation_database_retains_cached_units_without_new_build_work(self):
+        source = self.minimal()
+        built = self.run_seed("--target", "app", "-j", "1")
+        artifact = self.artifact(built)
+        before = (artifact.stat().st_mtime_ns, hashlib.sha256(artifact.read_bytes()).hexdigest())
+        database = self.root / "native compilation Ω.json"
+        warm = self.run_seed("--target", "app", "-j", "1", "--compilation-database", database)
+        self.assertIn("Tasks executed: 0", warm.stdout)
+        self.assertEqual(before, (artifact.stat().st_mtime_ns, hashlib.sha256(artifact.read_bytes()).hexdigest()))
+        entries = json.loads(database.read_text())
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(Path(entries[0]["file"]), source)
+        self.assertEqual(Path(entries[0]["directory"]), self.project)
+        self.assertTrue(Path(entries[0]["output"]).is_file())
+        self.assertNotIn(".vix-tmp-", " ".join(entries[0]["arguments"]))
+        retained = (database.read_bytes(), database.stat().st_mtime_ns)
+        self.assertIn("Tasks executed: 0", self.run_seed("--target", "app", "-j", "1",
+            "--compilation-database", database).stdout)
+        self.assertEqual(retained, (database.read_bytes(), database.stat().st_mtime_ns))
+        for arguments in (("--compilation-database", self.project / "compile_commands.json"),
+                          ("--compilation-database", database, "--compilation-database", database),
+                          ("--compilation-database", database, "--bootstrap-plan", self.root / "plan")):
+            self.assertEqual(self.run_seed(*arguments, success=False).returncode, 2)
+        source.write_text("#error database-publication-must-not-change-on-failure\n")
+        self.assertEqual(self.run_seed("-j", "1", "--compilation-database", database, success=False).returncode, 1)
+        self.assertEqual(retained, (database.read_bytes(), database.stat().st_mtime_ns))
 
     def test_multitarget_and_target_selection(self):
         self.write("vix.toml", '''format=1
