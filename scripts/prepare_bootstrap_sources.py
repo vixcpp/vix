@@ -237,9 +237,9 @@ def write_json(path: Path, value: dict) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def run_seed(arguments: list[str]) -> None:
-    # This owns only its explicit Seed child, never unrelated build processes.
-    # Seed still owns all compilation scheduling, execution and cancellation.
+def run_bootstrap_tool(arguments: list[str]) -> None:
+    # Own only the explicit bootstrap-tool child, never unrelated processes.
+    # Engine still owns compilation scheduling, execution and cancellation.
     creation = ({"start_new_session": True} if os.name == "posix" else
                 {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP})
     with subprocess.Popen(arguments, **creation) as child:
@@ -271,6 +271,36 @@ def run_seed(arguments: list[str]) -> None:
                         child.kill()
                     child.wait()
             raise
+
+
+def run_seed(arguments: list[str]) -> None:
+    run_bootstrap_tool(arguments)
+
+
+def bootstrap_input_names(variant: str) -> list[str]:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", variant):
+        raise ValueError("invalid explicit bootstrap variant")
+    return [f"seed-{variant}.recipe", f"launcher-{variant}.recipe",
+            f"stage0-{variant}." + ("ps1" if os.name == "nt" else "sh")]
+
+
+def export_bootstrap_inputs(source: Path, metadata: Path, seed: Path,
+                            roots: list[str], variant: str, jobs: int) -> list[str]:
+    names = bootstrap_input_names(variant)
+    if type(jobs) is not int or jobs < 1:
+        raise ValueError("bootstrap preparation requires a positive worker limit")
+    # This is the one preparation sequence for archives and checked-in reference
+    # data. Engine owns the manifest parser, graph, policies and cold export.
+    common = [str(seed), str(source), "--profile", "release", "--jobs", str(jobs),
+              "--bootstrap-variant", variant]
+    for binding in roots:
+        common += ["--bootstrap-root", binding]
+    for target, option, name in (
+            ("bootstrap::seed", "--bootstrap-recipe", names[0]),
+            ("bootstrap::launcher", "--bootstrap-recipe", names[1]),
+            ("bootstrap::launcher", "--bootstrap-entrypoint", names[2])):
+        run_seed(common + ["--target", target, option, str(metadata / name)])
+    return names
 
 
 def write_archive(bundle: Path, inventory: dict, members: list[str], archive: Path) -> None:
@@ -344,26 +374,14 @@ def prepare(repository: Path, revision: str, output: Path, seed: Path,
         write_json(metadata / "source-inventory.json", inventory)
         dependency = copy_openssl_archive(source, openssl, bundle / "dependencies/openssl.tar.gz")
         write_json(metadata / "dependencies.json", {"format": 1, "dependencies": [dependency]})
-        # The manifest parser, closure and compilation policies remain in Engine.
-        # Cold export contexts are owned by Seed; none are included in the bundle.
-        common = [str(seed), str(source), "--profile", "release", "--jobs", str(jobs),
-                  "--bootstrap-variant", variant]
-        for binding in roots:
-            common += ["--bootstrap-root", binding]
-        entrypoint = f"stage0-{variant}." + ("ps1" if os.name == "nt" else "sh")
-        for target, option, name in (
-                ("bootstrap::seed", "--bootstrap-recipe", f"seed-{variant}.recipe"),
-                ("bootstrap::launcher", "--bootstrap-recipe", f"launcher-{variant}.recipe"),
-                ("bootstrap::launcher", "--bootstrap-entrypoint", entrypoint)):
-            run_seed(common + ["--target", target, option, str(metadata / name)])
+        names = export_bootstrap_inputs(source, metadata, seed, roots, variant, jobs)
         verify_sources(source, inventory)
         # Explicit inventory: no recursive archive of build directories, homes,
         # publication receipts or caller credentials next to the chosen files.
         members = ["sources/" + record["path"] for record in inventory["files"]]
         members += ["dependencies/openssl.tar.gz"]
         members += ["bootstrap/" + name for name in (
-            "source-inventory.json", "dependencies.json", f"seed-{variant}.recipe",
-            f"launcher-{variant}.recipe", entrypoint)]
+            "source-inventory.json", "dependencies.json", *names)]
         manifest = {"format": 1, "revision": inventory["revision"], "variant": variant,
                     "files": [{"path": name, "sha256": digest(bundle / name)} for name in members
                               if not (bundle / name).is_symlink()],
