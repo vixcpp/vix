@@ -10,18 +10,17 @@ import sys
 import tempfile
 import time
 import unittest
+from ToolchainFixture import compiler_path
 
 if sys.version_info < (3, 11):
     raise SystemExit("Seed tests require Python 3.11 or newer")
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--seed", required=True, type=Path)
-parser.add_argument("--compiler", required=True, type=Path)
+parser.add_argument("--compiler", type=Path)
 options, remaining = parser.parse_known_args()
 SEED = options.seed.resolve(strict=True)
-COMPILER = options.compiler.absolute()
-if not COMPILER.is_file():
-    raise SystemExit("selected compiler does not exist")
+COMPILER = compiler_path(options.compiler)
 
 
 class Frontend(unittest.TestCase):

@@ -9,6 +9,19 @@ name = "native-installer-payload"
 command = ["python3", "-B", "tests/native_installer_payload.py"]
 timeout-ms = 30000
 
+[[tests]]
+name = "bootstrap-source-preparation"
+command = ["python3", "-B", "tests/bootstrap_source_preparation.py"]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 30000
+run-serial = true
+
+[[tests]]
+name = "complete-release-catalog"
+command = ["python3", "-B", "tests/complete_release_catalog_contract.py", "."]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 30000
+
 [[workspace.members]]
 name = "standard"
 path = "standard"

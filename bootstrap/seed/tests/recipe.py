@@ -10,17 +10,27 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from ToolchainFixture import compiler_path
 
 if sys.version_info < (3, 11):
     raise SystemExit("Recipe tests require Python 3.11 or newer")
 parser = argparse.ArgumentParser()
 parser.add_argument("--seed", type=Path, required=True)
 parser.add_argument("--launcher", type=Path, required=True)
-parser.add_argument("--compiler", type=Path, required=True)
-parser.add_argument("--c-compiler", type=Path, required=True)
+parser.add_argument("--compiler", type=Path)
+parser.add_argument("--c-compiler", type=Path)
 parser.add_argument("--tool-root", type=Path, required=True)
 options, remaining = parser.parse_known_args()
 SEED, LAUNCHER = options.seed.absolute(), options.launcher.absolute()
+options.compiler = compiler_path(options.compiler)
+options.c_compiler = compiler_path(options.c_compiler, "CC",
+    "clang" if "clang" in options.compiler.name else "gcc")
+if not all(path.is_relative_to(options.tool_root.absolute())
+           for path in (options.compiler, options.c_compiler)):
+    # Preserve the former registration's explicit tool-root eligibility. This
+    # is a concrete recipe fixture, not a universal toolchain qualification.
+    print("SKIP: selected compilers are outside this recipe fixture's declared tool root")
+    raise SystemExit(77)
 
 
 class RecipeFixture(unittest.TestCase):

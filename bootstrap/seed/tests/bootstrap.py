@@ -12,17 +12,16 @@ import sys
 import tempfile
 import time
 import unittest
+from ToolchainFixture import compiler_path
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--seed", type=Path, required=True)
 parser.add_argument("--launcher", type=Path, required=True)
-parser.add_argument("--compiler", type=Path, required=True)
+parser.add_argument("--compiler", type=Path)
 options, remaining = parser.parse_known_args()
 SEED = options.seed.resolve(strict=True)
 LAUNCHER = options.launcher.resolve(strict=True)
-COMPILER = options.compiler.absolute()
-if not COMPILER.is_file():
-    raise SystemExit("selected compiler does not exist")
+COMPILER = compiler_path(options.compiler)
 
 
 def digest(path):

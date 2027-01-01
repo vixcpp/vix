@@ -29,3 +29,42 @@ compile = { private = { warnings = "strict", warnings-as-errors = true } }
 member = "engine"
 target = "bootstrap-runtime"
 visibility = "private"
+
+[[tests]]
+name = "seed-frontend"
+command = ["python3", "-B", "seed/tests/frontend.py", "--seed"]
+artifact-arguments = [{ position = 0, target = "seed" }]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 120000
+run-serial = true
+
+[[tests]]
+name = "seed-bootstrap"
+command = ["python3", "-B", "seed/tests/bootstrap.py", "--seed"]
+arguments = ["--launcher"]
+artifact-arguments = [{ position = 0, target = "seed" }, { position = 2, target = "launcher" }]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 120000
+run-serial = true
+
+[[tests]]
+name = "seed-bootstrap-recipe"
+command = ["python3", "-B", "seed/tests/recipe.py", "--seed"]
+arguments = ["--launcher", "--tool-root", "/usr", "Recipe"]
+artifact-arguments = [{ position = 0, target = "seed" }, { position = 2, target = "launcher" }]
+when = { os = ["linux"] }
+skip-exit-code = 77
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 120000
+run-serial = true
+
+[[tests]]
+name = "seed-actual-compiler-dependencies"
+command = ["python3", "-B", "seed/tests/recipe.py", "--seed"]
+arguments = ["--launcher", "--tool-root", "/usr", "ActualCompilerDependencies"]
+artifact-arguments = [{ position = 0, target = "seed" }, { position = 2, target = "launcher" }]
+when = { os = ["linux"] }
+skip-exit-code = 77
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 120000
+run-serial = true
