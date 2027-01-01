@@ -9,8 +9,8 @@ primary-member = "json"
 "json" = ["include/vix/json"]
 "nlohmann-json" = ["include/nlohmann"]
 
-[cmake.defaults]
-VIX_JSON_FORCE_BUNDLED = true
+[cmake]
+package = "vix_json"
 
-[cmake.source-variables]
-FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_FALLBACK = "nlohmann-json"
+[cmake.exports]
+json = "vix::json"

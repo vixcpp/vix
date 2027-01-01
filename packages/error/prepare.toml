@@ -7,3 +7,9 @@ primary-member = "error"
 
 [headers]
 "error" = ["include/vix/error"]
+
+[cmake]
+package = "vix_error"
+
+[cmake.exports]
+error = "vix::error"

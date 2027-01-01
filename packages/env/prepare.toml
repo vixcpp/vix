@@ -13,6 +13,17 @@ primary-member = "env"
 [headers]
 "env" = ["include/vix/env"]
 
+[cmake]
+package = "vix_env"
+
+[cmake.exports]
+env = "vix::env"
+env-native = "vix::env-native"
+
+[cmake.imports]
+"error/error" = "vix::error"
+"path/path" = "vix::path"
+
 [cmake.dependencies]
 "error" = "vix_error"
 "path" = "vix_path"

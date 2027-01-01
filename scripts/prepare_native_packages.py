@@ -3,8 +3,8 @@
 
 This maintainer tool does not build, acquire or publish Registry packages. It
 uses the existing pinned-source reader and archive writer, and delegates native
-manifest/graph interpretation to vix-package-source. Recipes describe package
-boundaries, public file inventories and existing CMake consumption entrypoints,
+manifest/graph interpretation and CMake compatibility to vix-package-source.
+Recipes describe boundaries, public inventories and external compatibility names,
 never a second compilation graph. The resulting tar is transport, not Vix's
 canonical package encoding. Qualification/publication still use Vix itself.
 """
@@ -66,21 +66,19 @@ def recipe(path: Path) -> dict:
             sources.source_path(directory)
     if not isinstance(value.get("primary-member"), str) or value["primary-member"] not in headers:
         raise ValueError("primary source member has no public header inventory")
-    cmake = keys(value.get("cmake", {}), {"dependencies", "defaults", "source-variables"}, "CMake consumption")
+    cmake = keys(value.get("cmake", {}), {"dependencies", "exports", "imports", "package"}, "CMake consumption")
+    if "package" in cmake and (not isinstance(cmake["package"], str) or
+            not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", cmake["package"])):
+        raise ValueError("invalid CMake package configuration name")
     for name in strings(cmake.get("dependencies", {}), "CMake dependencies").values():
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise ValueError("invalid CMake package configuration name")
-    defaults = cmake.get("defaults", {})
-    if not isinstance(defaults, dict) or len(defaults) > 64:
-        raise ValueError("invalid CMake consumption defaults")
-    for name, item in defaults.items():
-        if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or
-                type(item) not in (str, bool) or
-                (isinstance(item, str) and (len(item) > 4096 or any(ord(c) < 32 or ord(c) == 127 for c in item)))):
-            raise ValueError("invalid CMake consumption default")
-    for name, member in strings(cmake.get("source-variables", {}), "CMake source variables").items():
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or member not in headers:
-            raise ValueError("CMake source variable requires a selected source member")
+    for kind in ("exports", "imports"):
+        for alias in strings(cmake.get(kind, {}), "CMake " + kind).values():
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*(?:::[A-Za-z_][A-Za-z0-9_.-]*)*", alias):
+                raise ValueError("invalid CMake target alias")
+    if set(cmake.get("exports", {})) - set(value["exports"].values()):
+        raise ValueError("CMake exports must name declared public native exports")
     return value
 
 
@@ -94,25 +92,52 @@ def quoted(value: str) -> str:
 
 def cmake_entrypoint(spec: dict, model: dict, owners: dict[str, dict]) -> str:
     cmake = spec.get("cmake", {})
+    compatibility = keys(model.get("cmake"), {"targets", "requirements", "installed_aliases", "languages"}, "native CMake projection")
+    if any(not isinstance(compatibility.get(name), str) or len(compatibility[name]) > 32 * 1024 * 1024
+           for name in ("targets", "requirements", "installed_aliases")):
+        raise ValueError("native source tool did not provide bounded CMake compatibility metadata")
+    name = cmake.get("package", model["package"]["name"])
+    version = model["package"]["version"]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", name) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("source CMake compatibility requires a named stable numeric package version")
+    languages = compatibility.get("languages")
+    if (not isinstance(languages, list) or not 0 < len(languages) <= 2 or
+            any(item not in ("C", "CXX") for item in languages) or len(set(languages)) != len(languages)):
+        raise ValueError("invalid native source language metadata")
     lines = ["cmake_minimum_required(VERSION 3.20)",
-             "project(vix_source_package LANGUAGES NONE)"]
+             "project(" + quoted(name) + " VERSION " + version + " LANGUAGES " + " ".join(languages) + ")",
+             "set(_VIX_SOURCE_PACKAGE_NAME " + quoted(name) + ")"]
+    if set(cmake.get("dependencies", {})) != set(model.get("dependencies", {})):
+        raise ValueError("source CMake dependencies must match the native package requirements")
     for alias, configuration in sorted(cmake.get("dependencies", {}).items()):
         dependency = model.get("dependencies", {}).get(alias)
         if (not isinstance(dependency, dict) or not dependency.get("exact") or
                 not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", dependency.get("version", ""))):
             raise ValueError("CMake consumption requires an explicit stable exact Registry dependency")
         lines.append(f"find_package({configuration} {dependency['version']} EXACT CONFIG REQUIRED)")
-    for name, value in sorted(cmake.get("defaults", {}).items()):
-        kind, literal = ("BOOL", "ON" if value else "OFF") if isinstance(value, bool) else ("STRING", value)
-        lines.append(f"set({name} {quoted(literal)} CACHE {kind} \"Prepared source package default\")")
-    for name, member in sorted(cmake.get("source-variables", {}).items()):
-        destination = owners[member]["destination"]
-        directory = '"${CMAKE_CURRENT_LIST_DIR}/' + quoted(destination)[1:]
-        lines.append(f"set({name} {directory} CACHE PATH \"Prepared local source provider\")")
-    directory = owners[spec["primary-member"]]["destination"]
-    directory = '"${CMAKE_CURRENT_LIST_DIR}/' + quoted(directory)[1:]
-    lines.append(f"add_subdirectory({directory} _vix-package)")
+    lines += ["include(NativeSourceTargets.cmake)", "include(CMakePackageConfigHelpers)",
+              f'configure_package_config_file("${{CMAKE_CURRENT_LIST_DIR}}/cmake/{name}Config.cmake.in"',
+              f'  "${{CMAKE_CURRENT_BINARY_DIR}}/{name}Config.cmake"',
+              f'  INSTALL_DESTINATION "${{CMAKE_INSTALL_LIBDIR}}/cmake/{name}")',
+              f'write_basic_package_version_file("${{CMAKE_CURRENT_BINARY_DIR}}/{name}ConfigVersion.cmake"',
+              f'  VERSION {version} COMPATIBILITY SameMajorVersion)',
+              f'install(FILES "${{CMAKE_CURRENT_BINARY_DIR}}/{name}Config.cmake"',
+              f'  "${{CMAKE_CURRENT_BINARY_DIR}}/{name}ConfigVersion.cmake"',
+              f'  DESTINATION "${{CMAKE_INSTALL_LIBDIR}}/cmake/{name}")']
     return "\n".join(lines) + "\n"
+
+
+def cmake_config(spec: dict, model: dict) -> tuple[str, bytes]:
+    name = spec.get("cmake", {}).get("package", model["package"]["name"])
+    lines = ["@PACKAGE_INIT@", "include(CMakeFindDependencyMacro)"]
+    for alias, configuration in sorted(spec.get("cmake", {}).get("dependencies", {}).items()):
+        dependency = model["dependencies"][alias]
+        lines.append(f"find_dependency({configuration} {dependency['version']} EXACT CONFIG REQUIRED)")
+    lines.append(model["cmake"]["requirements"])
+    lines.append(f'include("${{CMAKE_CURRENT_LIST_DIR}}/{name}Targets.cmake")')
+    lines.append(model["cmake"]["installed_aliases"])
+    lines.append(f"check_required_components({name})")
+    return "cmake/" + name + "Config.cmake.in", ("\n".join(lines) + "\n").encode("utf-8")
 
 
 def generated(root: Path, relative: str, value: bytes, records: list[dict]) -> None:
@@ -166,8 +191,7 @@ def prepare_candidate(upstream: Path, inventory: dict, spec: dict, model: dict,
         private = (any(below(destination, directory) for directory in parents) and
                    PurePosixPath(local).suffix.lower() not in {".c", ".cpp", ".cc", ".cxx", ".c++", ".m", ".mm", ".s"})
         license_file = "/" not in local and local.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
-        compatibility = owner["member"] == spec["primary-member"] and (local == "CMakeLists.txt" or below(local, "cmake"))
-        if not (public or private or license_file or compatibility or local == "vix.toml" or destination in required):
+        if not (public or private or license_file or local == "vix.toml" or destination in required):
             continue
         selected = sources.source_path(destination)
         target = package_root.joinpath(*selected.parts)
@@ -207,9 +231,10 @@ def prepare_candidate(upstream: Path, inventory: dict, spec: dict, model: dict,
         raise ValueError("source package primary owner has no preserved license")
     root_license = package_root / licenses[0]["path"]
     generated(package_root, "LICENSE", root_license.read_bytes(), records)
-    if not (package_root / primary["destination"] / "CMakeLists.txt").is_file():
-        raise ValueError("source package has no declared existing CMake consumption entrypoint")
     generated(package_root, "CMakeLists.txt", cmake_entrypoint(spec, model, owners).encode("utf-8"), records)
+    generated(package_root, "NativeSourceTargets.cmake", model["cmake"]["targets"].encode("utf-8"), records)
+    config_name, config_bytes = cmake_config(spec, model)
+    generated(package_root, config_name, config_bytes, records)
     generated(package_root, "vix.toml", model["manifest"].encode("utf-8"), records)
     generated(package_root, "vix.package.toml", model["contract"].encode("utf-8"), records)
     provenance = {"format": 1, "package": package, "recipe_sha256": recipe_identity,
@@ -249,6 +274,11 @@ def prepare(repository: Path, revision: str, tool: Path, recipes: list[str], out
                 command += ["--export", source + "=" + target]
             for source, target in sorted(spec.get("external-targets", {}).items()):
                 command += ["--external", source + "=" + target]
+            cmake = spec.get("cmake", {})
+            for target in sorted(spec["exports"].values()):
+                command += ["--cmake-export", target + "=" + cmake.get("exports", {}).get(target, target)]
+            for source, target in sorted(cmake.get("imports", {}).items()):
+                command += ["--cmake-import", source + "=" + target]
             response = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=False)
             if response.returncode:
                 raise ValueError("native source projection failed: " + response.stderr[:8192].decode("utf-8", errors="replace"))

@@ -11,5 +11,14 @@ primary-member = "path"
 [headers]
 "path" = ["include/vix/path"]
 
+[cmake]
+package = "vix_path"
+
+[cmake.exports]
+path = "vix::path"
+
+[cmake.imports]
+"error/error" = "vix::error"
+
 [cmake.dependencies]
 "error" = "vix_error"
