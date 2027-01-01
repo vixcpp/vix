@@ -99,6 +99,33 @@ class ModulePolicies(unittest.TestCase):
             integration.integrate(self.directory, "json", "vixcpp/json", "a" * 40)
         execute.assert_not_called()
 
+    def test_auto_features_preserve_native_defaults(self):
+        (self.source / "modules/core").mkdir()
+        (self.source / "modules/core/vix.toml").write_text('format=2\n')
+        target = dict(name="core::core", kind="interface", sources=[], test=False, features=["template"])
+        with patch.object(module.native, "context", return_value=(self.source, self.directory / "seed")), \
+             patch.object(module, "inventory", side_effect=[[target], [target], [dict(name="core::test", kind="run", target="core::test")]]), \
+             patch.object(module.native, "configure") as configure, patch.object(module.native, "run_tests"):
+            module.qualify(self.directory, "core", "build", dict(template_mode="AUTO", ui_mode="AUTO", openssl="ON"), 1)
+        self.assertEqual(configure.call_args.args[1], ["core=openssl,template"])
+
+    def test_benchmark_fixture_is_an_explicit_native_import(self):
+        archive, headers = self.directory / "benchmark archive.a", self.directory / "benchmark headers"
+        archive.write_bytes(b"fixture provider bytes; not an actual machine qualification")
+        headers.mkdir()
+        (headers / "benchmark.h").write_text("// explicit fixture provider\n")
+        (self.source / "vix.toml").write_text('format=2\n[project]\nname="provider-fixture"\n')
+        with patch.object(module.native, "context", return_value=(self.source, self.directory / "seed")), \
+             patch.dict(os.environ, VIX_BENCHMARK_ARCHIVE=str(archive), VIX_BENCHMARK_HEADERS=str(headers)):
+            module.benchmark_provider(self.directory)
+        import tomllib
+        provider = self.source / "qualification/providers/benchmark"
+        target = tomllib.loads((provider / "vix.toml").read_text())["targets"][0]
+        self.assertEqual(target["artifact"], "lib/library.a")
+        self.assertEqual((provider / target["artifact"]).read_bytes(), archive.read_bytes())
+        model = tomllib.loads((self.source / "vix.toml").read_text())
+        self.assertEqual(model["workspace"]["members"], [dict(name="benchmark", path="qualification/providers/benchmark")])
+
 
 class ExactModuleIntegration(unittest.TestCase):
     def setUp(self):

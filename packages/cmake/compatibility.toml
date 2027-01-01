@@ -1,0 +1,93 @@
+# External consumption names and provider boundaries only. Sources, options,
+# target kinds and usage relationships are projected from native manifests.
+format = 1
+
+[packages.error]
+name = "vix_error"
+version = "0.1.0"
+[packages.error.exports]
+"error::error" = { target = "error", alias = "vix::error" }
+
+[packages.path]
+name = "vix_path"
+version = "0.1.0"
+[packages.path.exports]
+"path::path" = { target = "path", alias = "vix::path" }
+[packages.path.providers]
+"error::error" = { alias = "vix::error", package = "vix_error", minimum = "0.1.0" }
+
+[packages.env]
+name = "vix_env"
+version = "0.1.0"
+[packages.env.exports]
+"env::env" = { target = "env", alias = "vix::env" }
+"env::env-native" = { target = "env-native", alias = "vix::env-native" }
+[packages.env.providers]
+"error::error" = { alias = "vix::error", package = "vix_error", minimum = "0.1.0" }
+"path::path" = { alias = "vix::path", package = "vix_path", minimum = "0.1.0" }
+
+[packages.json]
+name = "vix_json"
+version = "1.4.1"
+[packages.json.exports]
+"json::json" = { target = "json", alias = "vix::json" }
+
+[packages.log]
+name = "vix_log"
+version = "0.1.0"
+[packages.log.exports]
+"log::log" = { target = "log", alias = "vix::log" }
+
+[packages.io]
+name = "vix_io"
+version = "0.1.0"
+[packages.io.exports]
+"io::io" = { target = "io", alias = "vix::io" }
+[packages.io.providers]
+"error::error" = { alias = "vix::error", package = "vix_error", minimum = "0.1.0" }
+"env::env" = { alias = "vix::env", package = "vix_env", minimum = "0.1.0" }
+"log::log" = { alias = "vix::log", package = "vix_log", minimum = "0.1.0" }
+
+[packages.async]
+name = "async"
+version = "1.2.1"
+notices = ["modules/async/third_party/asio/LICENSE_1_0.txt", "modules/async/third_party/asio/COPYING"]
+[packages.async.exports]
+"async::async" = { target = "async", alias = "vix::async" }
+
+[packages.template]
+name = "template"
+version = "0.1.0"
+[packages.template.exports]
+"template::template" = { target = "template", alias = "vix::template" }
+
+[packages.crypto]
+name = "vix_crypto"
+version = "0.1.0"
+[packages.crypto.exports]
+"crypto::crypto" = { target = "crypto", alias = "vix::crypto" }
+[packages.crypto.providers]
+"openssl::crypto" = { alias = "OpenSSL::Crypto", package = "OpenSSL", minimum = "3.0.0" }
+
+[packages.requests]
+name = "vix_requests"
+version = "1.0.0"
+[packages.requests.exports]
+"requests::requests" = { target = "requests", alias = "vix::requests" }
+[packages.requests.providers]
+"async::async" = { alias = "vix::async", package = "async", minimum = "1.2.1" }
+"openssl::ssl" = { alias = "OpenSSL::SSL", package = "OpenSSL", minimum = "3.0.0" }
+
+[packages.core]
+name = "vix_core"
+version = "1.6.2"
+[packages.core.exports]
+"core::core" = { target = "core", alias = "vix::core" }
+[packages.core.providers]
+"log::log" = { alias = "vix::log", package = "vix_log", minimum = "0.1.0" }
+"async::async" = { alias = "vix::async", package = "async", minimum = "1.2.1" }
+"env::env" = { alias = "vix::env", package = "vix_env", minimum = "0.1.0" }
+"io::io" = { alias = "vix::io", package = "vix_io", minimum = "0.1.0" }
+"json::json" = { alias = "vix::json", package = "vix_json", minimum = "1.4.1" }
+"template::template" = { alias = "vix::template", package = "template", minimum = "0.1.0" }
+"openssl::ssl" = { alias = "OpenSSL::SSL", package = "OpenSSL", minimum = "3.0.0" }

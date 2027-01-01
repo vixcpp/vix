@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.20)
+project(NativeModuleCmakeConsumer LANGUAGES CXX)
+
+set(_kinds async core crypto io log requests template)
+if(NOT VIX_CONSUMER_KIND IN_LIST _kinds)
+  message(FATAL_ERROR "Select one declared native module consumer")
+endif()
+if(NOT VIX_CONSUMER_PACKAGE MATCHES "^[A-Za-z_][A-Za-z0-9_.-]*$" OR
+   NOT VIX_CONSUMER_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+  message(FATAL_ERROR "Invalid explicit external package identity")
+endif()
+find_package(${VIX_CONSUMER_PACKAGE} ${VIX_CONSUMER_VERSION} EXACT CONFIG REQUIRED)
+add_executable(consumer "${VIX_CONSUMER_KIND}.cpp")
+target_compile_features(consumer PRIVATE cxx_std_20)
+target_link_libraries(consumer PRIVATE "vix::${VIX_CONSUMER_KIND}")

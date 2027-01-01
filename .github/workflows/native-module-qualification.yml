@@ -67,7 +67,7 @@ jobs:
           sudo apt-get update
           # CMake and Ninja are external consumer/fixture tools only.
           sudo apt-get install -y --no-install-recommends build-essential clang llvm lld \
-            clang-tidy cppcheck valgrind cmake ninja-build nlohmann-json3-dev libbenchmark-dev
+            clang-tidy cppcheck valgrind cmake ninja-build nlohmann-json3-dev libbenchmark-dev pkg-config
       - name: Provision external consumer tools on macOS
         if: runner.os == 'macOS'
         shell: bash
@@ -107,6 +107,10 @@ jobs:
                   if not value:
                       raise SystemExit('Declared compiler is unavailable: ' + name)
                   environment[variable] = value
+          cmake = shutil.which('cmake')
+          if not cmake:
+              raise SystemExit('External consumption fixtures require the explicitly provisioned CMake tool')
+          environment['VIX_TEST_CMAKE_EXECUTABLE'] = cmake
           for name, value in environment.items():
               if not re.fullmatch(r'[A-Z][A-Z0-9_]*', name) or name.startswith(('GITHUB_', 'RUNNER_')) or name in ('PATH', 'HOME'):
                   raise SystemExit('Invalid qualification environment name')
@@ -137,8 +141,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -B scripts/native_source_package_qualification.py --directory '${{ steps.native.outputs.directory }}' \
-            --repository "$GITHUB_WORKSPACE" --member "$VIX_MODULE_MEMBER" --cmake "$(command -v cmake)" --jobs 2
+          case "$VIX_MODULE_MEMBER" in
+            error|path|env|json|engine)
+              python3 -B scripts/native_source_package_qualification.py --directory '${{ steps.native.outputs.directory }}' \
+                --repository "$GITHUB_WORKSPACE" --member "$VIX_MODULE_MEMBER" --cmake "$(command -v cmake)" --jobs 2 ;;
+            async|core|crypto|io|log|requests|template)
+              python3 -B scripts/native_cmake_qualification.py --directory '${{ steps.native.outputs.directory }}' \
+                --member "$VIX_MODULE_MEMBER" --cmake "$(command -v cmake)" --jobs 2 ;;
+            *) echo 'No external consumer policy for the requested member' >&2; exit 1 ;;
+          esac
       - uses: actions/upload-artifact@v4
         if: always()
         with:

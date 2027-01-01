@@ -13,6 +13,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -105,6 +106,56 @@ def system_json(directory: Path):
     native.sources.write_json(directory / "evidence/system-json-provider.json", dict(format=1, files=records))
 
 
+def benchmark_provider(directory: Path):
+    """Bind the explicitly provisioned host benchmark library for CI fixtures."""
+    source, _ = native.context(directory)
+    archive = os.environ.get("VIX_BENCHMARK_ARCHIVE")
+    headers = os.environ.get("VIX_BENCHMARK_HEADERS")
+    if not archive or not headers:
+        tool = shutil.which("pkg-config")
+        if tool is None:
+            raise ValueError("Template benchmark qualification requires an explicit installed provider")
+        archive = archive or str(Path(subprocess.check_output([tool, "--variable=libdir", "benchmark"], text=True, timeout=15).strip()) / "libbenchmark.a")
+        headers = headers or str(Path(subprocess.check_output([tool, "--variable=includedir", "benchmark"], text=True, timeout=15).strip()) / "benchmark")
+    archive, headers = Path(archive).resolve(strict=True), Path(headers).resolve(strict=True)
+    if not archive.is_file() or not (headers / "benchmark.h").is_file():
+        raise ValueError("Template benchmarks require matching explicit host headers and a static benchmark archive")
+    destination = source / "qualification/providers/benchmark"
+    if destination.exists() or destination.is_symlink():
+        raise ValueError("benchmark provider destination already exists")
+    records, total = [], 0
+    with tempfile.TemporaryDirectory(prefix=".benchmark-provider-", dir=directory) as temporary:
+        stage = Path(temporary)
+        files = [(archive, Path("lib/library.a"))]
+        files += [(path, Path("include/benchmark") / path.relative_to(headers)) for path in headers.rglob("*") if path.is_file()]
+        if len(files) > 10000:
+            raise ValueError("benchmark header provider exceeds its entry budget")
+        for original, relative in files:
+            if original.is_symlink() or (original != archive and not original.resolve(strict=True).is_relative_to(headers)):
+                raise ValueError("benchmark provider input is aliased or outside its explicit header root")
+            size = original.stat().st_size
+            total += size
+            if size > 128 * 1024 * 1024 or total > 192 * 1024 * 1024:
+                raise ValueError("benchmark provider exceeds its byte budget")
+            identity = native.sources.digest(original, size)
+            output = stage / relative
+            output.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(original, output)
+            if native.sources.digest(original, size) != identity or native.sources.digest(output, size) != identity:
+                raise ValueError("benchmark provider changed during materialization")
+            records.append(dict(path=relative.as_posix(), bytes=size, sha256=identity))
+        (stage / "vix.toml").write_text('format=2\n[project]\nname="qualification-benchmark-provider"\n'
+            '[[targets]]\nname="benchmark"\nkind="static"\nlanguage="c++"\ndefault-build=false\n'
+            'artifact="lib/library.a"\nsystem-includes={public=["include"]}\nsystem={public=["threads"]}\n', encoding="utf-8")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        stage.rename(destination)
+    manifest = source / "vix.toml"
+    with manifest.open("a", encoding="utf-8") as stream:
+        stream.write('\n[[workspace.members]]\nname="benchmark"\npath="qualification/providers/benchmark"\n')
+    native.sources.write_json(directory / "evidence/benchmark-provider.json", dict(format=1, files=records,
+        scope="Explicit preprovisioned host fixture provider; Engine still validates the imported machine artifact and consumes the native declaration."))
+
+
 def qualify(directory: Path, member: str, mode: str, matrix: dict, jobs: int):
     directory = directory.resolve(strict=True)
     source, _ = native.context(directory)
@@ -118,18 +169,29 @@ def qualify(directory: Path, member: str, mode: str, matrix: dict, jobs: int):
     if profile not in ("debug", "release"):
         raise ValueError("unsupported explicit module profile")
     selections = []
+    benchmarks = boolean(matrix.get("benchmarks", mode == "benchmarks"), "benchmarks")
+    if member == "template" and benchmarks:
+        benchmark_provider(directory)
+        selections.append("template=benchmark")
     if member in ("core", "crypto"):
-        features = []
-        if boolean(matrix.get("openssl", True), "openssl"):
-            features.append("openssl")
+        defaults = inventory(directory, member, "target", jobs)
+        features = defaults[0].get("features")
+        if not isinstance(features, list) or any(not isinstance(value, str) for value in features):
+            raise ValueError("module feature policy requires the current Engine feature inventory")
+        features = set(features)
+        switches = {"openssl": "openssl"}
         if member == "core":
-            if boolean(matrix.get("template_mode", True), "template_mode"):
-                features.append("template")
-            if boolean(matrix.get("ui_mode", True), "ui_mode"):
-                features.append("ui")
+            switches.update(template_mode="template", ui_mode="ui")
             if mode == "benchmarks":
-                features.append("bench")
-        selections.append(member + "=" + ",".join(features))
+                features.add("bench")
+        for key, feature in switches.items():
+            if key not in matrix or isinstance(matrix[key], str) and matrix[key].lower() == "auto":
+                continue  # AUTO retains the canonical native feature policy.
+            if boolean(matrix[key], key):
+                features.add(feature)
+            else:
+                features.discard(feature)
+        selections.append(member + "=" + ",".join(sorted(features)))
     ipo = "on" if "lto" in matrix and boolean(matrix["lto"], "lto") else None
     prefix = None
     if mode == "valgrind":
@@ -143,7 +205,6 @@ def qualify(directory: Path, member: str, mode: str, matrix: dict, jobs: int):
         system_json(directory)
     targets = inventory(directory, member, "target", jobs)
     examples = boolean(matrix.get("examples", mode in ("release", "benchmarks")), "examples")
-    benchmarks = boolean(matrix.get("benchmarks", mode == "benchmarks"), "benchmarks")
     selected = []
     for target in targets:
         if target.get("kind") in ("interface", "imported") or target.get("test"):
@@ -199,6 +260,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         print("native module qualification: " + str(error), file=sys.stderr)
         raise SystemExit(1)
