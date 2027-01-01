@@ -30,6 +30,11 @@ member = "engine"
 target = "bootstrap-runtime"
 visibility = "private"
 
+[[targets.local-uses]]
+member = "nlohmann-json"
+target = "json"
+visibility = "private"
+
 [[tests]]
 name = "seed-frontend"
 command = ["python3", "-B", "seed/tests/frontend.py", "--seed"]

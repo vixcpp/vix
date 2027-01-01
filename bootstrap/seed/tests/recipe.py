@@ -1,6 +1,7 @@
 """Small GNU-compatible Engine recipe export/resolution/launcher integration."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import shlex
@@ -123,6 +124,32 @@ uses={private=["core"]}
 
 
 class Recipe(RecipeFixture):
+    def test_recipe_inspection_is_data_only(self):
+        before = self.recipe.read_bytes()
+        environment = dict(self.environment, PATH="", CC="/missing/compiler", CXX="/missing/compiler")
+        for _ in range(2):
+            result = subprocess.run([str(LAUNCHER), "inspect", str(self.recipe)], env=environment,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            value = json.loads(result.stdout)
+            self.assertEqual(set(value), {"format", "declared_host", "variant", "manifest_format", "roots"})
+            self.assertEqual(value["format"], 1)
+            self.assertEqual(value["manifest_format"], 2)
+            self.assertEqual(value["variant"], "local-gnu-mixed-fixture")
+            self.assertEqual(value["roots"], ["system"])
+            self.assertTrue(value["declared_host"])
+            self.assertFalse(result.stderr)
+        malformed = self.operation / "malformed.recipe"
+        malformed.write_text("not a recipe")
+        for arguments in (("inspect", str(malformed)), ("inspect", str(self.recipe), "extra")):
+            result = subprocess.run([str(LAUNCHER), *arguments], env=environment,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertFalse(result.stdout)
+            self.assertTrue(result.stderr)
+        self.assertEqual(self.recipe.read_bytes(), before)
+        self.assertFalse((self.source / ".vix").exists())
+
     def test_provisional_entrypoint_export(self):
         script = self.operation / "entrypoint ' @.sh"
         argv = [str(SEED), str(self.source), "--target", "app", "--profile", "release", "--jobs", "1",

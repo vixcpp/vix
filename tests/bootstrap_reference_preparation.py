@@ -56,7 +56,12 @@ class ReferencePreparation(unittest.TestCase):
         self.assertEqual({path.name for path in metadata.iterdir()}, {*self.names, "reference.json"})
         Path(arguments[-1]).write_text("exported data " + Path(arguments[-1]).name)
 
-    def validate(self, arguments):
+    def validate(self, arguments, *, stdout=None):
+        if arguments[1] == "inspect":
+            self.assertIsNotNone(stdout)
+            stdout.write(json.dumps({"format": 1, "declared_host": "declared-fixture-host",
+                "variant": self.variant, "manifest_format": 2, "roots": ["system"]}).encode())
+            return
         self.validations.append(arguments)
         self.assertEqual(arguments[:2], [str(self.launcher), "resolve"])
         self.assertTrue(Path(arguments[2]).read_text().startswith("exported data"))
@@ -77,6 +82,7 @@ class ReferencePreparation(unittest.TestCase):
         reference = json.loads((self.output / "reference.json").read_text())
         self.assertEqual(reference["revision"], "a" * 40)
         self.assertEqual(reference["variant"], self.variant)
+        self.assertEqual(reference["root_order"], ["system"])
         for name, record in reference["files"].items():
             self.assertEqual(preparation.sources.digest(self.output / name), record["sha256"])
         self.assertFalse((self.repository / "bootstrap").exists())
@@ -140,6 +146,52 @@ class ReferencePreparation(unittest.TestCase):
             return result
         with patch.object(shutil, "copyfile", side_effect=corrupt):
             with self.assertRaisesRegex(ValueError, "changed during candidate staging"):
+                self.prepare()
+        self.assertFalse(self.output.exists())
+
+    def test_inspection_budget_and_schema_are_explicit(self):
+        valid = {"format": 1, "declared_host": "declared-host", "variant": self.variant,
+                 "manifest_format": 2, "roots": ["system"]}
+        values = [b"x" * 65537, b"not JSON",
+                  json.dumps(dict(valid, format=True)).encode(),
+                  json.dumps(dict(valid, manifest_format=True)).encode(),
+                  json.dumps(dict(valid, roots=["system", "system"])).encode(),
+                  json.dumps(dict(valid, unexpected=True)).encode()]
+        for data in values:
+            def respond(arguments, *, stdout=None):
+                stdout.write(data)
+            with self.subTest(data=data[:80]), patch.object(preparation.sources, "run_bootstrap_tool", respond):
+                with self.assertRaises(ValueError):
+                    preparation.inspect_recipe(self.launcher, self.root / "recipe")
+
+    def test_different_recipe_root_orders_do_not_publish(self):
+        def respond(arguments, *, stdout=None):
+            self.assertEqual(arguments[1], "inspect")
+            roots = ["tools", "sdk"] if Path(arguments[2]).name.startswith("seed-") else ["sdk", "tools"]
+            stdout.write(json.dumps({"format": 1, "declared_host": "declared-host", "variant": self.variant,
+                "manifest_format": 2, "roots": roots}).encode())
+        with patch.object(preparation.sources, "run_bootstrap_tool", respond):
+            with self.assertRaisesRegex(ValueError, "tool-root order differs"):
+                self.prepare()
+        self.assertFalse(self.output.exists())
+
+    def test_resolution_failure_after_inspection_does_not_publish(self):
+        def fail_resolution(arguments, *, stdout=None):
+            if arguments[1] == "resolve":
+                raise subprocess.CalledProcessError(1, arguments)
+            self.validate(arguments, stdout=stdout)
+        with patch.object(preparation.sources, "run_bootstrap_tool", fail_resolution):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.prepare()
+        self.assertFalse(self.output.exists())
+
+    def test_incomplete_export_set_does_not_publish(self):
+        def omit(arguments):
+            if Path(arguments[-1]).name.startswith("launcher-"):
+                return
+            self.export(arguments)
+        with patch.object(preparation.sources, "run_seed", omit):
+            with self.assertRaisesRegex(ValueError, "invalid metadata file"):
                 self.prepare()
         self.assertFalse(self.output.exists())
 

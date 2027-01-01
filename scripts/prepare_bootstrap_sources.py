@@ -237,12 +237,12 @@ def write_json(path: Path, value: dict) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def run_bootstrap_tool(arguments: list[str]) -> None:
+def run_bootstrap_tool(arguments: list[str], *, stdout=None) -> None:
     # Own only the explicit bootstrap-tool child, never unrelated processes.
     # Engine still owns compilation scheduling, execution and cancellation.
     creation = ({"start_new_session": True} if os.name == "posix" else
                 {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP})
-    with subprocess.Popen(arguments, **creation) as child:
+    with subprocess.Popen(arguments, stdout=stdout, **creation) as child:
         try:
             if child.wait(timeout=3600) != 0:
                 raise subprocess.CalledProcessError(child.returncode, arguments)

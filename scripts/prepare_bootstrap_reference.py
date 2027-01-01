@@ -16,6 +16,28 @@ import tempfile
 import prepare_bootstrap_sources as sources
 
 
+def inspect_recipe(launcher: Path, recipe: Path) -> dict:
+    # Read the shared native decoder's bounded data view. This is not a second
+    # recipe parser or a reimplementation of Engine's tool-root ordering.
+    with tempfile.TemporaryFile() as stream:
+        sources.run_bootstrap_tool([str(launcher), "inspect", str(recipe)], stdout=stream)
+        stream.seek(0)
+        data = stream.read(65537)
+    if len(data) > 65536:
+        raise ValueError("bootstrap recipe inspection exceeds its metadata budget")
+    value = json.loads(data)
+    fields = {"format", "declared_host", "variant", "manifest_format", "roots"}
+    if (not isinstance(value, dict) or set(value) != fields or type(value["format"]) is not int or
+            value["format"] != 1 or type(value["manifest_format"]) is not int or value["manifest_format"] not in (1, 2) or
+            not isinstance(value["declared_host"], str) or not 0 < len(value["declared_host"]) <= 256 or
+            not isinstance(value["variant"], str) or not isinstance(value["roots"], list) or
+            not 0 < len(value["roots"]) <= 32 or
+            any(not isinstance(root, str) or not 0 < len(root) <= 256 or "\0" in root for root in value["roots"]) or
+            len(set(value["roots"])) != len(value["roots"])):
+        raise ValueError("bootstrap recipe inspection has an unsupported data contract")
+    return value
+
+
 def prepare(repository: Path, revision: str, output: Path, seed: Path,
             launcher: Path, roots: list[str], variant: str, jobs: int) -> Path:
     names = sources.bootstrap_input_names(variant)
@@ -61,8 +83,13 @@ def prepare(repository: Path, revision: str, output: Path, seed: Path,
                 raise ValueError("bootstrap reference exporter produced an invalid metadata file")
             records[name] = {"bytes": path.stat().st_size, "sha256": sources.digest(path)}
             shutil.copyfile(path, metadata / name)
+        seed_info, launcher_info = (inspect_recipe(launcher, metadata / name) for name in names[:2])
+        if seed_info != launcher_info or seed_info["variant"] != variant:
+            raise ValueError("bootstrap recipe host, format, variant or tool-root order differs")
         reference = {"format": 1, "revision": origin["revision"], "variant": variant,
-                     "repositories": origin["repositories"], "files": records}
+                     "repositories": origin["repositories"], "files": records,
+                     "declared_host": seed_info["declared_host"],
+                     "manifest_format": seed_info["manifest_format"], "root_order": seed_info["roots"]}
         sources.write_json(metadata / "reference.json", reference)
         # Preserve every committed input except the explicitly regenerated data.
         replaced = {(relative / name).as_posix() for name in declared}

@@ -1,6 +1,7 @@
 #include <vix/engine/BootstrapLauncher.hpp>
 #include <vix/engine/BootstrapRecipe.hpp>
 #include <vix/bootstrap/FrontendText.hpp>
+#include <nlohmann/json.hpp>
 #include <exception>
 #include <iostream>
 #include <string>
@@ -17,9 +18,27 @@ namespace
     {
       std::cout << "Usage: vix-bootstrap PLAN SOURCE-DIRECTORY STATE-DIRECTORY\n"
                    "       vix-bootstrap resolve RECIPE SOURCE-DIRECTORY STATE-DIRECTORY --root NAME=PATH ...\n"
+                   "       vix-bootstrap inspect RECIPE\n"
                    "Execute an Engine-generated, host-specific bootstrap plan.\n"
                    "Requires its declared local toolchain and verified sources.\n";
       return 0;
+    }
+    if (argc >= 2 && std::string_view{argv[1]} == "inspect")
+    {
+      if (argc != 3) { std::cerr << "vix-bootstrap: inspect requires exactly one recipe file\n"; return 2; }
+      try
+      {
+        const auto read = b::read_recipe(b::path_from_utf8(argv[2]));
+        if (!read.recipe) { text(std::cerr, read.issue); std::cerr << '\n'; return 2; }
+        // Data from the bounded shared decoder, not observations of this host.
+        // Inspection launches no tools and does not validate source/tool bytes.
+        const auto &recipe = *read.recipe;
+        std::cout << nlohmann::json{{"format", 1}, {"declared_host", recipe.host},
+            {"variant", recipe.variant}, {"manifest_format", recipe.manifestFormat},
+            {"roots", recipe.roots}}.dump(-1, ' ', true) << '\n';
+        return std::cout.good() ? 0 : 1;
+      }
+      catch (const std::exception &error) { text(std::cerr, error.what()); std::cerr << '\n'; return 1; }
     }
     if (argc >= 5 && std::string_view{argv[1]} == "resolve")
     {
