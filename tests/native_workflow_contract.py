@@ -78,6 +78,54 @@ class ActionBoundaries(unittest.TestCase):
             exec(action_python("native-workspace"), {"__name__": "__action_contract__"})
         execute.assert_not_called()
 
+    def fixture_tools(self):
+        tools = self.root / "host tools"
+        llvm = self.root / "LLVM tools Ω"
+        tools.mkdir()
+        llvm.mkdir()
+        for name in ("clang", "lld", "llvm-ar", "wasm-ld"):
+            path = llvm / name
+            path.write_text("qualification fixture, never executed\n")
+            path.chmod(0o755)
+        (llvm / "clang++").symlink_to("clang")
+        (llvm / "ld64.lld").symlink_to("lld")
+        (tools / "clang++").symlink_to(llvm / "clang++")
+        for name in ("g++", "aarch64-linux-gnu-g++", "aarch64-linux-gnu-gcc", "aarch64-linux-gnu-ar"):
+            path = tools / name
+            path.write_text("qualification fixture, never executed\n")
+            path.chmod(0o755)
+        android = self.root / "Android SDK Ω"
+        ndk = android / "ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64"
+        (ndk / "bin").mkdir(parents=True)
+        (ndk / "bin/clang++").write_text("pinned NDK fixture\n")
+        return tools, llvm, android, ndk
+
+    @unittest.skipIf(os.name == "nt", "Linux prerequisite action uses executable symlink aliases")
+    def test_cli_fixtures_find_matching_llvm_tools_and_keep_invocation_aliases(self):
+        tools, llvm, android, ndk = self.fixture_tools()
+        environment = {**self.variables, "PATH": str(tools), "ANDROID_HOME": str(android)}
+        with patch.dict(os.environ, environment), patch.object(subprocess, "run") as execute:
+            exec(action_python("cli-qualification-prerequisites"), {"__name__": "__action_contract__"})
+        execute.assert_not_called()
+        lines = self.environment.read_text().splitlines()
+        self.assertEqual(len(lines), 11)
+        values = dict(line.split("=", 1) for line in lines)
+        self.assertEqual(values["VIX_CLI_TEST_APPLE_LINKER"], str(llvm / "ld64.lld"))
+        self.assertEqual(values["VIX_CLI_TEST_FOREIGN_CLANG"], str(llvm / "clang++"))
+        self.assertEqual(values["VIX_CLI_TEST_HOST_CXX"], str(tools / "g++"))
+        self.assertEqual(values["VIX_CLI_TEST_ANDROID_TOOLCHAIN"], str(ndk))
+        self.assertEqual(values["VIX_ENGINE_TEST_ANDROID_TOOLCHAIN"], str(ndk))
+        self.assertNotIn("\\n", self.environment.read_text())
+
+    @unittest.skipIf(os.name == "nt", "Linux prerequisite action uses executable symlink aliases")
+    def test_incomplete_llvm_fixture_does_not_publish_partial_environment(self):
+        tools, llvm, android, _ = self.fixture_tools()
+        (llvm / "ld64.lld").unlink()
+        with patch.dict(os.environ, {**self.variables, "PATH": str(tools), "ANDROID_HOME": str(android)}), \
+             self.assertRaisesRegex(SystemExit, "missing: ld64.lld"):
+            exec(action_python("cli-qualification-prerequisites"), {"__name__": "__action_contract__"})
+        self.assertFalse(self.environment.exists())
+
     def binaries(self, observed="vix 1.2.3-dev.fixture"):
         def build(directory, target, profile, jobs):
             return dict(artifacts={target: "/explicit native artifacts Ω/" + target.split("::")[-1]})

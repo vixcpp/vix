@@ -3,31 +3,63 @@ description: Acquire the declared external and cross toolchains used by existing
 runs:
   using: composite
   steps:
-  - name: Provision explicit external-consumer and cross-fixture prerequisites
-    shell: bash
-    run: 'set -euo pipefail
+    - name: Provision explicit external-consumer and cross-fixture prerequisites
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends cmake ninja-build \
+          clang clang-format lld llvm g++-aarch64-linux-gnu \
+          gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+    - uses: android-actions/setup-android@v4.0.4
+      with:
+        cmdline-tools-version: '15859902'
+        packages: platform-tools
+    - name: Provision the pinned NDK used by the registered Android fixtures
+      shell: bash
+      run: sdkmanager "ndk;27.2.12479018"
+    - name: Bind actual qualification tools to the existing explicit fixture contracts
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B - <<'PY'
+        import os, pathlib, shutil
 
-      sudo apt-get update
-
-      sudo apt-get install -y --no-install-recommends cmake ninja-build clang clang-format lld llvm g++-aarch64-linux-gnu
-      gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
-
-      '
-  - uses: android-actions/setup-android@v4.0.4
-    with:
-      cmdline-tools-version: '15859902'
-      packages: platform-tools
-  - name: Provision the pinned NDK used by the registered Android fixtures
-    run: sdkmanager "ndk;27.2.12479018"
-    shell: bash
-  - name: Bind actual qualification tools to the existing explicit fixture contracts
-    shell: bash
-    run: "set -euo pipefail\npython3 -B - <<'PYCODE'\nimport os, pathlib, shutil\nprograms = {'VIX_CLI_TEST_FOREIGN_CLANG':'clang++',\
-      \ 'VIX_CLI_TEST_APPLE_LINKER':'ld64.lld',\n 'VIX_CLI_TEST_APPLE_ARCHIVER':'llvm-ar', 'VIX_CLI_TEST_WASM_LINKER':'wasm-ld',\n\
-      \ 'VIX_CLI_TEST_WASI_ARCHIVER':'llvm-ar', 'VIX_CLI_TEST_CROSS_CXX':'aarch64-linux-gnu-g++',\n 'VIX_CLI_TEST_CROSS_C':'aarch64-linux-gnu-gcc',\
-      \ 'VIX_CLI_TEST_CROSS_AR':'aarch64-linux-gnu-ar',\n 'VIX_CLI_TEST_HOST_CXX':'g++'}\nvalues = {}\nfor name, program in\
-      \ programs.items():\n    path = shutil.which(program)\n    if not path: raise SystemExit('Required registered qualification\
-      \ tool is missing: '+program)\n    values[name] = path\nndk = pathlib.Path(os.environ['ANDROID_HOME'])/'ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64'\n\
-      if not (ndk/'bin/clang++').is_file(): raise SystemExit('Pinned qualification NDK is incomplete')\nvalues['VIX_CLI_TEST_ANDROID_TOOLCHAIN']\
-      \ = str(ndk)\nvalues['VIX_ENGINE_TEST_ANDROID_TOOLCHAIN'] = str(ndk)\nwith open(os.environ['GITHUB_ENV'],'a',encoding='utf-8')\
-      \ as stream:\n    for name, value in values.items(): stream.write(name+'='+value+'\\n')\nPYCODE\n"
+        clang = shutil.which('clang++')
+        if not clang:
+            raise SystemExit('Required registered qualification tool is missing: clang++')
+        # Distribution packages may expose only versioned public names while
+        # keeping the complete matching LLVM tools in the driver's directory.
+        # Preserve invocation aliases such as ld64.lld and clang++; resolving
+        # their final symlink would change the driver's selected operation.
+        llvm_bin = pathlib.Path(clang).resolve(strict=True).parent
+        llvm_path = str(llvm_bin) + os.pathsep + os.environ.get('PATH', '')
+        llvm_programs = {'clang++', 'ld64.lld', 'llvm-ar', 'wasm-ld'}
+        programs = {
+            'VIX_CLI_TEST_FOREIGN_CLANG': 'clang++',
+            'VIX_CLI_TEST_APPLE_LINKER': 'ld64.lld',
+            'VIX_CLI_TEST_APPLE_ARCHIVER': 'llvm-ar',
+            'VIX_CLI_TEST_WASM_LINKER': 'wasm-ld',
+            'VIX_CLI_TEST_WASI_ARCHIVER': 'llvm-ar',
+            'VIX_CLI_TEST_CROSS_CXX': 'aarch64-linux-gnu-g++',
+            'VIX_CLI_TEST_CROSS_C': 'aarch64-linux-gnu-gcc',
+            'VIX_CLI_TEST_CROSS_AR': 'aarch64-linux-gnu-ar',
+            'VIX_CLI_TEST_HOST_CXX': 'g++',
+        }
+        values = {}
+        for name, program in programs.items():
+            path = shutil.which(program, path=llvm_path if program in llvm_programs else None)
+            if not path:
+                raise SystemExit('Required registered qualification tool is missing: ' + program)
+            values[name] = str(pathlib.Path(path).absolute())
+        ndk = pathlib.Path(os.environ['ANDROID_HOME']) / 'ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64'
+        if not (ndk / 'bin/clang++').is_file():
+            raise SystemExit('Pinned qualification NDK is incomplete')
+        values['VIX_CLI_TEST_ANDROID_TOOLCHAIN'] = str(ndk)
+        values['VIX_ENGINE_TEST_ANDROID_TOOLCHAIN'] = str(ndk)
+        if any(any(ord(character) < 32 for character in value) for value in values.values()):
+            raise SystemExit('Qualification tool paths contain an environment control character')
+        with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as stream:
+            for name, value in values.items():
+                stream.write(name + '=' + value + '\n')
+        PY
