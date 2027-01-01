@@ -19,7 +19,7 @@ set -euo pipefail
 test "$VIX_OFFICIAL_RELEASE_BASE_URL" = "https://github.com/$GITHUB_REPOSITORY/releases"
 test "$(git rev-parse "$VIX_SOURCE_SHA^{commit}")" = "$VIX_SOURCE_SHA"
 version="${VIX_RELEASE_TAG#v}"
-test "$version" = "$(git show "$VIX_SOURCE_SHA:CMakeLists.txt" | sed -n 's/^set(_VIX_VERSION_FALLBACK "\([^"]*\)").*/\1/p')"
+test "$version" = "$(git show "$VIX_SOURCE_SHA:VERSION")"
 test -f ".github/release-notes/$VIX_RELEASE_TAG.md"
 test -x "$VIX_RELEASE_TOOL"
 

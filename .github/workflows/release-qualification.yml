@@ -162,7 +162,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdk_version="$(sed -n 's/^set(_VIX_VERSION_FALLBACK "\([^" ]*\)").*/\1/p' CMakeLists.txt)"
+          sdk_version="$(cat VERSION)"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
             version="${GITHUB_REF_NAME#v}"
@@ -173,7 +173,7 @@ jobs:
             version="$sdk_version"
             archive_suffix="-candidate-${GITHUB_SHA:0:12}"
           fi
-          test "$version" = "$(sed -n 's/^set(_VIX_VERSION_FALLBACK "\([^"]*\)").*/\1/p' CMakeLists.txt)"
+          test "$version" = "$(cat VERSION)"
           echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
           echo "ARCHIVE_SUFFIX=$archive_suffix" >> "$GITHUB_ENV"
       - name: Install Android NDK
@@ -330,7 +330,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^set(_VIX_VERSION_FALLBACK "\([^"]*\)").*/\1/p' CMakeLists.txt)"
+          version="$(cat VERSION)"
           suffix=""
           if [[ "$GITHUB_REF_TYPE" != tag ]]; then
             suffix="-candidate-${GITHUB_SHA:0:12}"
@@ -372,7 +372,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdk_version="$(sed -n 's/^set(_VIX_VERSION_FALLBACK "\([^"]*\)").*/\1/p' CMakeLists.txt)"
+          sdk_version="$(cat VERSION)"
           test -n "$sdk_version"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
@@ -941,7 +941,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C modules/cli rev-parse HEAD)" = "$(git ls-tree HEAD modules/cli | awk '{print $3}')"
           test -z "$(git status --porcelain --untracked-files=all)"
-          version="$(sed -n 's/^set(_VIX_VERSION_FALLBACK "\([^"]*\)").*/\1/p' CMakeLists.txt)"
+          version="$(cat VERSION)"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "${GITHUB_REF_NAME#v}" = "$version"; fi
           echo "VIX_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
           echo "VIX_CLI_SHA=$(git -C modules/cli rev-parse HEAD)" >> "$GITHUB_ENV"
@@ -1180,7 +1180,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^set(_VIX_VERSION_FALLBACK "\([^"]*\)").*/\1/p' CMakeLists.txt)"
+          version="$(cat VERSION)"
           archive="candidate/vix-x86_64-linux-gnu-${version}-distribution-${GITHUB_SHA:0:12}.tar.gz"
           test -s "$archive"
           mkdir -p "$RUNNER_TEMP/complete target SDKs"
@@ -1264,7 +1264,7 @@ jobs:
           for entry in definition['hosts']:
               (Path('candidates') / ('vix-complete-' + entry['host'])).rename(Path('candidates') / entry['host'])
           PY
-          version="$(sed -n 's/^set(_VIX_VERSION_FALLBACK "\([^"]*\)").*/\1/p' CMakeLists.txt)"
+          version="$(cat VERSION)"
           python3 scripts/complete_release_catalog.py --definitions cmake/ReleaseHosts.json \
             --candidates candidates --version "$version" --source-sha "$GITHUB_SHA" \
             --release-tag "v$version" --repository "$GITHUB_REPOSITORY" \

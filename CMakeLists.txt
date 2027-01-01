@@ -23,7 +23,10 @@ endif()
 
 # Release/package semantic version. The umbrella identity below may carry
 # additional Git metadata for development builds.
-set(_VIX_VERSION_FALLBACK "3.0.1")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" _VIX_VERSION_FALLBACK LIMIT_COUNT 2)
+if (NOT _VIX_VERSION_FALLBACK MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+  message(FATAL_ERROR "VERSION must contain one stable semantic version")
+endif()
 
 find_package(Git QUIET)
 set(_VIX_GIT_REVISION "")
