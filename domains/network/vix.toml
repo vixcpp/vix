@@ -8,6 +8,9 @@ cxx-standard = "c++20"
 [[features]]
 name = "test-capture"
 
+[[features]]
+name = "wasi-tests"
+
 [[targets]]
 name = "network"
 kind = "static"
@@ -310,3 +313,41 @@ name = "test-capture-policy"
 kind = "interface"
 default-build = false
 definitions = { interface = ["VIX_NETWORK_TEST_CAPTURE=1"] }
+
+[[targets]]
+name = "wasi-public-consumer"
+kind = "executable"
+default-build = false
+requires-features = ["wasi-tests"]
+sources = ["tests/public_consumer.cpp"]
+uses = { private = ["network"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "wasi-public-consumer"
+target = "wasi-public-consumer"
+runner = ["python3", "-B", "../../tests/WasiFixtureRunner.py", "--require-version=49.0.3", "--"]
+timeout-ms = 120000
+
+[[targets]]
+name = "wasi-cooperative-test"
+kind = "executable"
+default-build = false
+requires-features = ["wasi-tests"]
+sources = ["tests/wasi_cooperative_test.cpp"]
+uses = { private = ["network"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "wasi-host-denied"
+target = "wasi-cooperative-test"
+runner = ["python3", "-B", "../../tests/WasiFixtureRunner.py", "--require-version=49.0.3", "--runtime-argument=-S", "--runtime-argument=tcp=y", "--"]
+arguments = ["denied"]
+timeout-ms = 120000
+
+[[tests]]
+name = "wasi-cooperative-loopback"
+target = "wasi-cooperative-test"
+runner = ["python3", "-B", "../../tests/WasiFixtureRunner.py", "--require-version=49.0.3", "--runtime-argument=-S", "--runtime-argument=tcp=y", "--runtime-argument=-S", "--runtime-argument=inherit-network=y", "--"]
+arguments = ["loopback"]
+timeout-ms = 120000

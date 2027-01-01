@@ -4,6 +4,10 @@ format = 2
 name = "vix-concurrency"
 cxx-standard = "c++20"
 
+# Explicit cross-runtime qualification; disabled in ordinary host builds.
+[[features]]
+name = "wasi-tests"
+
 [[targets]]
 name = "concurrency"
 kind = "static"
@@ -70,3 +74,18 @@ name = "exception-disabled-check"
 target = "exception-disabled-check"
 when = { os = ["linux", "macos", "windows", "android"] }
 kind = "compile-pass"
+
+[[targets]]
+name = "wasi-unsupported-test"
+kind = "executable"
+default-build = false
+requires-features = ["wasi-tests"]
+sources = ["tests/wasi_unsupported_test.cpp"]
+uses = { private = ["concurrency"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "wasi-execution-unsupported"
+target = "wasi-unsupported-test"
+runner = ["python3", "-B", "../../tests/WasiFixtureRunner.py", "--"]
+timeout-ms = 120000

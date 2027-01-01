@@ -4,6 +4,10 @@ format = 2
 name = "vix-files"
 cxx-standard = "c++20"
 
+# Explicit cross-runtime qualification; disabled in ordinary host builds.
+[[features]]
+name = "wasi-tests"
+
 [[targets]]
 name = "files"
 kind = "static"
@@ -83,3 +87,33 @@ name = "exceptions-disabled-check"
 target = "exceptions-disabled-check"
 when = { os = ["linux", "macos", "windows", "android"] }
 kind = "compile-pass"
+
+[[targets]]
+name = "wasi-capability-test"
+kind = "executable"
+default-build = false
+requires-features = ["wasi-tests"]
+sources = ["tests/wasi/capability_test.cpp"]
+uses = { private = ["files"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "wasi-preopen-contract"
+target = "wasi-capability-test"
+runner = ["python3", "-B", "../../tests/WasiFixtureRunner.py", "--preopen-workspace", "--"]
+timeout-ms = 120000
+
+[[targets]]
+name = "wasi-functional-test"
+kind = "executable"
+default-build = false
+requires-features = ["wasi-tests"]
+sources = ["tests/files_test.cpp"]
+uses = { private = ["files"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "wasi-functional"
+target = "wasi-functional-test"
+runner = ["python3", "-B", "../../tests/WasiFixtureRunner.py", "--preopen-workspace", "--"]
+timeout-ms = 120000

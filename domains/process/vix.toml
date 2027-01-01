@@ -4,6 +4,10 @@ format = 2
 name = "vix-process"
 cxx-standard = "c++20"
 
+# Explicit cross-runtime qualification; disabled in ordinary host builds.
+[[features]]
+name = "wasi-tests"
+
 [[targets]]
 name = "process"
 kind = "static"
@@ -124,3 +128,18 @@ name = "exceptions-disabled-provider-check"
 target = "exceptions-disabled-provider-check"
 when = { os = ["linux", "macos", "android"] }
 kind = "compile-pass"
+
+[[targets]]
+name = "wasi-unsupported-test"
+kind = "executable"
+default-build = false
+requires-features = ["wasi-tests"]
+sources = ["tests/process_wasi_unsupported_test.cpp"]
+uses = { private = ["process"] }
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "wasi-process-unsupported"
+target = "wasi-unsupported-test"
+runner = ["python3", "-B", "../../tests/WasiFixtureRunner.py", "--"]
+timeout-ms = 120000

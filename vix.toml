@@ -5,6 +5,12 @@ name = "vix"
 cxx-standard = "c++20"
 
 [[tests]]
+name = "wasi-fixture-runner-contract"
+command = ["python3", "-B", "tests/wasi_fixture_runner_contract.py"]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 30000
+
+[[tests]]
 name = "native-installer-payload"
 command = ["python3", "-B", "tests/native_installer_payload.py"]
 timeout-ms = 30000
@@ -288,6 +294,23 @@ visibility = "private"
 [[tests]]
 name = "brotli-smoke"
 target = "brotli-smoke"
+timeout-ms = 15000
+
+[[targets]]
+name = "wasi-test-registration-contract"
+kind = "executable"
+default-build = false
+sources = ["tests/native/WasiTestRegistration.cpp"]
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "wasi-test-registration-contract"
+target = "wasi-test-registration-contract"
 timeout-ms = 15000
 
 [[targets]]
