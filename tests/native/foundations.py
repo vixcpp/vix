@@ -545,11 +545,17 @@ class Foundations(unittest.TestCase):
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual((result.returncode, result.stdout), (0, "NATIVE_CLI_CONSUMER_OK\n"), result.stderr)
 
+    def historical_declarations(self):
+        # Frozen historical scenarios are test fixtures, never build authority.
+        path = self.repository / "tests/fixtures/native-migration/historical-declarations.json"
+        value = json.loads(path.read_text())
+        self.assertEqual(value["format"], 1)
+        return value
+
     def test_25_native_core_regular_test_declarations(self):
         source = self.root / "modules/core"
         manifest = tomllib.loads((source / "vix.toml").read_text())
-        regular = re.findall(r"(?m)^vix_core_add_test\(([A-Za-z_]\w*)\s+([A-Za-z0-9_./]+\.cpp)\s*\)",
-                             (source / "tests/CMakeLists.txt").read_text())
+        regular = self.historical_declarations()["core_regular"]
         by_source = {path: target for target in manifest["targets"] for path in target.get("sources", [])}
         registered = {test["target"] for test in manifest["tests"]}
         self.assertTrue(regular)
@@ -640,9 +646,7 @@ class Foundations(unittest.TestCase):
     def test_28_native_core_network_test_declarations(self):
         source = self.root / "modules/core"
         manifest = tomllib.loads((source / "vix.toml").read_text())
-        declarations = re.findall(
-            r"vix_core_add_network_test\((\w+)\s+(\d+)\s+([^\s)]+)\s*\)",
-            (source / "tests/CMakeLists.txt").read_text())
+        declarations = self.historical_declarations()["core_network"]
         by_source = {path: target for target in manifest["targets"] for path in target.get("sources", [])}
         registered = {test["target"]: test for test in manifest["tests"]}
         self.assertTrue(declarations)
@@ -724,8 +728,7 @@ class Foundations(unittest.TestCase):
         source = self.root / "modules/core"
         manifest = tomllib.loads((source / "vix.toml").read_text())
         by_source = {path: target for target in manifest["targets"] for path in target.get("sources", [])}
-        benchmarks = re.findall(r"vix_core_add_benchmark\((\w+)\s+([^\s)]+)\s*\)",
-                                (source / "benchmarks/CMakeLists.txt").read_text())
+        benchmarks = self.historical_declarations()["core_benchmarks"]
         registered = {test["target"] for test in manifest["tests"]}
         self.assertTrue(benchmarks)
         for name, relative in benchmarks:
@@ -742,8 +745,7 @@ class Foundations(unittest.TestCase):
         self.prepare_openssl()
         source = self.root / "modules/crypto"
         manifest = tomllib.loads((source / "vix.toml").read_text())
-        expected = set(re.findall(r"(?m)^vix_crypto_example\((\w+)\)",
-                                  (source / "examples/CMakeLists.txt").read_text()))
+        expected = set(self.historical_declarations()["crypto_examples"])
         actual = {Path(path).stem for target in manifest["targets"] for path in target.get("sources", [])
                   if path.startswith("examples/")}
         self.assertEqual(actual, expected)

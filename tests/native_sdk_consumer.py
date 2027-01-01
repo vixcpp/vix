@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import subprocess
 import sys
@@ -39,7 +40,9 @@ def qualify(prefix: Path, source: Path, cmake: Path, network: bool, configuratio
     usage = bounded_json(installed / "share/vix/native-sdk-usage.json")
     if usage.get("format") != 3 or ("Network" in usage["components"]) != network:
         raise ValueError("SDK consumer expected a different native component inventory")
-    host = usage.get("platform") in ("Linux", "Windows", "Darwin")
+    architecture = platform.machine().lower()
+    architecture = {"amd64": "x86_64", "x64": "x86_64", "arm64": "aarch64", "i386": "i686", "i686": "i686"}.get(architecture, architecture)
+    host = usage.get("platform") == platform.system() and usage.get("architecture") == architecture
     if not host and not runner:
         raise ValueError("target SDK runtime qualification requires an explicit compatible host runner")
     required = ["vix::vix_standard", "vix::vix_concurrency", "vix::vix_files", "vix::vix_process"]

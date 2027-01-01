@@ -46,6 +46,11 @@ int main()
         {"network", "wasi-cooperative-loopback", "tests/wasi_cooperative_test.cpp",
             {"--require-version=49.0.3", "--runtime-argument=-S", "--runtime-argument=tcp=y",
              "--runtime-argument=-S", "--runtime-argument=inherit-network=y"}, {"loopback"}},
+        {"network", "wasi-p2-host-denies-network", "tests/wasi/p2_socket_contract.c",
+            {"--require-version=49.0.3", "--runtime-argument=-S", "--runtime-argument=tcp=y"}, {"denied"}},
+        {"network", "wasi-p2-loopback-tcp", "tests/wasi/p2_socket_contract.c",
+            {"--require-version=49.0.3", "--runtime-argument=-S", "--runtime-argument=tcp=y",
+             "--runtime-argument=-S", "--runtime-argument=inherit-network=y"}, {"loopback"}},
     };
     for (const auto &scenario : scenarios)
     {
@@ -105,7 +110,7 @@ int main()
         ++argsCases;
       }
     require(argsCases == 18, "all eighteen existing Args runtime scenarios require an explicit WASI runner");
-    std::cout << "Seven Domain and eighteen Standard Args WASI registrations retain source, runner and status policy\n";
+    std::cout << "Nine Domain and eighteen Standard Args WASI registrations retain source, runner and status policy\n";
     return 0;
   }
   catch (const std::exception &error)

@@ -163,12 +163,18 @@ def build(directory: Path, target: str, profile: str, jobs: int) -> dict:
         return result
 
 
-def configure(directory: Path, selections: list[str], tests: str, ipo: str | None, jobs: int) -> None:
+def configure(directory: Path, selections: list[str], tests: str, ipo: str | None, jobs: int,
+              version: str | None = None, installer_trust: Path | None = None,
+              installer_source: Path | None = None) -> None:
     source, _ = context(directory)
     tool = build(directory, "cli::qualification-config", "release", jobs)["artifacts"]["cli::qualification-config"]
     command = [tool, str(source), "--documents", "--tests=" + tests, *selections]
     if ipo is not None:
         command.append("--ipo=" + ipo)
+    for option, value in (("release-version", version), ("installer-trust", installer_trust),
+                          ("installer-source", installer_source)):
+        if value is not None:
+            command.append("--" + option + "=" + str(value.absolute() if isinstance(value, Path) else value))
     # Typed interpretation is entirely performed by the common native model.
     with tempfile.TemporaryFile() as stream:
         subprocess.run(command, cwd=directory, stdout=stream, check=True)
@@ -195,7 +201,8 @@ def configure(directory: Path, selections: list[str], tests: str, ipo: str | Non
     for relative, content in files.items():
         (source / relative).write_bytes(content)
     sources.write_json(directory / "projection.json", {"format": 1, "selections": selections,
-        "tests": tests, "ipo": ipo, "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}})
+        "tests": tests, "ipo": ipo, "release_version": version,
+        "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}})
 
 
 def prepare_sdk(directory: Path, output: Path, profile: str, version: str, core: bool,
@@ -303,6 +310,61 @@ def run_tests(directory: Path, pattern: str, profile: str, sanitizer: str | None
             raise ValueError("native qualification requires executed passing tests without skips; inspect " + str(evidence))
 
 
+def compile_tests(directory: Path, pattern: str, profile: str, triple: str,
+                  compiler: str, c_compiler: str, sysroot: Path, jobs: int) -> None:
+    """Build eligible test artifacts; execute only declared compiler checks.
+
+    Platform eligibility and feature projection belong to the existing native
+    model. This adapter never attempts to run a cross-built test executable.
+    """
+    source, _ = context(directory)
+    tool = build(directory, "cli::qualification-config", "release", jobs)["artifacts"]["cli::qualification-config"]
+    cli = build(directory, "cli::cli", "release", jobs)["artifacts"]["cli::cli"]
+    evidence = directory / "evidence"
+    label = hashlib.sha256((pattern + "/" + triple + "/" + profile).encode()).hexdigest()
+    evidence.mkdir(exist_ok=True)
+    evidence = Path(tempfile.mkdtemp(prefix="cross-tests-" + label[:12] + "-", dir=evidence))
+    inventory = execute([tool, source, "--test-inventory=" + pattern, "--platform=" + triple],
+                        directory, evidence / "inventory.log")
+    value = json.loads(inventory, object_pairs_hook=bootstrap.references.unique_fields)
+    if not isinstance(value, dict) or set(value) != {"format", "tests"} or value["format"] != 1:
+        raise ValueError("unsupported native cross-test inventory")
+    if not isinstance(value["tests"], list) or len(value["tests"]) > 65536:
+        raise ValueError("native cross-test inventory exceeds its test budget")
+    environment = dict(os.environ, CXX=compiler, CC=c_compiler)
+    targets = set()
+    checks = []
+    records = []
+    for test in value["tests"]:
+        if (not isinstance(test, dict) or set(test) != {"name", "target", "kind"} or
+                any(not isinstance(entry, str) for entry in test.values()) or
+                test["kind"] not in ("run", "compile-pass", "compile-fail")):
+            raise ValueError("invalid native cross-test registration evidence")
+        if not test["target"]:
+            continue  # Host-only command tests are not target compilations.
+        if test["kind"] != "run":
+            checks.append(test["name"])
+            continue
+        if test["target"] in targets:
+            continue
+        targets.add(test["target"])
+        log = evidence / (label + "-" + str(len(records)) + ".log")
+        text = execute([cli, "build", test["target"], "--dir", source, "--backend", "native",
+                        "--preset", "dev" if profile == "debug" else "release", "--jobs", resource_check(jobs),
+                        "--platform", triple, "--sysroot", sysroot, "--emit", "artifact"],
+                       directory, log, jobs, environment)
+        if not re.search(r"^artifact: .+$", text, re.M):
+            raise ValueError("native cross-build did not report a published artifact: " + str(log))
+        records.append(dict(target=test["target"], status="PASS", execution="NOT RUN"))
+    for name in checks:
+        run_tests(directory, name, profile, None, 1, jobs, triple, sysroot, compiler, c_compiler)
+        records.append(dict(test=name, status="PASS", scope="declared compiler acceptance/rejection only"))
+    if not records:
+        raise ValueError("native cross-test filter selected no target compilation")
+    sources.write_json(evidence / (label + ".json"), dict(status="PASS", target=triple,
+        results=records, scope="Native target compilation/linkage and compiler checks; target program execution NOT RUN."))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
@@ -313,7 +375,7 @@ def main() -> None:
     preparation.add_argument("--output", type=Path, required=True)
     preparation.add_argument("--tool-root", action="append", required=True)
     preparation.add_argument("--openssl", type=Path)
-    for action in ("build", "configure", "sdk", "test"):
+    for action in ("build", "configure", "sdk", "test", "compile-tests"):
         command = actions.add_parser(action)
         command.add_argument("--directory", type=Path, required=True)
         command.add_argument("--jobs", type=int, choices=(1, 2), default=2)
@@ -324,6 +386,9 @@ def main() -> None:
             command.add_argument("--member", action="append", default=[])
             command.add_argument("--tests", choices=("all", "compiled", "commands"), default="all")
             command.add_argument("--ipo", choices=("on", "off"))
+            command.add_argument("--release-version")
+            command.add_argument("--installer-trust", type=Path)
+            command.add_argument("--installer-source", type=Path)
         elif action == "sdk":
             command.add_argument("--output", type=Path, required=True)
             command.add_argument("--profile", choices=("debug", "release"), default="release")
@@ -334,7 +399,7 @@ def main() -> None:
             command.add_argument("--c-compiler")
             command.add_argument("--triple")
             command.add_argument("--sysroot", type=Path)
-        else:
+        elif action == "test":
             command.add_argument("--pattern", default="")
             command.add_argument("--profile", choices=("debug", "release"), default="debug")
             command.add_argument("--sanitizer", choices=("san", "asan", "ubsan", "tsan"))
@@ -343,19 +408,30 @@ def main() -> None:
             command.add_argument("--sysroot", type=Path)
             command.add_argument("--compiler")
             command.add_argument("--c-compiler")
+        else:
+            command.add_argument("--pattern", required=True)
+            command.add_argument("--profile", choices=("debug", "release"), default="debug")
+            command.add_argument("--triple", required=True)
+            command.add_argument("--compiler", required=True)
+            command.add_argument("--c-compiler", required=True)
+            command.add_argument("--sysroot", type=Path, required=True)
     options = parser.parse_args()
     if options.action == "prepare":
         prepare(options.repository, options.revision, options.reference, options.output, options.tool_root, options.openssl)
     elif options.action == "build":
         print(json.dumps(build(options.directory, options.target, options.profile, options.jobs), sort_keys=True))
     elif options.action == "configure":
-        configure(options.directory, options.member, options.tests, options.ipo, options.jobs)
+        configure(options.directory, options.member, options.tests, options.ipo, options.jobs,
+                  options.release_version, options.installer_trust, options.installer_source)
     elif options.action == "sdk":
         prepare_sdk(options.directory, options.output, options.profile, options.version, options.core,
                     options.compiler, options.c_compiler, options.triple, options.sysroot, options.jobs, options.variant)
-    else:
+    elif options.action == "test":
         run_tests(options.directory, options.pattern, options.profile, options.sanitizer, options.repeat, options.jobs,
                   options.triple, options.sysroot, options.compiler, options.c_compiler)
+    else:
+        compile_tests(options.directory, options.pattern, options.profile, options.triple, options.compiler,
+                      options.c_compiler, options.sysroot, options.jobs)
 
 
 if __name__ == "__main__":

@@ -601,6 +601,22 @@ timeout-ms = 15000
 kind = "compile-pass"
 
 [[targets]]
+name = "print-unavailable"
+kind = "executable"
+default-build = false
+sources = ["tests/print/unavailable.cpp"]
+uses = { private = ["standard"] }
+compile = { private = { exceptions = false, warnings-as-errors = true } }
+
+[[tests]]
+name = "print-unavailable"
+target = "print-unavailable"
+kind = "compile-fail"
+expected-diagnostic = "vix::print is unavailable on Android and WASI"
+when = { os = ["android", "wasi"] }
+timeout-ms = 30000
+
+[[targets]]
 name = "print-internal"
 kind = "executable"
 default-build = false

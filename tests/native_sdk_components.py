@@ -162,6 +162,30 @@ target_link_libraries(consumer PRIVATE vix::http_tls_experimental)
         self.configure('add_library(Provider::Core INTERFACE IMPORTED)\nfind_package(Vix REQUIRED)\n',
                        expected="alias already belongs to another provider")
 
+    def test_independent_apis_cannot_enter_the_official_sdk(self):
+        manifest = self.root / "retired source/vix.toml"
+        original = manifest.read_bytes()
+        spec = self.root / "excluded-api.toml"
+        for namespace in ("engine", "diagnostics"):
+            with self.subTest(namespace=namespace):
+                header = self.root / "retired source/include/vix" / namespace / "Interface.hpp"
+                header.parent.mkdir(parents=True, exist_ok=True)
+                header.write_text("// Explicit excluded-API fixture.\n")
+                output = "excluded-" + namespace
+                spec.write_text((self.root / "sdk.toml").read_text().replace('project-root="source"',
+                    'project-root="retired source"').replace('output-prefix="prefix"', 'output-prefix=' + json.dumps(output)))
+                try:
+                    manifest.write_text(original.decode().replace('files=["api.h"]',
+                        'files=["api.h",' + json.dumps("vix/" + namespace + "/Interface.hpp") + ']'))
+                    result = subprocess.run([str(TOOL), "--sdk-spec", str(spec)], env=self.environment,
+                                            text=True, capture_output=True, timeout=120)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("independent Engine or Diagnostics APIs cannot enter", result.stdout + result.stderr)
+                    self.assertFalse((self.root / output).exists())
+                finally:
+                    manifest.write_bytes(original)
+                    header.unlink()
+
     def test_unsafe_or_unrelated_compatibility_bindings_are_rejected(self):
         original = (self.root / "sdk.toml").read_text().replace('project-root="source"', 'project-root="retired source"')
         for name, target, expected in (("vix::invented", "core", "qualified external name"),

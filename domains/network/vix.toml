@@ -338,6 +338,29 @@ sources = ["tests/wasi_cooperative_test.cpp"]
 uses = { private = ["network"] }
 compile = { private = { assertions = true } }
 
+[[targets]]
+name = "wasi-p2-socket-contract"
+kind = "executable"
+c-standard = "c11"
+default-build = false
+requires-features = ["wasi-tests"]
+sources = ["tests/wasi/p2_socket_contract.c"]
+compile = { private = { assertions = true } }
+
+[[tests]]
+name = "wasi-p2-host-denies-network"
+target = "wasi-p2-socket-contract"
+runner = ["python3", "-B", "../../tests/WasiFixtureRunner.py", "--require-version=49.0.3", "--runtime-argument=-S", "--runtime-argument=tcp=y", "--"]
+arguments = ["denied"]
+timeout-ms = 120000
+
+[[tests]]
+name = "wasi-p2-loopback-tcp"
+target = "wasi-p2-socket-contract"
+runner = ["python3", "-B", "../../tests/WasiFixtureRunner.py", "--require-version=49.0.3", "--runtime-argument=-S", "--runtime-argument=tcp=y", "--runtime-argument=-S", "--runtime-argument=inherit-network=y", "--"]
+arguments = ["loopback"]
+timeout-ms = 120000
+
 [[tests]]
 name = "wasi-host-denied"
 target = "wasi-cooperative-test"

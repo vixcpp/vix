@@ -198,5 +198,32 @@ class Qualification(unittest.TestCase):
             qualification.run_tests(self.root, "fixture", "debug", None, 1, 1, compiler="unscoped compiler")
 
 
+    def test_cross_qualification_builds_each_target_and_never_runs_target_programs(self):
+        rows = [dict(name="member::host", target="", kind="run"),
+                dict(name="member::first", target="member::program", kind="run"),
+                dict(name="member::repeat", target="member::program", kind="run"),
+                dict(name="member::negative", target="member::negative", kind="compile-fail")]
+        calls = []
+        def execute(arguments, directory, log, jobs=1, environment=None):
+            calls.append((arguments, environment))
+            log.write_text("fixture observation")
+            return json.dumps(dict(format=1, tests=rows)) if "--test-inventory=member::" in arguments else "artifact: /owned/published/module.wasm\n"
+        def built(directory, target, profile, jobs):
+            return dict(artifacts={target: "/current/" + target.split("::")[-1]})
+        with patch.object(qualification, "build", side_effect=built), \
+             patch.object(qualification, "execute", side_effect=execute), \
+             patch.object(qualification, "run_tests") as checks, \
+             patch.object(qualification, "resource_check", return_value=1):
+            qualification.compile_tests(self.root, "member::", "debug", "wasm32-wasip2",
+                                        "/target/c++", "/target/cc", self.root / "sysroot", 2)
+        self.assertEqual(len(calls), 2)
+        build = calls[1][0]
+        self.assertEqual(build[:3], ["/current/cli", "build", "member::program"])
+        self.assertEqual(build[-2:], ["--emit", "artifact"])
+        self.assertEqual(calls[1][1]["CXX"], "/target/c++")
+        checks.assert_called_once_with(self.root, "member::negative", "debug", None, 1, 2, "wasm32-wasip2",
+                                       self.root / "sysroot", "/target/c++", "/target/cc")
+
+
 if __name__ == "__main__":
     unittest.main()

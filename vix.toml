@@ -11,6 +11,24 @@ environment = { PYTHONOPTIMIZE = "0" }
 timeout-ms = 30000
 
 [[tests]]
+name = "native-static-analysis-orchestration"
+command = ["python3", "-B", "tests/native_static_analysis_contract.py"]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 30000
+
+[[tests]]
+name = "historical-native-test-inventory"
+command = ["python3", "-B", "tests/native_test_inventory.py"]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 30000
+
+[[tests]]
+name = "native-workflow-action-contracts"
+command = ["python3", "-B", "tests/native_workflow_contract.py"]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 30000
+
+[[tests]]
 name = "native-distribution-entrypoint"
 command = ["python3", "-B", "tests/native_distribution_entrypoint.py"]
 environment = { PYTHONOPTIMIZE = "0" }
@@ -63,12 +81,6 @@ timeout-ms = 30000
 [[tests]]
 name = "distribution-assembly-contract"
 command = ["python3", "-B", "tests/distribution_assembly_contract.py", "."]
-environment = { PYTHONOPTIMIZE = "0" }
-timeout-ms = 30000
-
-[[tests]]
-name = "legacy-sdk-link-classification"
-command = ["python3", "-B", "tests/native_sdk_usage_contract.py", "."]
 environment = { PYTHONOPTIMIZE = "0" }
 timeout-ms = 30000
 

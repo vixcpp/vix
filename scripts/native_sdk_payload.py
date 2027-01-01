@@ -29,7 +29,9 @@ def unique_object(pairs):
 
 
 def validate_official_sdk_api_path(name: str) -> None:
-    if name.lower().startswith(("include/vix/engine/", "include/vix/diagnostics/")):
+    parts = name.lower().split("/")
+    if parts[0] == "include" and any(parts[index] == "vix" and parts[index + 1] in ("engine", "diagnostics")
+                                    for index in range(1, len(parts) - 1)):
         raise ValueError("independent Engine or Diagnostics APIs cannot enter the official SDK")
 
 

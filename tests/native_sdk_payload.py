@@ -117,6 +117,7 @@ Standard='api'
         for name in ("../outside", "/absolute", "C:/outside", "include/../outside", "include/CON.h",
                      "include/name:stream", "include/back\\slash", ".vix/object", "notes/private",
                      "include/vix/engine/Engine.hpp", "include/vix/diagnostics/Diagnostics.hpp",
+                     "include/system/provider/vix/engine/Engine.hpp", "include/provider/vix/diagnostics/Diagnostics.hpp",
                      "bin/vix", payload.PROVENANCE):
             with self.subTest(name=name):
                 changed = copy.deepcopy(self.provenance)
