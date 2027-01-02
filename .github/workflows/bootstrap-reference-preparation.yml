@@ -177,7 +177,14 @@ jobs:
           -v "$GITHUB_WORKSPACE:/src:ro" \
           -v "$RUNNER_TEMP/reference-packages:/packages:ro" \
           -v "$RUNNER_TEMP/musl-reference:/work" \
+          -e VIX_REFERENCE_UID="$(id -u)" -e VIX_REFERENCE_GID="$(id -g)" \
           -e VIX_REFERENCE_ARCH -e VIX_SOURCE_REVISION alpine:3.21.3 sh -eu -c '
+            finish_reference() {
+              status=$?
+              chown -R "$VIX_REFERENCE_UID:$VIX_REFERENCE_GID" /work
+              exit "$status"
+            }
+            trap finish_reference EXIT
             apk add --no-cache build-base cmake ninja python3 git linux-headers
             git config --global --add safe.directory /src
             git -C /src submodule foreach --recursive '\''git config --global --add safe.directory "$(pwd -P)"'\''
