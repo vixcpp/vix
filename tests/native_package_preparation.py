@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -113,6 +114,25 @@ core="core"
         first = self.prepare(self.root / "first.tar")
         second = self.prepare(self.root / "second.tar")
         self.assertEqual(first["sha256"], second["sha256"])
+
+    def test_public_directory_alias_keeps_portable_target_and_complete_headers(self):
+        self.write("include/detail/value.hpp", "#pragma once\nint alias_value();\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Record target header directory")
+        object_id = subprocess.run(["git", "-C", str(self.repository), "hash-object", "-w", "--stdin"],
+            input=b"detail", stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+        self.git("update-index", "--add", "--cacheinfo", "120000," + object_id + ",include/alias")
+        self.git("commit", "-qm", "Record pinned public directory alias")
+        self.revision = self.git("rev-parse", "HEAD").decode().strip()
+        output = self.root / "alias.tar"
+        self.prepare(output)
+        with tarfile.open(output) as archive:
+            prefix = "sources/fixture/source-package/0.1.0/sources/include/"
+            alias = archive.getmember(prefix + "alias")
+            self.assertTrue(alias.issym())
+            self.assertEqual(alias.linkname, "detail")
+            self.assertEqual(archive.extractfile(prefix + "detail/value.hpp").read(),
+                             b"#pragma once\nint alias_value();\n")
 
     def test_existing_output_is_preserved(self):
         output = self.root / "existing.tar"

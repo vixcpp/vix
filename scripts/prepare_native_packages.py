@@ -178,7 +178,7 @@ def prepare_candidate(upstream: Path, inventory: dict, spec: dict, model: dict,
     required = {sources.source_path(name).as_posix() for name in model["sources"]}
     parents = {PurePosixPath(name).parent.as_posix() for name in required}
     matched = set()
-    aliases = []
+    aliases = {}
     repositories = {}
     for record in inventory["files"]:
         candidates = [owner for owner in owners.values() if below(record["path"], owner["relative"])]
@@ -200,7 +200,7 @@ def prepare_candidate(upstream: Path, inventory: dict, spec: dict, model: dict,
         if target.exists() or target.is_symlink() or not target.parent.resolve().is_relative_to(package_root.resolve()):
             raise ValueError("source package file collides or escapes its preparation root")
         if record["mode"] == "120000":
-            target.symlink_to(os.readlink(source)); aliases.append(target)
+            aliases[destination] = sources.portable_source_link_target(os.readlink(source))
         else:
             with source.open("rb") as original, target.open("xb") as copied:
                 size = 0
@@ -220,9 +220,7 @@ def prepare_candidate(upstream: Path, inventory: dict, spec: dict, model: dict,
         repositories[repository["path"]] = repository["revision"]
     if matched != required:
         raise ValueError("source package has missing declared compilation inputs")
-    for alias in aliases:
-        if not alias.resolve(strict=True).is_relative_to(package_root.resolve()):
-            raise ValueError("source package symlink escapes its prepared source closure")
+    sources.materialize_source_links(package_root, aliases, {record["path"] for record in records})
     sources.verify_sources(package_root, {"files": records})
     primary = owners[spec["primary-member"]]
     licenses = [item for item in records if PurePosixPath(item["path"]).parent.as_posix() == primary["destination"] and

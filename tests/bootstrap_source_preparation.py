@@ -191,14 +191,41 @@ class SourcePreparation(unittest.TestCase):
         (headers / "value.hpp").write_bytes(b"verified upstream header\n")
         nested = self.repository / "asio"
         nested.mkdir()
-        (nested / "include").symlink_to("../include", target_is_directory=True)
         self.commit()
-        source = self.root / "snapshot"
+        # Record the portable Git blob directly: the checkout's symlink spelling
+        # and privilege policy must not determine the committed source identity.
+        object_id = subprocess.run(["git", "-C", str(self.repository), "hash-object", "-w", "--stdin"],
+            input=b"../include", stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+        self.git("update-index", "--add", "--cacheinfo", "120000," + object_id + ",asio/include")
+        self.git("commit", "-qm", "Record portable directory link")
+        bundle = self.root / "bundle"
+        bundle.mkdir()
+        source = bundle / "sources"
         inventory = preparation.snapshot(self.repository, "HEAD", source)
         self.assertTrue((source / "asio/include").is_symlink())
         self.assertTrue((source / "asio/include").is_dir())
         self.assertEqual((source / "asio/include/value.hpp").read_bytes(), b"verified upstream header\n")
+        self.assertEqual(preparation.portable_source_link_target(os.readlink(source / "asio/include")), "../include")
         preparation.verify_sources(source, inventory)
+        archive = bundle / "sources.tar"
+        preparation.write_archive(bundle, inventory, ["sources/" + item["path"] for item in inventory["files"]], archive)
+        with tarfile.open(archive) as stream:
+            alias = stream.getmember("sources/asio/include")
+            self.assertTrue(alias.issym())
+            self.assertEqual(alias.linkname, "../include")
+        (source / "asio/include").unlink()
+        (source / "asio/include").symlink_to(preparation.native_source_link_target("../different"), target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "source content changed"):
+            preparation.verify_sources(source, inventory)
+
+    def test_native_link_separators_preserve_portable_blob_identity(self):
+        for value in ("../include", "../headers Ω/file.hpp", "folder/../target", "./same", "a//b"):
+            with self.subTest(value=value):
+                native = preparation.native_source_link_target(value, windows=True)
+                self.assertNotIn("/", native)
+                self.assertEqual(preparation.portable_source_link_target(native, windows=True), value)
+                self.assertEqual(preparation.native_source_link_target(value, windows=False), value)
+        self.assertNotEqual(preparation.portable_source_link_target("..\\different", windows=True), "../include")
 
     def test_link_types_use_the_complete_pinned_namespace(self):
         links = {"asio/include": "../include", "headers": "asio/include", "file": "headers/value.hpp"}

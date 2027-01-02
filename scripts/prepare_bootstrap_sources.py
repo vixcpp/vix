@@ -127,6 +127,36 @@ def source_link_directories(links: dict[str, str], files: set[str]) -> dict[str,
     return result
 
 
+def native_source_link_target(value: str, *, windows: bool | None = None) -> str:
+    """Use native separators for Windows relative reparse targets.
+
+    Git source link blobs retain portable forward slashes. Passing those slashes
+    directly to CreateSymbolicLinkW can create a link that cannot be resolved.
+    This is a reversible spelling conversion, not path normalization.
+    """
+    windows = os.name == "nt" if windows is None else windows
+    return value.replace("/", "\\") if windows else value
+
+
+def portable_source_link_target(value: str, *, windows: bool | None = None) -> str:
+    """Recover Git/archive spelling before checking the original blob digest."""
+    windows = os.name == "nt" if windows is None else windows
+    return value.replace("\\", "/") if windows else value
+
+
+def materialize_source_links(destination: Path, aliases: dict[str, str], files: set[str]) -> None:
+    """Publish aliases after their complete pinned namespace is available."""
+    source = destination.resolve(strict=True)
+    kinds = source_link_directories(aliases, files)
+    for name, link in aliases.items():
+        destination.joinpath(*source_path(name).parts).symlink_to(
+            native_source_link_target(link), target_is_directory=kinds[name])
+    for name in aliases:
+        alias = destination.joinpath(*source_path(name).parts)
+        if not alias.resolve(strict=True).is_relative_to(source):
+            raise ValueError("committed source symlink escapes its source closure")
+
+
 def snapshot(repository: Path, revision: str, destination: Path,
              selected: set[str] | None = None) -> dict:
     """Read pinned objects, optionally projecting an exact set of file paths.
@@ -229,13 +259,7 @@ def snapshot(repository: Path, revision: str, destination: Path,
 
     destination.mkdir()
     visit(repository.resolve(), revision, destination, PurePosixPath("."))
-    kinds = source_link_directories(aliases, {record["path"] for record in records})
-    for name, link in aliases.items():
-        destination.joinpath(*source_path(name).parts).symlink_to(link, target_is_directory=kinds[name])
-    for name in aliases:
-        alias = destination.joinpath(*source_path(name).parts)
-        if not alias.resolve(strict=True).is_relative_to(source):
-            raise ValueError("committed source symlink escapes its source closure")
+    materialize_source_links(destination, aliases, {record["path"] for record in records})
     if selected is not None and selected != {record["path"] for record in records}:
         raise ValueError("selected source inventory contains missing committed files")
     return {"format": 1, "revision": revision, "bytes": total,
@@ -251,7 +275,7 @@ def verify_sources(source: Path, inventory: dict) -> None:
         if mode == "120000":
             if not stat.S_ISLNK(observed.st_mode):
                 raise ValueError(f"source symlink replaced: {record['path']}")
-            value = os.readlink(file).encode("utf-8")
+            value = portable_source_link_target(os.readlink(file)).encode("utf-8")
             identity = hashlib.sha256(value).hexdigest()
         else:
             if not stat.S_ISREG(observed.st_mode):
@@ -404,6 +428,7 @@ def write_archive(bundle: Path, inventory: dict, members: list[str], archive: Pa
                     stream.addfile(info, reader)
                 observed = reader.hash.hexdigest()
             elif info.issym() and record["mode"] == "120000":
+                info.linkname = portable_source_link_target(info.linkname)
                 observed = hashlib.sha256(info.linkname.encode("utf-8")).hexdigest()
                 stream.addfile(info)
             else:
