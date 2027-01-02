@@ -78,6 +78,32 @@ class Qualification(unittest.TestCase):
                  self.assertRaisesRegex(ValueError, reason):
                 qualification.build(self.root, "app", "debug", 1)
 
+    def test_current_seed_is_owned_and_unchanged_during_qualification(self):
+        seed = self.source / ".vix/build/context/backend/vix-seed"
+        seed.parent.mkdir(parents=True)
+        seed.write_bytes(b"current Seed artifact fixture")
+        program = seed.with_name("program")
+        program.write_bytes(b"published program fixture")
+        def execute(arguments, directory, log, jobs):
+            self.assertEqual(arguments[0], seed)
+            log.write_text("owned current Seed observation")
+            return f"Artifact [app]: {program}\nTasks executed: 0\n"
+        with patch.object(qualification, "execute", side_effect=execute), \
+             patch.object(qualification, "resource_check", return_value=1):
+            result = qualification.build(self.root, "app", "release", 1, frontend=seed)
+        self.assertEqual(result["frontend_sha256"], hashlib.sha256(seed.read_bytes()).hexdigest())
+        with self.assertRaisesRegex(ValueError, "current artifact"), patch.object(qualification, "execute") as executed:
+            qualification.build(self.root, "app", "release", 1, frontend=self.seed)
+        executed.assert_not_called()
+        def mutate(arguments, directory, log, jobs):
+            output = execute(arguments, directory, log, jobs)
+            seed.write_bytes(b"replaced during execution")
+            return output
+        with patch.object(qualification, "execute", side_effect=mutate), \
+             patch.object(qualification, "resource_check", return_value=1), \
+             self.assertRaisesRegex(ValueError, "changed during execution"):
+            qualification.build(self.root, "app", "release", 1, frontend=seed)
+
     def test_invalid_projection_cannot_partially_replace_manifests(self):
         path = self.source / "vix.toml"
         path.write_text("original declaration")

@@ -132,8 +132,14 @@ def context(directory: Path) -> tuple[Path, Path]:
     return directory / "sources", seed
 
 
-def build(directory: Path, target: str, profile: str, jobs: int) -> dict:
+def build(directory: Path, target: str, profile: str, jobs: int, *, frontend: Path | None = None) -> dict:
     source, seed = context(directory)
+    frontend_identity = None
+    if frontend is not None:
+        seed = frontend.resolve(strict=True)
+        if not seed.is_relative_to((source / ".vix").resolve(strict=True)):
+            raise ValueError("qualification build frontend must be a current artifact of this isolated native workspace")
+        frontend_identity = sources.digest(seed)
     jobs = resource_check(jobs)
     with tempfile.TemporaryDirectory(prefix=".native-build-", dir=directory) as temporary:
         log = Path(temporary) / "build.log"
@@ -142,6 +148,8 @@ def build(directory: Path, target: str, profile: str, jobs: int) -> dict:
         name = hashlib.sha256((target + "/" + profile).encode()).hexdigest()
         try:
             text = execute([seed, source, "--target", target, "--profile", profile, "--jobs", jobs], directory, log, jobs)
+            if frontend_identity is not None and sources.digest(seed) != frontend_identity:
+                raise ValueError("qualification build frontend changed during execution")
         finally:
             if log.is_file():
                 shutil.copyfile(log, evidence / (name + ".log"))
@@ -159,6 +167,8 @@ def build(directory: Path, target: str, profile: str, jobs: int) -> dict:
         if match is None:
             raise ValueError("native build did not return complete task statistics")
         result = dict(format=1, target=target, profile=profile, artifacts=artifacts, tasks=int(match[1]))
+        if frontend_identity is not None:
+            result.update(frontend=str(seed), frontend_sha256=frontend_identity)
         sources.write_json(evidence / (name + ".json"), result)
         return result
 
