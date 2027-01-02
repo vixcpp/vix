@@ -2,16 +2,16 @@
   "declared_host": "linux-x86_64",
   "files": {
     "launcher-linux-x86_64-gcc13.recipe": {
-      "bytes": 241074,
-      "sha256": "249267b9732baf0e807713172cf224760e2825673627b5f92e310ba730315b8c"
+      "bytes": 216783,
+      "sha256": "c22d9c112e343c88eb54581e9bde0fbcabb36973c32b00770e5f28b1d8433bbf"
     },
     "seed-linux-x86_64-gcc13.recipe": {
-      "bytes": 534802,
-      "sha256": "61260b7f1e4ea760f05fc09491019cf1172511fac9e45cdf8d8f52b2b023b945"
+      "bytes": 512299,
+      "sha256": "f3cc29e73f45be19699767e2c4db61107a768afb6aaff0b5061973c32b89ed51"
     },
     "stage0-linux-x86_64-gcc13.sh": {
       "bytes": 89834,
-      "sha256": "67b88084748d569fb2b484774ce503f4c09bb697d67b27cad29774e57d524bfe"
+      "sha256": "24c5215060dfab879f7b02f0f93bbc80e33e1add156907be295620e9d0b7684b"
     }
   },
   "format": 1,
@@ -19,11 +19,11 @@
   "repositories": [
     {
       "path": ".",
-      "revision": "64acafe9b816458adfc9815b712fd8abff7df997"
+      "revision": "22c6c74cdcbf5e87c6d645519e8a2f3ae784d9f4"
     },
     {
       "path": "modules/async",
-      "revision": "e1ca2bbe3d3c6c01c73204ad86b069c1dd0d0cd4"
+      "revision": "078982c850456df6adfd59f80eabff208600629c"
     },
     {
       "path": "modules/async/third_party/asio",
@@ -31,54 +31,54 @@
     },
     {
       "path": "modules/cli",
-      "revision": "cd3640aa2fd05c133c704ef344e80bec09becef9"
+      "revision": "a746bc20561f41fb40425bb65392260394d1c119"
     },
     {
       "path": "modules/core",
-      "revision": "28d9aba1a8f76ecb82bd0deab01358d5427bca43"
+      "revision": "b3a8c817c35eac120a2337b54933b0fec77c84b8"
     },
     {
       "path": "modules/crypto",
-      "revision": "d44d5189ff88f4a52ed3474e76093aeb3fe36fad"
+      "revision": "783dd9d0f8d1a072a93be423bd99e9ebd41dea24"
     },
     {
       "path": "modules/engine",
-      "revision": "28acdc633c051579fa8bde512ba83d116d3e2634"
+      "revision": "74dde95ae737b3b47bd6bf1d4a33e3ac9ddea5ff"
     },
     {
       "path": "modules/env",
-      "revision": "3a5256a718240c98d8e8796f221ac9e7ef74f16d"
+      "revision": "c50843573ca4321afc536e2d73c7bf08b70cbbab"
     },
     {
       "path": "modules/error",
-      "revision": "6f5ff76a60f8d6dc13dec135e3cbd7dc43b6fb58"
+      "revision": "65ad74f9ceb38a2e5c9f837e790f8d528b2b8489"
     },
     {
       "path": "modules/io",
-      "revision": "0e7b8fb73fb361552a5c502701c9f4a0fd90d483"
+      "revision": "9a614d8b3ac4a08e0bcbe0059992a3d293305c93"
     },
     {
       "path": "modules/json",
-      "revision": "6bae62997cb53facfddb356d79acb2c908cc129f"
+      "revision": "7f62ef1c9b70051c90b05e69f556bfce60ab7cf7"
     },
     {
       "path": "modules/log",
-      "revision": "ad22ccc728d17ddef56902ed912040b93796a6c2"
+      "revision": "365094d056f13a2f83d7e1e36ef44bad24a2a6b0"
     },
     {
       "path": "modules/path",
-      "revision": "f01966787eb4596fe559dc80ad0fbc12a14d980a"
+      "revision": "26640201463aabf4960f7a167bfe8f17624b297d"
     },
     {
       "path": "modules/requests",
-      "revision": "8cad5430b112bfe315d7cef4488b91340db585d1"
+      "revision": "6b5042f8e30c56bf96debece1599dcfd51f65ac1"
     },
     {
       "path": "modules/template",
-      "revision": "46dc1e3bf62f79a59ffbc3bd94aeed9472999bfc"
+      "revision": "7d210243403e7f6cd350dac74efe6c37bcd163ca"
     }
   ],
-  "revision": "64acafe9b816458adfc9815b712fd8abff7df997",
+  "revision": "22c6c74cdcbf5e87c6d645519e8a2f3ae784d9f4",
   "root_order": [
     "system"
   ],
