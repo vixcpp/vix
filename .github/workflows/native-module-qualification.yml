@@ -92,7 +92,7 @@ jobs:
           set -euo pipefail
           brew install cmake ninja nlohmann-json
       - uses: ./.github/actions/cli-qualification-prerequisites
-        if: inputs.full-cli-contracts
+        if: runner.os == 'Linux' && (inputs.full-cli-contracts || inputs.member == 'engine')
       - id: integration
         name: Bind the exact module revision into the native workspace
         shell: bash

@@ -34,7 +34,7 @@ runs:
         # their final symlink would change the driver's selected operation.
         llvm_bin = pathlib.Path(clang).resolve(strict=True).parent
         llvm_path = str(llvm_bin) + os.pathsep + os.environ.get('PATH', '')
-        llvm_programs = {'clang++', 'ld64.lld', 'llvm-ar', 'wasm-ld'}
+        llvm_programs = {'clang++', 'ld64.lld', 'llvm-ar', 'wasm-ld', 'lld-link', 'llvm-lib'}
         programs = {
             'VIX_CLI_TEST_FOREIGN_CLANG': 'clang++',
             'VIX_CLI_TEST_APPLE_LINKER': 'ld64.lld',
@@ -45,6 +45,20 @@ runs:
             'VIX_CLI_TEST_CROSS_C': 'aarch64-linux-gnu-gcc',
             'VIX_CLI_TEST_CROSS_AR': 'aarch64-linux-gnu-ar',
             'VIX_CLI_TEST_HOST_CXX': 'g++',
+            'VIX_ENGINE_TEST_FOREIGN_CLANG': 'clang++',
+            'VIX_ENGINE_TEST_WASI_COMPILER': 'clang++',
+            'VIX_ENGINE_TEST_WASI_LINKER': 'wasm-ld',
+            'VIX_ENGINE_TEST_WASI_ARCHIVER': 'llvm-ar',
+            'VIX_ENGINE_TEST_APPLE_COMPILER': 'clang++',
+            'VIX_ENGINE_TEST_APPLE_LINKER': 'ld64.lld',
+            'VIX_ENGINE_TEST_APPLE_ARCHIVER': 'llvm-ar',
+            'VIX_ENGINE_TEST_CLANG': 'clang++',
+            'VIX_ENGINE_TEST_LLD_LINK': 'lld-link',
+            'VIX_ENGINE_TEST_LLVM_LIB': 'llvm-lib',
+            'VIX_ENGINE_TEST_CROSS_CXX': 'aarch64-linux-gnu-g++',
+            'VIX_ENGINE_TEST_CROSS_C': 'aarch64-linux-gnu-gcc',
+            'VIX_ENGINE_TEST_CROSS_AR': 'aarch64-linux-gnu-ar',
+            'VIX_ENGINE_TEST_HOST': 'g++',
         }
         values = {}
         for name, program in programs.items():

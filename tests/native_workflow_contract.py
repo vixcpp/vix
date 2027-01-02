@@ -110,6 +110,8 @@ class ActionBoundaries(unittest.TestCase):
             path.chmod(0o755)
         (llvm / "clang++").symlink_to("clang")
         (llvm / "ld64.lld").symlink_to("lld")
+        (llvm / "lld-link").symlink_to("lld")
+        (llvm / "llvm-lib").symlink_to("llvm-ar")
         (tools / "clang++").symlink_to(llvm / "clang++")
         for name in ("g++", "aarch64-linux-gnu-g++", "aarch64-linux-gnu-gcc", "aarch64-linux-gnu-ar"):
             path = tools / name
@@ -129,13 +131,17 @@ class ActionBoundaries(unittest.TestCase):
             exec(action_python("cli-qualification-prerequisites"), {"__name__": "__action_contract__"})
         execute.assert_not_called()
         lines = self.environment.read_text().splitlines()
-        self.assertEqual(len(lines), 11)
+        self.assertEqual(len(lines), 25)
         values = dict(line.split("=", 1) for line in lines)
         self.assertEqual(values["VIX_CLI_TEST_APPLE_LINKER"], str(llvm / "ld64.lld"))
         self.assertEqual(values["VIX_CLI_TEST_FOREIGN_CLANG"], str(llvm / "clang++"))
         self.assertEqual(values["VIX_CLI_TEST_HOST_CXX"], str(tools / "g++"))
         self.assertEqual(values["VIX_CLI_TEST_ANDROID_TOOLCHAIN"], str(ndk))
         self.assertEqual(values["VIX_ENGINE_TEST_ANDROID_TOOLCHAIN"], str(ndk))
+        self.assertEqual(values["VIX_ENGINE_TEST_APPLE_LINKER"], str(llvm / "ld64.lld"))
+        self.assertEqual(values["VIX_ENGINE_TEST_LLD_LINK"], str(llvm / "lld-link"))
+        self.assertEqual(values["VIX_ENGINE_TEST_LLVM_LIB"], str(llvm / "llvm-lib"))
+        self.assertEqual(values["VIX_ENGINE_TEST_WASI_COMPILER"], str(llvm / "clang++"))
         self.assertNotIn("\\n", self.environment.read_text())
 
     @unittest.skipIf(os.name == "nt", "Linux prerequisite action uses executable symlink aliases")
