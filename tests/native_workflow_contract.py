@@ -13,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import native_qualification as native
+import prepare_native_packages
 
 
 def action_python(name):
@@ -52,6 +53,26 @@ class ActionBoundaries(unittest.TestCase):
              patch.object(subprocess, "run") as execute:
             exec(action_python("native-workspace"), {"__name__": "__action_contract__"})
         return execute
+
+    def test_reference_preparation_uses_root_revision_in_a_module_workflow(self):
+        path = ROOT / ".github/workflows/bootstrap-reference-preparation.yml"
+        lines = path.read_text().splitlines()
+        step = next(i for i, line in enumerate(lines) if "- name: Prepare pinned source consumers" in line)
+        start = next(i for i in range(step, len(lines)) if lines[i].strip() == "python3 -B - <<'PY'")
+        indent = len(lines[start]) - len(lines[start].lstrip())
+        end = next(i for i in range(start + 1, len(lines)) if lines[i] == " " * indent + "PY")
+        code = "\n".join(line[indent:] for line in lines[start + 1:end])
+        root_revision, caller_revision = "a" * 40, "b" * 40
+        metadata = dict(revision=root_revision, sha256="c" * 64)
+        with patch.dict(os.environ, dict(GITHUB_WORKSPACE=str(self.repository),
+                GITHUB_REPOSITORY="vixcpp/engine", GITHUB_SHA=caller_revision,
+                VIX_SOURCE_REVISION=root_revision, RUNNER_TEMP=str(self.root))), \
+             patch.object(native, "build", return_value={"artifacts": {"cli::package-source-tool": str(self.root / "tool")}}), \
+             patch.object(prepare_native_packages, "prepare", return_value=metadata) as prepare:
+            exec(compile(code, str(path), "exec"), {"__name__": "__reference_preparation_contract__"})
+        self.assertEqual(prepare.call_args.args[:2], (self.repository, root_revision))
+        self.assertNotEqual(prepare.call_args.args[1], caller_revision)
+        self.assertEqual(json.loads((self.root / "reference-packages/packages-identity.json").read_text()), metadata)
 
     def test_workspace_keeps_literal_roots_and_line_oriented_outputs(self):
         execute = self.workspace()

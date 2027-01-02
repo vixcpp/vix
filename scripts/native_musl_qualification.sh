@@ -49,7 +49,7 @@ vix_provider_jobs=$(python3 -B -c 'import sys; sys.path.insert(0,"/src/scripts")
 )
 python3 -B /src/scripts/native_qualification.py prepare \
   --repository /src --revision "$(git -C /src rev-parse HEAD)" \
-  --reference "$reference" --tool-root system=/usr \
+  --reference "$reference" --tool-root system=/usr --tool-root runtime=/lib \
   --openssl /work/openssl-provider --output /work/qualification
 for profile in debug release; do
   for pattern in $patterns; do
