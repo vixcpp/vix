@@ -185,6 +185,36 @@ class SourcePreparation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "executable mode changed"):
             preparation.verify_sources(source, inventory)
 
+    def test_pinned_directory_alias_retains_directory_type(self):
+        headers = self.repository / "include"
+        headers.mkdir()
+        (headers / "value.hpp").write_bytes(b"verified upstream header\n")
+        nested = self.repository / "asio"
+        nested.mkdir()
+        (nested / "include").symlink_to("../include", target_is_directory=True)
+        self.commit()
+        source = self.root / "snapshot"
+        inventory = preparation.snapshot(self.repository, "HEAD", source)
+        self.assertTrue((source / "asio/include").is_symlink())
+        self.assertTrue((source / "asio/include").is_dir())
+        self.assertEqual((source / "asio/include/value.hpp").read_bytes(), b"verified upstream header\n")
+        preparation.verify_sources(source, inventory)
+
+    def test_link_types_use_the_complete_pinned_namespace(self):
+        links = {"asio/include": "../include", "headers": "asio/include", "file": "headers/value.hpp"}
+        files = {*links, "include/value.hpp"}
+        self.assertEqual(preparation.source_link_directories(links, files),
+                         {"asio/include": True, "headers": True, "file": False})
+        for links, files, reason in [
+            ({"alias": "../outside"}, {"alias"}, "escapes"),
+            ({"alias": "missing"}, {"alias"}, "missing"),
+            ({"alias": "file/../file"}, {"alias", "file"}, "non-directory"),
+            ({"a": "b", "b": "a"}, {"a", "b"}, "cyclic"),
+            ({"alias": "."}, {"alias", "alias/child"}, "collides"),
+        ]:
+            with self.subTest(links=links), self.assertRaisesRegex(ValueError, reason):
+                preparation.source_link_directories(links, files)
+
     @unittest.skipIf(os.name == "nt", "symlink creation requires additional Windows privilege")
     def test_escaping_symlink_is_rejected(self):
         (self.repository / "outside").symlink_to("../official-source.tar.gz")

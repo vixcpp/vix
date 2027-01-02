@@ -10,6 +10,7 @@ it does not execute this script. No source or toolchain is downloaded.
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import hashlib
 import json
 import os
@@ -82,6 +83,50 @@ def digest(path: Path, expected_bytes: int | None = None) -> str:
         return identity.hexdigest()
 
 
+def source_link_directories(links: dict[str, str], files: set[str]) -> dict[str, bool]:
+    """Resolve link types from the complete pinned namespace, not host paths.
+
+    Windows requires the directory flag even for a not-yet-created target.
+    Bound expansion and reject missing, escaping or cyclic targets before any
+    link is published. Git's original relative link bytes remain unchanged.
+    """
+    directories = {""}
+    for name in files:
+        directories.update(parent.as_posix() for parent in PurePosixPath(name).parents
+                           if parent.as_posix() != ".")
+    if links.keys() & directories:
+        raise ValueError("source symlink collides with a declared directory")
+    result = {}
+    for name, target in links.items():
+        pending = deque((*PurePosixPath(name).parent.parts, *PurePosixPath(target).parts))
+        resolved: list[str] = []
+        expansions = 0
+        while pending:
+            part = pending.popleft()
+            if part == ".":
+                continue
+            if part == "..":
+                if not resolved:
+                    raise ValueError("committed source symlink escapes its source closure")
+                resolved.pop()
+                continue
+            resolved.append(part)
+            current = "/".join(resolved)
+            if current in links:
+                expansions += 1
+                if expansions > 128:
+                    raise ValueError("committed source symlink is cyclic or exceeds its expansion limit")
+                resolved.pop()
+                pending.extendleft(reversed(PurePosixPath(links[current]).parts))
+            elif pending and current not in directories:
+                raise ValueError("committed source symlink traverses a missing or non-directory input")
+        final = "/".join(resolved)
+        if final not in directories and final not in files:
+            raise ValueError("committed source symlink target is missing")
+        result[name] = final in directories
+    return result
+
+
 def snapshot(repository: Path, revision: str, destination: Path,
              selected: set[str] | None = None) -> dict:
     """Read pinned objects, optionally projecting an exact set of file paths.
@@ -93,7 +138,7 @@ def snapshot(repository: Path, revision: str, destination: Path,
                    revision + "^{commit}").decode("ascii").strip()
     records: list[dict] = []
     repositories: list[dict] = []
-    aliases: list[Path] = []
+    aliases: dict[str, str] = {}
     total = 0
     source = destination.resolve()
     if selected is not None:
@@ -161,10 +206,11 @@ def snapshot(repository: Path, revision: str, destination: Path,
                         raise ValueError("incomplete committed source object")
                     if mode == "120000":
                         link = value.decode("utf-8")
-                        if Path(link).is_absolute() or "\\" in link or re.match(r"^[A-Za-z]:", link):
+                        if (not link or len(link) > 4096 or PurePosixPath(link).is_absolute() or
+                                "\\" in link or re.match(r"^[A-Za-z]:", link) or
+                                any(ord(character) < 32 or ord(character) == 127 for character in link)):
                             raise ValueError(f"absolute or nonportable source symlink: {relative}")
-                        output.symlink_to(link)
-                        aliases.append(output)
+                        aliases[relative.as_posix()] = link
                     else:
                         output.write_bytes(value)
                         output.chmod(0o755 if mode == "100755" else 0o644)
@@ -183,7 +229,11 @@ def snapshot(repository: Path, revision: str, destination: Path,
 
     destination.mkdir()
     visit(repository.resolve(), revision, destination, PurePosixPath("."))
-    for alias in aliases:
+    kinds = source_link_directories(aliases, {record["path"] for record in records})
+    for name, link in aliases.items():
+        destination.joinpath(*source_path(name).parts).symlink_to(link, target_is_directory=kinds[name])
+    for name in aliases:
+        alias = destination.joinpath(*source_path(name).parts)
         if not alias.resolve(strict=True).is_relative_to(source):
             raise ValueError("committed source symlink escapes its source closure")
     if selected is not None and selected != {record["path"] for record in records}:
