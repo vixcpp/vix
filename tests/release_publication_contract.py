@@ -10,6 +10,7 @@ import re
 import sys
 import tarfile
 import tempfile
+import tomllib
 import zipfile
 
 
@@ -40,6 +41,13 @@ def main() -> None:
     root = Path(sys.argv[1]).resolve()
     version = (root / 'VERSION').read_text(encoding='ascii').strip()
     assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version), 'release version is absent or invalid'
+    with (root / 'modules/cli/vix.toml').open('rb') as stream:
+        cli_manifest = tomllib.load(stream)
+    versions = [header['values']['VIX_CLI_VERSION']
+                for target in cli_manifest['targets']
+                for header in target.get('configured-headers', [])
+                if 'VIX_CLI_VERSION' in header.get('values', {})]
+    assert versions == [version], 'native CLI source version differs from the release authority'
     notes = root / '.github/release-notes' / f'v{version}.md'
     assert notes.is_file(), f'release notes are absent: {notes}'
     publication = (root / 'scripts/publish_complete_release.sh').read_text()

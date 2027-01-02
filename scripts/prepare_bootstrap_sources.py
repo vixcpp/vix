@@ -365,9 +365,8 @@ def write_archive(bundle: Path, inventory: dict, members: list[str], archive: Pa
 def prepare(repository: Path, revision: str, output: Path, seed: Path,
             openssl: Path, roots: list[str], variant: str, jobs: int,
             version: str | None = None) -> Path:
-    # This is a bounded release identity label, not another native manifest
-    # version parser. Release qualification must match it to the binary set.
-    # Unversioned bootstrap preparation remains compatible with earlier callers.
+    # Bind a release label to the committed source authority. Unversioned
+    # engineering bootstrap preparation remains compatible with earlier callers.
     if version is not None and (not isinstance(version, str) or len(version) > 128 or
             not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?", version)):
         raise ValueError("source distribution version must be a bounded release identity")
@@ -386,6 +385,11 @@ def prepare(repository: Path, revision: str, output: Path, seed: Path,
         bundle.mkdir()
         source, metadata = bundle / "sources", bundle / "bootstrap"
         inventory = snapshot(repository, revision, source)
+        if version is not None:
+            authority = source / "VERSION"
+            if (authority.is_symlink() or not authority.is_file() or authority.stat().st_size > 256 or
+                    authority.read_text(encoding="ascii").strip() != version):
+                raise ValueError("source distribution version differs from its committed VERSION authority")
         metadata.mkdir()
         write_json(metadata / "source-inventory.json", inventory)
         dependency = copy_openssl_archive(source, openssl, bundle / "dependencies/openssl.tar.gz")

@@ -215,6 +215,8 @@ class SourcePreparation(unittest.TestCase):
 
     def test_source_release_identity_is_bound_inside_and_outside_archive(self):
         for version in ("3.0.2-dev.architecture-local", "3.1.0"):
+            (self.repository / "VERSION").write_text(version + "\n", encoding="ascii")
+            self.commit()
             output = self.root / version
             with patch.object(preparation, "run_seed", side_effect=self.export_fixture):
                 archive = self.prepare(output, version)
@@ -225,6 +227,21 @@ class SourcePreparation(unittest.TestCase):
                 manifest = json.load(stream.extractfile("bootstrap/source-bundle.json"))
             self.assertEqual(manifest["version"], version)
             self.assertEqual(manifest["revision"], identity["revision"])
+
+    def test_release_identity_rejects_missing_stale_or_uncommitted_authority(self):
+        authority = self.repository / "VERSION"
+        for committed, working in ((None, None), ("3.0.2", "3.1.0")):
+            if committed is not None:
+                authority.write_text(committed + "\n", encoding="ascii")
+                self.commit()
+                authority.write_text(working + "\n", encoding="ascii")
+            output = self.root / "mismatching-version"
+            with patch.object(preparation, "run_seed") as exporter:
+                with self.assertRaisesRegex(ValueError, "committed VERSION authority"):
+                    self.prepare(output, "3.1.0")
+                exporter.assert_not_called()
+            self.assertFalse(output.exists())
+        self.assertEqual(authority.read_text(), "3.1.0\n")
 
     def test_invalid_source_release_identity_does_not_execute_or_publish(self):
         for version in ("", "../version", "3.1.0\nother", "3.1.0-", "3.1.0." + "a" * 128, True):
