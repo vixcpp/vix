@@ -1,0 +1,86 @@
+{
+  "declared_host": "linux-aarch64",
+  "files": {
+    "launcher-linux-aarch64-gcc13.recipe": {
+      "bytes": 217424,
+      "sha256": "dfc9f0803e9b43951fe58d8b424bfd9ffd90319389bf370ac59bca80cdbde59e"
+    },
+    "seed-linux-aarch64-gcc13.recipe": {
+      "bytes": 513938,
+      "sha256": "e807a5b11333343c6fda56da787ac79f511a861db043a3aa2e921f9836362dd5"
+    },
+    "stage0-linux-aarch64-gcc13.sh": {
+      "bytes": 89996,
+      "sha256": "5e31b69a7b34ae6e9ae6a53145063a38b3d8e5365fcf29aee52bc0fb8269e6e9"
+    }
+  },
+  "format": 1,
+  "manifest_format": 2,
+  "repositories": [
+    {
+      "path": ".",
+      "revision": "39e1bc244feb3914b8d40d4f7ab099197b426327"
+    },
+    {
+      "path": "modules/async",
+      "revision": "078982c850456df6adfd59f80eabff208600629c"
+    },
+    {
+      "path": "modules/async/third_party/asio",
+      "revision": "bd500f0a018db9a845ebaaed5c0318343ae9f497"
+    },
+    {
+      "path": "modules/cli",
+      "revision": "bacb43106c499924e24a8af00391854905b90342"
+    },
+    {
+      "path": "modules/core",
+      "revision": "b3a8c817c35eac120a2337b54933b0fec77c84b8"
+    },
+    {
+      "path": "modules/crypto",
+      "revision": "783dd9d0f8d1a072a93be423bd99e9ebd41dea24"
+    },
+    {
+      "path": "modules/engine",
+      "revision": "f450fdc98501f40903129b31ffe1627aeb3a43a1"
+    },
+    {
+      "path": "modules/env",
+      "revision": "c50843573ca4321afc536e2d73c7bf08b70cbbab"
+    },
+    {
+      "path": "modules/error",
+      "revision": "65ad74f9ceb38a2e5c9f837e790f8d528b2b8489"
+    },
+    {
+      "path": "modules/io",
+      "revision": "9a614d8b3ac4a08e0bcbe0059992a3d293305c93"
+    },
+    {
+      "path": "modules/json",
+      "revision": "7f62ef1c9b70051c90b05e69f556bfce60ab7cf7"
+    },
+    {
+      "path": "modules/log",
+      "revision": "365094d056f13a2f83d7e1e36ef44bad24a2a6b0"
+    },
+    {
+      "path": "modules/path",
+      "revision": "26640201463aabf4960f7a167bfe8f17624b297d"
+    },
+    {
+      "path": "modules/requests",
+      "revision": "6b5042f8e30c56bf96debece1599dcfd51f65ac1"
+    },
+    {
+      "path": "modules/template",
+      "revision": "7d210243403e7f6cd350dac74efe6c37bcd163ca"
+    }
+  ],
+  "revision": "39e1bc244feb3914b8d40d4f7ab099197b426327",
+  "root_order": [
+    "system"
+  ],
+  "variant": "linux-aarch64-gcc13"
+}
