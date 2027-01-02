@@ -7,6 +7,7 @@ external source-package and installed-consumer compatibility checks below.
 """
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,44 +21,89 @@ import tomllib
 import native_qualification as native
 import prepare_native_packages as packages
 
+PACKAGE_RECIPES = tuple("packages/" + name + "/prepare.toml" for name in ("error", "path", "env", "json")) + \
+    tuple("modules/engine/packages/" + name + "/prepare.toml" for name in ("diagnostics", "engine"))
 
-def qualify(directory: Path, repository: Path, member: str, cmake: Path, profile: str, jobs: int):
-    directory = directory.resolve(strict=True)
-    source, _ = native.context(directory)
-    metadata = native.bounded_json(directory / "qualification.json")
-    cmake = cmake.resolve(strict=True)
-    recipes = ["packages/" + name + "/prepare.toml" for name in ("error", "path", "env", "json")]
-    recipes += ["modules/engine/packages/" + name + "/prepare.toml" for name in ("diagnostics", "engine")]
-    if member not in ("error", "path", "env", "json", "engine", "diagnostics"):
-        raise ValueError("source package qualification requires a declared package recipe")
-    tool = native.build(directory, "cli::package-source-tool", "release", jobs)["artifacts"]["cli::package-source-tool"]
-    work = Path(tempfile.mkdtemp(prefix="external-source-packages-", dir=directory / "evidence"))
-    archive = work / "packages.tar"
-    prepared = packages.prepare(repository, metadata["revision"], Path(tool), recipes, archive)
-    extracted = work / "sources"
-    with tarfile.open(archive) as stream:
-        members = stream.getmembers()
-        if len(members) > packages.sources.MAX_FILES or sum(entry.size for entry in members) > packages.sources.MAX_SOURCE_BYTES:
-            raise ValueError("source package transport exceeds its resource budget")
-        for entry in members:
-            target = extracted.joinpath(*packages.sources.source_path(entry.name).parts)
-            if entry.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-            elif entry.isfile():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with stream.extractfile(entry) as data, target.open("xb") as output:
-                    shutil.copyfileobj(data, output)
-                target.chmod(0o755 if entry.mode & 0o111 else 0o644)
-            else:
-                raise ValueError("source package transport contains an unsupported entry")
-    summary = native.bounded_json(extracted / "packages.json")
-    if native.sources.digest(archive) != prepared["sha256"]:
-        raise ValueError("source package transport changed during extraction")
-    native.sources.verify_sources(extracted, summary)
-    roots = {record["package"]["name"]: extracted / record["path"] for record in summary["packages"]}
+
+def extract_candidates(archive: Path, expected_sha256: str, output: Path, expected_revision=None):
+    """Validate one prepared transport before exposing its external consumers."""
+    import re
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+        raise ValueError("source package transport requires its explicit SHA-256")
+    archive = archive.resolve(strict=True)
+    output = output.absolute()
+    if output.exists() or output.is_symlink():
+        raise ValueError("source candidate extraction requires a new output directory")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".source-consumer-", dir=output.parent) as temporary:
+        stage = Path(temporary)
+        snapshot = stage / "verified.tar"
+        identity, total = hashlib.sha256(), 0
+        with archive.open("rb") as stream, snapshot.open("xb") as copied:
+            while data := stream.read(65536):
+                total += len(data)
+                if total > packages.sources.MAX_SOURCE_BYTES + 64 * 1024 * 1024:
+                    raise ValueError("source package transport exceeds its byte budget")
+                identity.update(data)
+                copied.write(data)
+        if identity.hexdigest() != expected_sha256:
+            raise ValueError("source package transport SHA-256 differs")
+        extracted = stage / "sources"
+        extracted.mkdir()
+        try:
+            archive_stream = tarfile.open(snapshot, "r:")
+        except tarfile.TarError as error:
+            raise ValueError("source package transport is not a valid tar archive") from error
+        with archive_stream as stream:
+            count, payload = 0, 0
+            for entry in stream:
+                count += 1
+                payload += entry.size
+                if count > packages.sources.MAX_FILES or entry.size < 0 or entry.size > packages.sources.MAX_FILE_BYTES or payload > packages.sources.MAX_SOURCE_BYTES:
+                    raise ValueError("source package transport exceeds its resource budget")
+                target = extracted.joinpath(*packages.sources.source_path(entry.name).parts)
+                if entry.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                elif entry.isfile():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with stream.extractfile(entry) as data, target.open("xb") as destination:
+                        shutil.copyfileobj(data, destination)
+                    target.chmod(0o755 if entry.mode & 0o111 else 0o644)
+                else:
+                    raise ValueError("source package transport contains an unsupported entry")
+        summary = native.bounded_json(extracted / "packages.json")
+        if (set(summary) != {"format", "revision", "packages", "files"} or
+                type(summary["format"]) is not int or summary["format"] != 1 or
+                not isinstance(summary["revision"], str) or not re.fullmatch(r"[0-9a-f]{40}", summary["revision"]) or
+                expected_revision is not None and summary["revision"] != expected_revision or
+                not isinstance(summary["packages"], list) or not 0 < len(summary["packages"]) <= 256):
+            raise ValueError("source package transport has an incompatible source inventory")
+        native.sources.verify_sources(extracted, summary)
+        roots = {}
+        for record in summary["packages"]:
+            if not isinstance(record, dict) or set(record) != {"path", "package"} or not isinstance(record["package"], dict):
+                raise ValueError("source candidate has an invalid package record")
+            name = record["package"]["name"]
+            relative = packages.sources.source_path(record["path"])
+            if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", name) or name in roots:
+                raise ValueError("source candidates contain invalid or duplicate package identities")
+            root = extracted.joinpath(*relative.parts)
+            if not root.is_dir():
+                raise ValueError("source candidate root is missing")
+            roots[name] = Path(*relative.parts)
+        if not roots or len(roots) > 256:
+            raise ValueError("source candidate package count exceeds its contract")
+        if output.exists() or output.is_symlink():
+            raise ValueError("source extraction destination appeared before publication")
+        extracted.rename(output)
+    return summary, {name: output / relative for name, relative in roots.items()}
+
+
+def dependency_order(roots: dict, member: str):
+    """Order installation of already resolved CMake consumer packages."""
     order, visiting = [], set()
 
-    def dependency(name):
+    def visit(name):
         if name in visiting:
             raise ValueError("external package dependency cycle")
         if name in order:
@@ -65,15 +111,28 @@ def qualify(directory: Path, repository: Path, member: str, cmake: Path, profile
         if name not in roots:
             raise ValueError("external package dependency lacks its declared source candidate")
         visiting.add(name)
-        with (roots[name] / "vix.package.toml").open("rb") as stream:
+        path = roots[name] / "vix.package.toml"
+        if path.stat().st_size > 1024 * 1024:
+            raise ValueError("external package contract exceeds its byte budget")
+        with path.open("rb") as stream:
             contract = tomllib.load(stream)
-        for requirement in contract.get("packages", []):
-            dependency(requirement["name"])
+        requirements = contract.get("packages", [])
+        if not isinstance(requirements, list) or len(requirements) > 256:
+            raise ValueError("external package requirements exceed their contract")
+        for requirement in requirements:
+            if not isinstance(requirement, dict) or not isinstance(requirement.get("name"), str):
+                raise ValueError("external package requirement has no package identity")
+            visit(requirement["name"])
         visiting.remove(name)
         order.append(name)
 
-    dependency(member)
-    prefix = work / "installed prefix"
+    visit(member)
+    return order
+
+
+def install_candidates(roots: dict, member: str, prefix: Path, cmake: Path,
+                       work: Path, profile: str, jobs: int):
+    order = dependency_order(roots, member)
     for name in order:
         build = work / ("build-" + name)
         native.execute([cmake, "-S", roots[name], "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=" + profile.title(),
@@ -83,6 +142,24 @@ def qualify(directory: Path, repository: Path, member: str, cmake: Path, profile
                        work, work / (name + "-build.log"), jobs)
         native.execute([cmake, "--install", build, "--config", profile.title()], work,
                        work / (name + "-install.log"), 1)
+    return order
+
+
+def qualify(directory: Path, repository: Path, member: str, cmake: Path, profile: str, jobs: int):
+    directory = directory.resolve(strict=True)
+    source, _ = native.context(directory)
+    metadata = native.bounded_json(directory / "qualification.json")
+    cmake = cmake.resolve(strict=True)
+    if member not in ("error", "path", "env", "json", "engine", "diagnostics"):
+        raise ValueError("source package qualification requires a declared package recipe")
+    tool = native.build(directory, "cli::package-source-tool", "release", jobs)["artifacts"]["cli::package-source-tool"]
+    work = Path(tempfile.mkdtemp(prefix="external-source-packages-", dir=directory / "evidence"))
+    archive = work / "packages.tar"
+    prepared = packages.prepare(repository, metadata["revision"], Path(tool), list(PACKAGE_RECIPES), archive)
+    extracted = work / "sources"
+    _, roots = extract_candidates(archive, prepared["sha256"], extracted, metadata["revision"])
+    prefix = work / "installed prefix"
+    order = install_candidates(roots, member, prefix, cmake, work, profile, jobs)
     relocated = work / "relocated prefix"
     prefix.rename(relocated)
     extracted.rename(work / "retired source")
