@@ -265,6 +265,19 @@ jobs:
         directory: ${{ runner.temp }}/native-qualification
         reference: bootstrap/reference/linux-x86_64-gcc13
         openssl: ${{ steps.openssl.outputs.prefix }}
+    - name: Execute complete Foundation contracts before the instrumented partition
+      shell: bash
+      run: |
+        set -euo pipefail
+        export VIX_TEST_CMAKE_EXECUTABLE="$(command -v cmake)"
+        for pattern in 'standard::' 'files::' 'process::' 'concurrency::' 'network::'; do
+          python3 -B scripts/native_qualification.py test --directory '${{ steps.native.outputs.directory }}' --pattern "$pattern" --profile debug --jobs 2
+        done
+    - name: Select directly instrumented tests through the native model
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -B scripts/native_qualification.py configure --directory '${{ steps.native.outputs.directory }}' --tests compiled --jobs 2
     - name: Execute ASan and UBSan Foundation registrations sequentially
       shell: bash
       run: |

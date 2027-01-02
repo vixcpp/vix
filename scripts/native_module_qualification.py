@@ -336,11 +336,19 @@ def qualify(directory: Path, member: str, mode: str, matrix: dict, jobs: int, fr
             patterns = matrix.get("test_patterns", [member + "::" if boolean(matrix.get("tests", True), "tests") else member + "::native-qualification-"])
             if not isinstance(patterns, list) or not patterns or len(patterns) > 256 or any(not isinstance(pattern, str) or not pattern.startswith(member + "::") for pattern in patterns):
                 raise ValueError("qualification test filters must remain explicit and within their member")
+            if mode == "sanitized":
+                # Keep every registration in this campaign. A host runner is
+                # not instrumented merely because its child target is: execute
+                # the complete ordinary contracts first, then the native-model
+                # compiled partition under SAN without weakening provenance.
+                for pattern in patterns:
+                    native.run_tests(directory, pattern, selected_profile, None, 1, jobs, frontend=frontend)
+                native.configure(directory, [], "compiled", ipo, jobs)
             for pattern in patterns:
                 native.run_tests(directory, pattern, selected_profile,
                                  "san" if mode == "sanitized" else None, 1, jobs, frontend=frontend)
     native.sources.write_json(evidence / "module-qualification.json", dict(format=1, status="PASS", member=member,
-        mode=mode, matrix=matrix, profile=profile, native_targets=selected,
+        mode=mode, matrix=matrix, profile=profile, native_targets=selected, test_execution_policy="complete ordinary plus compiled SAN" if mode == "sanitized" else "all",
         scope="Native module build/test/analysis policy; external package consumption is qualified separately."))
 
 

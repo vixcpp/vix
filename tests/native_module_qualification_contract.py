@@ -48,8 +48,13 @@ class ModulePolicies(unittest.TestCase):
         self.assertEqual(tested.call_args.args[1:5], ("json::", "release", None, 1))
 
     def test_sanitizer_and_build_only_cases_are_distinct(self):
-        _, _, tested = self.invoke("sanitized", {})
+        configured, _, tested = self.invoke("sanitized", {})
+        self.assertEqual([call.args[2] for call in configured.call_args_list], ["all", "compiled"])
+        self.assertEqual([call.args[3] for call in tested.call_args_list], [None, "san"])
         self.assertEqual(tested.call_args.args[3], "san")
+        configured, _, tested = self.invoke("release", {})
+        self.assertEqual(configured.call_args_list[0].args[2], "all")
+        self.assertIsNone(tested.call_args.args[3])
         _, built, tested = self.invoke("build", dict(tests=False, benchmarks=True))
         tested.assert_not_called()
         self.assertEqual([call.args[1] for call in built.call_args_list], ["json::benchmark"])
