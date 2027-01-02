@@ -2,16 +2,16 @@
   "declared_host": "linux-x86_64",
   "files": {
     "launcher-linux-x86_64-gcc13.recipe": {
-      "bytes": 216783,
-      "sha256": "c22d9c112e343c88eb54581e9bde0fbcabb36973c32b00770e5f28b1d8433bbf"
+      "bytes": 216702,
+      "sha256": "9e057a39a2c484bc4515f7b5a54e76f929943e31a84936b93a9c0254ae42f39a"
     },
     "seed-linux-x86_64-gcc13.recipe": {
-      "bytes": 512299,
-      "sha256": "f3cc29e73f45be19699767e2c4db61107a768afb6aaff0b5061973c32b89ed51"
+      "bytes": 512222,
+      "sha256": "2e99a0f1e2e237ccdde271e265c30688aede11518a2b667364d6bde405e11bda"
     },
     "stage0-linux-x86_64-gcc13.sh": {
       "bytes": 89834,
-      "sha256": "24c5215060dfab879f7b02f0f93bbc80e33e1add156907be295620e9d0b7684b"
+      "sha256": "1b84c1d812f879cb96655c93fb113e09e344acfdfbfe0ff39a6b2667968e8a04"
     }
   },
   "format": 1,
@@ -19,7 +19,7 @@
   "repositories": [
     {
       "path": ".",
-      "revision": "22c6c74cdcbf5e87c6d645519e8a2f3ae784d9f4"
+      "revision": "16efe6ef5154c3291c6ced61340951bb8725db55"
     },
     {
       "path": "modules/async",
@@ -31,7 +31,7 @@
     },
     {
       "path": "modules/cli",
-      "revision": "a746bc20561f41fb40425bb65392260394d1c119"
+      "revision": "bcfb8ef3c22a2c2bb33af33cef1af37e9ab3eb9a"
     },
     {
       "path": "modules/core",
@@ -43,7 +43,7 @@
     },
     {
       "path": "modules/engine",
-      "revision": "74dde95ae737b3b47bd6bf1d4a33e3ac9ddea5ff"
+      "revision": "5bc07a901ff9a18e36f5a60d81661f1c8db1a440"
     },
     {
       "path": "modules/env",
@@ -78,7 +78,7 @@
       "revision": "7d210243403e7f6cd350dac74efe6c37bcd163ca"
     }
   ],
-  "revision": "22c6c74cdcbf5e87c6d645519e8a2f3ae784d9f4",
+  "revision": "16efe6ef5154c3291c6ced61340951bb8725db55",
   "root_order": [
     "system"
   ],
